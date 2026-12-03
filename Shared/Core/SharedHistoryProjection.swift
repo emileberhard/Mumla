@@ -70,6 +70,10 @@ actor SharedHistoryProjection {
                     }
                 }
                 let results = entry.results.filter { $0.kind != .failure && !$0.text.isEmpty }
+                if results.isEmpty, entry.results.contains(where: { $0.kind != .failure }),
+                   let recording = recordings[capture.id], !recording.isHidden {
+                    recording.isHidden = true
+                }
                 let resultIDs = Set(results.map(\.id))
                 let texts = Set(results.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
                 var hiddenTexts = Set<String>()

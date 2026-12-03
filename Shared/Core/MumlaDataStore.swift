@@ -443,8 +443,7 @@ final class MumlaDataStore {
             try await sync.resumeRetainedLibraryRestoration()
             try await sync.catchUpForArchive()
             guard lease.isActive else { throw CancellationError() }
-            let recordings = try target.mainContext.fetch(FetchDescriptor<AudioRecording>()).compactMap(\.info)
-                .filter { !$0.source.hasPrefix("unified/") }
+            let recordings = try await Self.legacyRecordingInfos(in: target)
             var bytes = try await CombinedArchiveExporter.allocatedBytes(at: root)
             for info in recordings {
                 guard lease.isActive else { throw CancellationError() }
@@ -621,6 +620,7 @@ final class MumlaDataStore {
     func retranscribe(_ id: UUID, using transcriber: AccessTranscriber) async throws {
         guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
         let retranscribed = try await library.retranscribe(id, using: transcriber)
+        guard !retranscribed.result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AudioArchiveError.noSpeech }
         try await sharedHistoryProjection.insert(retranscribed.result, deviceName: retranscribed.source,
                                                  unfilteredText: retranscribed.unfilteredText, lease: lease)
     }
@@ -840,11 +840,23 @@ final class MumlaDataStore {
     }
 
     private func remove(_ entry: HistoryEntry) throws {
-        if try Self.isUnifiedRecording(entry.audioRecordingID, in: context) {
+        let recording = try Self.recording(entry.audioRecordingID, in: context)
+        recording?.isHidden = true
+        if recording?.isUnified == true {
             entry.isHidden = true
         } else {
             try enqueueSyncChange(for: entry.id, kind: .delete)
             context.delete(entry)
+        }
+    }
+
+    func hideRecording(_ id: UUID) {
+        do {
+            guard let recording = try Self.recording(id, in: context), !recording.isHidden else { return }
+            recording.isHidden = true
+            try context.save()
+        } catch {
+            onPersistenceError?(error)
         }
     }
 
@@ -856,8 +868,13 @@ final class MumlaDataStore {
                 pending.map { ($0.entryID, $0) },
                 uniquingKeysWith: { _, last in last }
             )
+            var unifiedRecordingIDs = Set<UUID>()
+            for recording in try context.fetch(FetchDescriptor<AudioRecording>()) {
+                recording.isHidden = true
+                if recording.isUnified { unifiedRecordingIDs.insert(recording.id) }
+            }
             for entry in entries {
-                if try Self.isUnifiedRecording(entry.audioRecordingID, in: context) {
+                if let recordingID = entry.audioRecordingID, unifiedRecordingIDs.contains(recordingID) {
                     if let pending = pendingByID[entry.id] { context.delete(pending) }
                     entry.isHidden = true
                     continue
@@ -1096,6 +1113,20 @@ final class MumlaDataStore {
         }
     }
 
+    func historyStats() async -> HistoryStats? {
+#if MUMLA_SCREENSHOTS
+        let storeSize: Int64 = 1_048_576
+#else
+        let storeSize = storeSizeInBytes
+#endif
+        do {
+            return try await HistoryStats.load(from: container, storeSizeInBytes: storeSize)
+        } catch {
+            onPersistenceError?(error)
+            return nil
+        }
+    }
+
     /// Size of the SQLite store on disk, including the WAL/SHM sidecars.
     var storeSizeInBytes: Int64 {
         guard let storeURL = container.configurations.first?.url else { return 0 }
@@ -1134,10 +1165,20 @@ final class MumlaDataStore {
     }
 
     private static func isUnifiedRecording(_ id: UUID?, in context: ModelContext) throws -> Bool {
-        guard let id else { return false }
+        try recording(id, in: context)?.isUnified == true
+    }
+
+    @concurrent
+    private static func legacyRecordingInfos(in container: ModelContainer) async throws -> [AudioRecordingInfo] {
+        try ModelContext(container).fetch(FetchDescriptor<AudioRecording>()).compactMap(\.info)
+            .filter { !$0.source.hasPrefix("unified/") }
+    }
+
+    private static func recording(_ id: UUID?, in context: ModelContext) throws -> AudioRecording? {
+        guard let id else { return nil }
         var query = FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == id })
         query.fetchLimit = 1
-        return try context.fetch(query).first?.info?.source.hasPrefix("unified/") == true
+        return try context.fetch(query).first
     }
 
     private func vocabularyEntry(with id: String) throws -> VocabularyEntry? {

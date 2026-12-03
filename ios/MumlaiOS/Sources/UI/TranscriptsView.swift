@@ -16,7 +16,7 @@ struct TranscriptsView: View {
                         .foregroundStyle(.orange)
                 }
             }
-            ForEach(TranscriptDay.grouping(entries.latestPerRecording())) { day in
+            ForEach(TranscriptDay.grouping(entries.latestPerRecording(), by: \.createdAt)) { day in
                 Section {
                     ForEach(day.entries) { entry in
                         TranscriptRow(entry: entry) { open(entry.id) }
@@ -40,16 +40,6 @@ struct TranscriptsView: View {
         .task(id: scenePhase) {
             guard RemoteChangePollingPolicy.shouldPoll(in: scenePhase) else { return }
             await coordinator.dataStore.refreshRemoteChangesWhileVisible()
-        }
-    }
-}
-
-extension [HistoryEntry] {
-    func latestPerRecording() -> [HistoryEntry] {
-        var seen = Set<UUID>()
-        return filter { entry in
-            guard let recording = entry.audioRecordingID else { return true }
-            return seen.insert(recording).inserted
         }
     }
 }
@@ -182,7 +172,7 @@ struct TranscriptView: View {
             .padding(.top, 12)
             .padding(.bottom, 24)
         }
-        .navigationTitle(String(localized: "\(TranscriptDay.title(for: entry.createdAt)), \(entry.createdAt.formatted(date: .omitted, time: .shortened))"))
+        .navigationTitle(String(localized: "\(entry.createdAt.transcriptDayTitle()), \(entry.createdAt.formatted(date: .omitted, time: .shortened))"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -223,7 +213,7 @@ struct TranscriptView: View {
         let words = entry.text.split(whereSeparator: \.isWhitespace).count
         var parts = [String(localized: "\(words) words")]
         if !entry.deviceName.isEmpty {
-            parts.append(entry.deviceName)
+            parts.append(DictationLibraryPresentation.sourceName(entry.deviceName))
         }
         if entry.unfilteredText != nil {
             parts.append(String(localized: "Other voices left out"))
@@ -247,40 +237,5 @@ private struct RecordingAvailability<Content: View>: View {
 
     var body: some View {
         content(recordings.first?.id)
-    }
-}
-
-struct TranscriptDay: Identifiable {
-    let id: Date
-    let title: String
-    private(set) var entries: [HistoryEntry]
-
-    static func grouping(_ entries: [HistoryEntry], calendar: Calendar = .current, now: Date = .now) -> [TranscriptDay] {
-        var days: [TranscriptDay] = []
-        for entry in entries {
-            let day = calendar.startOfDay(for: entry.createdAt)
-            if days.last?.id == day {
-                days[days.count - 1].entries.append(entry)
-            } else {
-                days.append(TranscriptDay(id: day, title: title(for: day, calendar: calendar, now: now), entries: [entry]))
-            }
-        }
-        return days
-    }
-
-    static func title(for date: Date, calendar: Calendar = .current, now: Date = .now) -> String {
-        if calendar.isDate(date, inSameDayAs: now) {
-            return String(localized: "Today")
-        }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-            return String(localized: "Yesterday")
-        }
-        if let weekAgo = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)), date >= weekAgo {
-            return date.formatted(.dateTime.weekday(.wide))
-        }
-        if calendar.isDate(date, equalTo: now, toGranularity: .year) {
-            return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
-        }
-        return date.formatted(.dateTime.day().month(.wide).year())
     }
 }

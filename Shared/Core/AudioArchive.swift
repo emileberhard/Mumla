@@ -48,6 +48,7 @@ nonisolated final class AudioRecording {
     var metadata: Data = Data()
     var uploaded: Bool = false
     var syncError: String?
+    var isHidden: Bool = false
     #Index<AudioRecording>([\.id], [\.createdAt])
 
     init(info: AudioRecordingInfo, uploaded: Bool = false) throws {
@@ -58,6 +59,7 @@ nonisolated final class AudioRecording {
     }
 
     var info: AudioRecordingInfo? { try? JSONDecoder().decode(AudioRecordingInfo.self, from: metadata) }
+    var isUnified: Bool { info?.source.hasPrefix("unified/") == true }
 }
 
 @Model
@@ -75,7 +77,7 @@ nonisolated final class AudioSyncChange {
 }
 
 nonisolated enum AudioArchiveError: LocalizedError {
-    case invalidRecording, conflictingRecording, corruptAudio, transcriptNotSaved, audioUnavailable
+    case invalidRecording, conflictingRecording, corruptAudio, transcriptNotSaved, audioUnavailable, noSpeech
     var errorDescription: String? {
         switch self {
         case .invalidRecording: String(localized: "The recording metadata or audio is invalid.")
@@ -83,6 +85,7 @@ nonisolated enum AudioArchiveError: LocalizedError {
         case .corruptAudio: String(localized: "The saved audio does not match its original checksum.")
         case .transcriptNotSaved: String(localized: "The transcript could not be saved. Its original audio is retained.")
         case .audioUnavailable: String(localized: "The recording is stored in iCloud, which is unavailable.")
+        case .noSpeech: String(localized: "No speech was found in this recording.")
         }
     }
 }

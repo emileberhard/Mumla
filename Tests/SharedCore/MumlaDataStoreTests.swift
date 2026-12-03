@@ -173,6 +173,60 @@ struct MumlaDataStoreTests {
         #expect(try pendingChanges(in: reloaded).filter { $0.kind == .delete }.count == 2)
     }
 
+    private func insertRecording(in store: MumlaDataStore, source: String = "batch") throws -> UUID {
+        let info = AudioRecordingInfo(id: UUID(), createdAt: .now, providerRawValue: "synthetic", providerDisplayName: "Synthetic",
+            deviceName: "Test", source: source, durationMilliseconds: 1_000, byteCount: 1_024, sha256: "synthetic", fileType: .caf)
+        store.container.mainContext.insert(try AudioRecording(info: info))
+        try store.container.mainContext.save()
+        return info.id
+    }
+
+    private func hiddenRecordingIDs(in store: MumlaDataStore) throws -> Set<UUID> {
+        Set(try ModelContext(store.container).fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.isHidden })).map(\.id))
+    }
+
+    @Test func deletingTranscriptsHidesTheirRecordingsButKeepsThem() throws {
+        let directory = try makeTemporaryDirectory()
+        let store = makeStore(in: directory)
+        let deleted = try insertRecording(in: store)
+        let cleared = try insertRecording(in: store, source: "unified/Test")
+        let untouched = try insertRecording(in: store)
+        store.record(text: "delete me", audioRecordingID: deleted)
+        store.deleteAllVersions(of: try #require(try entries(in: store).first))
+        #expect(try hiddenRecordingIDs(in: store) == [deleted])
+
+        store.hideRecording(untouched)
+        store.clear()
+
+        #expect(try hiddenRecordingIDs(in: makeStore(in: directory)) == [deleted, cleared, untouched])
+        #expect(try store.container.mainContext.fetchCount(FetchDescriptor<AudioRecording>()) == 3)
+    }
+
+    @Test func searchMatchesIgnoringCaseAndDiacriticsAndSkipsHiddenEntries() throws {
+        let store = makeStore(in: try makeTemporaryDirectory())
+        store.record(text: "Smörgåsbord at the Café")
+        store.record(text: "Something else")
+        let hidden = HistoryEntry(text: "Hidden smorgasbord", providerDisplayName: "Synthetic", deviceName: "Test")
+        hidden.isHidden = true
+        store.container.mainContext.insert(hidden)
+        try store.container.mainContext.save()
+
+        let matches = try ModelContext(store.container).fetch(FetchDescriptor(predicate: HistoryEntry.visible(matching: "SMORGASBORD at the cafe")))
+
+        #expect(matches.map(\.text) == ["Smörgåsbord at the Café"])
+    }
+
+    @Test func historyStatsCountVisibleTranscriptsOffTheMainActor() async throws {
+        let store = makeStore(in: try makeTemporaryDirectory())
+        store.record(text: "one two three")
+        store.record(text: "four five")
+
+        let stats = try #require(await store.historyStats())
+
+        #expect(stats.entryCount == 2)
+        #expect(stats.wordCount == 5)
+    }
+
     @Test func recordsDurablePendingSave() throws {
         let store = makeStore(in: try makeTemporaryDirectory())
         store.record(text: "sync me")

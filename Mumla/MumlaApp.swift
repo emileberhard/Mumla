@@ -86,10 +86,15 @@ struct MenuBarStatusLabel: View {
     }
 
     private func openSettingsWindow() {
-        coordinator.settingsTab = .general
-        NSApp.activate()
-        openSettings()
+        showSettings(.general, coordinator: coordinator, openSettings: openSettings)
     }
+}
+
+@MainActor
+private func showSettings(_ tab: SettingsTab, coordinator: FlowCoordinator, openSettings: OpenSettingsAction) {
+    coordinator.settingsTab = tab
+    NSApp.activate()
+    openSettings()
 }
 
 struct MenuBarContent: View {
@@ -110,25 +115,22 @@ struct MenuBarContent: View {
 
         Divider()
 
-        Button("Settings...") {
-            coordinator.settingsTab = .general
-            NSApp.activate()
-            openSettings()
+        Button("Transcripts…") {
+            showSettings(.transcripts, coordinator: coordinator, openSettings: openSettings)
+        }
+
+        Button("Settings…") {
+            showSettings(.general, coordinator: coordinator, openSettings: openSettings)
         }
         .keyboardShortcut(",", modifiers: .command)
 
-        Button("Recover Recordings...") {
-            coordinator.settingsTab = .recovery
-            NSApp.activate()
-            openSettings()
-        }
-
-        Button("Copy Diagnostics") {
-            coordinator.copyDiagnostics()
-        }
-
-        Button("Open Logs Folder") {
-            coordinator.openDiagnosticsLogsFolder()
+        Menu("Diagnostics") {
+            Button("Copy Diagnostics") {
+                coordinator.copyDiagnostics()
+            }
+            Button("Open Logs Folder") {
+                coordinator.openDiagnosticsLogsFolder()
+            }
         }
 
         Divider()
@@ -179,32 +181,18 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: $coordinator.settingsTab) {
-            GeneralSettingsTab(coordinator: coordinator)
-                .tag(SettingsTab.general)
-                .tabItem {
-                    Label("General", systemImage: "gear")
-                }
-
-            DictionarySettingsTab(coordinator: coordinator)
-                .tag(SettingsTab.dictionary)
-                .tabItem {
-                    Label("Dictionary", systemImage: "text.book.closed")
-                }
-
-            HistorySettingsTab(coordinator: coordinator)
-                .tag(SettingsTab.history)
-                .tabItem {
-                    Label("History", systemImage: "clock.arrow.circlepath")
-                }
-
-            RecoverySettingsTab(coordinator: coordinator)
-                .tag(SettingsTab.recovery)
-                .tabItem {
-                    Label("Recovery", systemImage: "waveform")
-                }
+            Tab("Transcripts", systemImage: "text.quote", value: .transcripts) {
+                TranscriptsTab(coordinator: coordinator)
+            }
+            Tab("Dictionary", systemImage: "character.book.closed", value: .dictionary) {
+                DictionarySettingsTab(coordinator: coordinator)
+            }
+            Tab("General", systemImage: "gear", value: .general) {
+                GeneralSettingsTab(coordinator: coordinator)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scenePadding()
+        .task { await coordinator.dataStore.refreshRemoteChangesWhileVisible() }
     }
 }
 
@@ -212,6 +200,8 @@ struct GeneralSettingsTab: View {
     @Bindable var coordinator: FlowCoordinator
     @State private var showDictationLibrary = false
     @State private var showThirdPartyNotices = false
+    @State private var confirmsClearing = false
+    @State private var stats: HistoryStats?
 
     var body: some View {
         Form {
@@ -242,19 +232,31 @@ struct GeneralSettingsTab: View {
             }
 
             Section {
-                Toggle("Launch at Login", isOn: $coordinator.launchAtLogin)
-            }
-
-            Section {
                 if coordinator.dataStore.library != nil {
                     Button("Dictation Library", systemImage: "waveform.and.magnifyingglass") {
                         showDictationLibrary = true
                     }
                 }
+                Button("Clear Transcripts…", systemImage: "trash", role: .destructive) { confirmsClearing = true }
+                    .confirmationDialog("Clear All Transcripts?", isPresented: $confirmsClearing) {
+                        Button("Clear Transcripts", role: .destructive) {
+                            coordinator.dataStore.clear()
+                            Task { await loadStats() }
+                        }
+                    } message: {
+                        Text("Original recordings are kept.")
+                    }
+            }
+
+            HistoryStatisticsSections(stats: stats)
+
+            Section {
+                Toggle("Launch at Login", isOn: $coordinator.launchAtLogin)
                 Button("Third-party Notices", systemImage: "doc.text") { showThirdPartyNotices = true }
             }
         }
         .formStyle(.grouped)
+        .task(id: coordinator.dataStore.partitionID) { await loadStats() }
         .sheet(isPresented: $showThirdPartyNotices) {
             NavigationStack {
                 ThirdPartyNoticesView()
@@ -282,6 +284,10 @@ struct GeneralSettingsTab: View {
                 .frame(minWidth: 640, minHeight: 560)
             }
         }
+    }
+
+    private func loadStats() async {
+        stats = await coordinator.dataStore.historyStats()
     }
 }
 
@@ -428,8 +434,9 @@ struct DictionarySettingsTab: View {
     @Bindable var coordinator: FlowCoordinator
     @Query(
         filter: #Predicate<VocabularyEntry> { !$0.isTombstone },
-        sort: [SortDescriptor(\VocabularyEntry.createdAt), SortDescriptor(\VocabularyEntry.id)]
+        sort: [SortDescriptor(\VocabularyEntry.text, comparator: .localizedStandard), SortDescriptor(\VocabularyEntry.id)]
     ) private var entries: [VocabularyEntry]
+    @State private var selection = Set<String>()
     @State private var newWord = ""
     @State private var isAddingWord = false
     @State private var editingID: String?
@@ -439,51 +446,33 @@ struct DictionarySettingsTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if entries.isEmpty && !isAddingWord {
-                ContentUnavailableView {
-                    Label("No Terms", systemImage: "text.book.closed")
-                } description: {
-                    Text("Add words or phrases to improve transcription accuracy.")
-                }
-                .frame(maxHeight: .infinity)
-            } else {
-                List {
-                    ForEach(entries, id: \.id) { entry in
+            List(selection: $selection) {
+                ForEach(entries, id: \.id) { entry in
+                    HStack {
                         if editingID == entry.id {
-                            HStack {
-                                TextField("Word or phrase", text: $editingText)
-                                    .textFieldStyle(.plain)
-                                    .focused($isEditingFocused)
-                                    .onSubmit { saveEdit(entry) }
-
-                                Button("Save") { saveEdit(entry) }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
-
-                                Button("Cancel") { cancelEdit() }
-                                    .controlSize(.small)
-                            }
+                            TextField("Word or phrase", text: $editingText)
+                                .textFieldStyle(.plain)
+                                .focused($isEditingFocused)
+                                .onSubmit { saveEdit(entry) }
+                                .onExitCommand { editingID = nil }
                         } else {
-                            HStack {
-                                Text(entry.text)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                                Button {
-                                    startEditing(entry)
-                                } label: {
-                                    Image(systemName: "pencil")
-                                }
-                                .buttonStyle(.borderless)
-
-                                Button(role: .destructive) {
-                                    coordinator.removeVocabularyTerm(entry)
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                            }
+                            Text(entry.text)
                         }
                     }
+                }
+            }
+            .contextMenu(forSelectionType: String.self) { ids in
+                if ids.count == 1, let id = ids.first {
+                    Button("Edit", systemImage: "pencil") { startEditing(id) }
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) { delete(ids) }
+            } primaryAction: { ids in
+                if ids.count == 1, let id = ids.first { startEditing(id) }
+            }
+            .onDeleteCommand { delete(selection) }
+            .overlay {
+                if entries.isEmpty && !isAddingWord {
+                    ContentUnavailableView("No Words", systemImage: "character.book.closed")
                 }
             }
 
@@ -496,6 +485,7 @@ struct DictionarySettingsTab: View {
                         .textFieldStyle(.roundedBorder)
                         .focused($isNewWordFocused)
                         .onSubmit { addWord() }
+                        .onExitCommand { cancelAdding() }
 
                     Button("Add") { addWord() }
                         .buttonStyle(.borderedProminent)
@@ -503,40 +493,30 @@ struct DictionarySettingsTab: View {
 
                     Button("Cancel") { cancelAdding() }
                 } else {
-                    Button {
+                    Button("Add Word", systemImage: "plus") {
                         isAddingWord = true
                         isNewWordFocused = true
-                    } label: {
-                        Label("Add Word or Phrase", systemImage: "plus")
                     }
 
                     Spacer()
 
-                    Button {
-                        importVocabulary()
-                    } label: {
-                        Label("Import", systemImage: "square.and.arrow.down")
+                    Menu("More", systemImage: "ellipsis") {
+                        Button("Import…", systemImage: "square.and.arrow.down") { importVocabulary() }
+                        Button("Export…", systemImage: "square.and.arrow.up") { exportVocabulary() }
+                            .disabled(entries.isEmpty)
                     }
-
-                    Button {
-                        exportVocabulary()
-                    } label: {
-                        Label("Export", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(entries.isEmpty)
+                    .menuIndicator(.hidden)
+                    .labelStyle(.iconOnly)
+                    .fixedSize()
                 }
             }
             .padding()
-        }
-        .task {
-            await coordinator.dataStore.refreshRemoteChangesWhileVisible()
         }
     }
 
     private func addWord() {
         coordinator.addVocabularyTerm(newWord)
-        newWord = ""
-        isAddingWord = false
+        cancelAdding()
     }
 
     private func cancelAdding() {
@@ -544,7 +524,8 @@ struct DictionarySettingsTab: View {
         isAddingWord = false
     }
 
-    private func startEditing(_ entry: VocabularyEntry) {
+    private func startEditing(_ id: String) {
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
         editingID = entry.id
         editingText = entry.text
         isEditingFocused = true
@@ -553,12 +534,13 @@ struct DictionarySettingsTab: View {
     private func saveEdit(_ entry: VocabularyEntry) {
         coordinator.updateVocabularyTerm(entry, to: editingText)
         editingID = nil
-        editingText = ""
     }
 
-    private func cancelEdit() {
-        editingID = nil
-        editingText = ""
+    private func delete(_ ids: Set<String>) {
+        for entry in entries where ids.contains(entry.id) {
+            coordinator.removeVocabularyTerm(entry)
+        }
+        selection.subtract(ids)
     }
 
     private func importVocabulary() {

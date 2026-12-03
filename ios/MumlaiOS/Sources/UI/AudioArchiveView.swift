@@ -1,11 +1,9 @@
 import QuickLook
 import SwiftData
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct AudioArchiveView: View {
     let dataStore: MumlaDataStore
-    var retry: ((UUID) -> Void)?
     @Query(sort: \AudioRecording.createdAt, order: .reverse) private var recordings: [AudioRecording]
     @Query(filter: #Predicate<HistoryEntry> { !$0.isHidden }, sort: \HistoryEntry.createdAt, order: .reverse) private var history: [HistoryEntry]
 
@@ -35,13 +33,8 @@ struct AudioArchiveView: View {
                             if let error = recording.syncError {
                                 Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
                             }
-                            HStack {
-                                AudioAttachmentControls(recordingID: info.id, dataStore: dataStore)
-                                if let retry {
-                                    Button("Transcribe Again", systemImage: "arrow.clockwise") { retry(info.id) }
-                                }
-                            }
-                            .buttonStyle(.borderless)
+                            AudioAttachmentControls(recordingID: info.id, dataStore: dataStore)
+                                .buttonStyle(.borderless)
                         }
                         .padding(.vertical, 4)
                     } else {
@@ -107,29 +100,6 @@ struct ListenButton: View {
             downloadError = nil
         } catch {
             downloadError = error.localizedDescription
-        }
-    }
-}
-
-struct ExportAudioLink: View {
-    let recordingID: UUID
-    let dataStore: MumlaDataStore
-
-    var body: some View {
-        ShareLink(
-            item: ArchivedAudioFile(recordingID: recordingID, dataStore: dataStore),
-            preview: SharePreview("Recording")
-        ) { Label("Export Audio", systemImage: "waveform") }
-    }
-}
-
-nonisolated struct ArchivedAudioFile: Transferable {
-    let recordingID: UUID
-    let dataStore: MumlaDataStore
-
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .audio) { file in
-            SentTransferredFile(try await file.dataStore.audioFile(for: file.recordingID))
         }
     }
 }
