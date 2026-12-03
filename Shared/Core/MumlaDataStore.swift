@@ -443,8 +443,7 @@ final class MumlaDataStore {
             try await sync.resumeRetainedLibraryRestoration()
             try await sync.catchUpForArchive()
             guard lease.isActive else { throw CancellationError() }
-            let recordings = try target.mainContext.fetch(FetchDescriptor<AudioRecording>()).compactMap(\.info)
-                .filter { !$0.source.hasPrefix("unified/") }
+            let recordings = try await Self.legacyRecordingInfos(in: target)
             var bytes = try await CombinedArchiveExporter.allocatedBytes(at: root)
             for info in recordings {
                 guard lease.isActive else { throw CancellationError() }
@@ -1138,6 +1137,12 @@ final class MumlaDataStore {
         var query = FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == id })
         query.fetchLimit = 1
         return try context.fetch(query).first?.info?.source.hasPrefix("unified/") == true
+    }
+
+    @concurrent
+    private static func legacyRecordingInfos(in container: ModelContainer) async throws -> [AudioRecordingInfo] {
+        try ModelContext(container).fetch(FetchDescriptor<AudioRecording>()).compactMap(\.info)
+            .filter { !$0.source.hasPrefix("unified/") }
     }
 
     private func vocabularyEntry(with id: String) throws -> VocabularyEntry? {
