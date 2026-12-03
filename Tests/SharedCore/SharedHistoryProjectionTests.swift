@@ -104,7 +104,21 @@ struct SharedHistoryProjectionTests {
         #expect(try store.container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>()) == 0)
     }
 
-    private func fixture() throws -> DictationArchiveEntry {
+    @Test func silentCaptureHidesItsRecordingButAFailedOneStays() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
+        let silent = try fixture(text: "")
+        let failed = try fixture()
+        let unanswered = DictationArchiveEntry(capture: failed.capture, results: [], originalURL: nil, published: true)
+        try await SharedHistoryProjection(container: store.container).apply([silent, unanswered], lease: AccountPartitionLease(ownerID: "synthetic"))
+        let reader = ModelContext(store.container)
+        #expect(try reader.fetchCount(FetchDescriptor<HistoryEntry>()) == 0)
+        let hidden = Dictionary(uniqueKeysWithValues: try reader.fetch(FetchDescriptor<AudioRecording>()).map { ($0.id, $0.isHidden) })
+        #expect(hidden == [silent.id: true, unanswered.id: false])
+    }
+
+    private func fixture(text: String = "Synthetic shared history") throws -> DictationArchiveEntry {
         let model = TranscriptionProviderType.azureMAITranscribe2.libraryModelID
         let profile = DictationProfile(archiveEnabled: true, preferredModel: model, languages: ["en", "sv"], dictionary: [], cleanupEnabled: false, outputLanguage: nil, thinkingLevel: "low")
         let capabilities = try DictationCapabilities(models: [model], fallbackModel: model, supportsCleanup: true)
@@ -119,7 +133,7 @@ struct SharedHistoryProjectionTests {
         decoder.dateDecodingStrategy = .secondsSince1970
         let capture = try decoder.decode(DictationCapture.self, from: JSONSerialization.data(withJSONObject: object))
         let result = DictationResultVersion(id: UUID(), captureID: id, createdAt: Date(timeIntervalSince1970: 1_001), kind: .providerOutput,
-            text: "Synthetic shared history", model: model, contextWasUsed: false, parentResultID: nil, plan: plan)
+            text: text, model: model, contextWasUsed: false, parentResultID: nil, plan: plan)
         return DictationArchiveEntry(capture: capture, results: [result], originalURL: nil, published: true)
     }
 }

@@ -631,6 +631,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         for recordID in deletions where recordID.zoneID == HistoryCloudSchema.zoneID {
             if let id = UUID(uuidString: recordID.recordName) {
                 if let entry = try historyEntry(with: id) {
+                    try hideRecording(entry.audioRecordingID)
                     context.delete(entry)
                 }
                 if let change = pendingHistoryByID[id] {
@@ -934,6 +935,13 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         var descriptor = FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
+    }
+
+    private func hideRecording(_ id: UUID?) throws {
+        guard let id else { return }
+        var descriptor = FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        try context.fetch(descriptor).first?.isHidden = true
     }
 
     private func vocabularyEntry(with id: String) throws -> VocabularyEntry? {
