@@ -17,7 +17,7 @@ struct UnifiedDictationArchiveTests {
         let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities())
         let capture = try await library.beginCapture(plan: plan)
         let host = UnifiedDictationLibrary(store: library, rootDirectory: directory, background: TestDictationBackgroundExecution(), vocabulary: { [] },
-            onAccountChange: { _ in }, onExportRequested: { throw DictationLibraryError.profileUnavailable }, onArchiveRoleChanged: {})
+            onAccountChange: { _ in }, onCapturesChanged: {}, onExportRequested: { throw DictationLibraryError.profileUnavailable }, onArchiveRoleChanged: {})
         let writer = try OriginalAudioWriter(dictation: .init(id: capture.id, plan: plan, writer: capture, library: host))
         let file = try AVAudioFile(forReading: SyntheticSpeechFixture.url)
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
@@ -38,7 +38,7 @@ struct UnifiedDictationArchiveTests {
         #expect(held.count == 1)
         #expect(held.first?.originalURL == original)
         let sealed = try #require(held.first?.capture)
-        let merged = try UnifiedDictationLibrary.merge(
+        let merged = try DictationLibraryReceiver.merge(
             local: DictationArchiveEntry(capture: sealed, results: [raw], originalURL: original, published: false),
             remote: DictationArchiveEntry(capture: sealed, results: [raw, retranscribed], originalURL: nil, published: true)
         )
@@ -54,6 +54,7 @@ private actor ArchiveFixtureCloud: LibraryCloud {
     func saveProfile(_ profile: DictationProfile) throws { throw DictationLibraryError.profileUnavailable }
     func create(_ record: CKRecord) throws { throw DictationLibraryError.heldCapture(UUID()) }
     func missing(_ ids: [CKRecord.ID]) -> Set<CKRecord.ID> { Set(ids) }
+    func records(_ ids: [CKRecord.ID], desiredKeys: [String]) -> [CKRecord.ID: CKRecord] { [:] }
     func changes(since token: Data?, desiredKeys: [String]) -> LibraryCloudPage { LibraryCloudPage(records: [], deletedCount: 0, token: Data(), moreComing: false) }
     func originalChunk(_ id: CKRecord.ID) throws -> Data { throw DictationLibraryError.invalidRecord(id.recordName) }
 }

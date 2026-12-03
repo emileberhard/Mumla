@@ -3,15 +3,18 @@ import Foundation
 import SwiftData
 
 actor SharedHistoryProjection {
+    nonisolated let storeURL: URL?
     private let container: ModelContainer
-    private var projected: [UUID: DictationArchiveEntry] = [:]
     private lazy var context: ModelContext = {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         return context
     }()
 
-    init(container: ModelContainer) { self.container = container }
+    init(container: ModelContainer) {
+        self.container = container
+        storeURL = container.configurations.first.flatMap { $0.isStoredInMemoryOnly ? nil : $0.url }
+    }
 
     func insert(_ result: DictationResultVersion, deviceName: String, unfilteredText: String?, lease: AccountPartitionLease) throws {
         try Task.checkCancellation()
@@ -39,10 +42,9 @@ actor SharedHistoryProjection {
         }
     }
 
-    func apply(_ entries: [DictationArchiveEntry], lease: AccountPartitionLease) throws {
+    func apply(_ changed: [DictationArchiveEntry], lease: AccountPartitionLease) throws {
         try Task.checkCancellation()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
-        let changed = entries.filter { projected[$0.id] != $0 }
         guard !changed.isEmpty else { return }
         let history = try context.fetch(FetchDescriptor<HistoryEntry>())
         var byID = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })
@@ -110,7 +112,6 @@ actor SharedHistoryProjection {
             try Task.checkCancellation()
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             if context.hasChanges { try context.save() }
-            for entry in changed { projected[entry.id] = entry }
         } catch {
             context.rollback()
             throw error

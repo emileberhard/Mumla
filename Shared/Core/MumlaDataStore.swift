@@ -151,8 +151,7 @@ final class MumlaDataStore {
     private(set) var audioArchive: AudioArchive
     private var audioPersistence: AudioRecordingPersistence
     private var sharedHistoryProjection: SharedHistoryProjection
-    private var sharedHistoryTask: Task<Void, any Error>?
-    private var sharedHistoryTaskID: UUID?
+    private var libraryReceiver: DictationLibraryReceiver?
     private var sharedProjectionWrites: [UUID: Task<Void, Never>] = [:]
     private var cloudSync: AppCloudSyncCoordinator?
     private(set) var partitionID = UUID()
@@ -232,13 +231,14 @@ final class MumlaDataStore {
                         self?.accountLease?.invalidate()
                         self?.activatePartition(ownerID: session?.accountIdentifier)
                     },
+                    onCapturesChanged: { [weak self] in self?.libraryReceiver?.localCapturesChanged() },
                     onExportRequested: { [weak self] in
                         guard let self else { throw CancellationError() }
                         return try await self.exportCombinedArchive()
                     },
                     onArchiveRoleChanged: { [weak self] in self?.startArchivalMaintenance() }
                 )
-                refreshAccount(invalidate: false)
+                refreshAccount()
             } catch { onPersistenceError?(error) }
         } else {
             importLegacyHistoryIfNeeded(from: directory)
@@ -259,7 +259,7 @@ final class MumlaDataStore {
         let hash = AccountPartition.directory(root: rootDirectory, ownerID: lease.ownerID).lastPathComponent
         if let expected = request.accountHash, hash != expected { throw LibraryAgentError.accountChanged }
         try await sync.catchUpForArchive()
-        try await refreshSharedHistory()
+        try await receiveLibrary()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -355,13 +355,9 @@ final class MumlaDataStore {
         return report
     }
 
-    func refreshAccount(invalidate: Bool) {
+    func refreshAccount() {
         guard accountPartitioningEnabled else { return }
         accountTask?.cancel()
-        if invalidate {
-            accountLease?.invalidate()
-            activatePartition(ownerID: nil)
-        }
         let library = library
         accountTask = Task {
             await library?.refresh()
@@ -395,13 +391,13 @@ final class MumlaDataStore {
         audioPersistence = AudioRecordingPersistence(container: container, archive: audioArchive)
         for task in sharedProjectionWrites.values { task.cancel() }
         sharedProjectionWrites = [:]
-        sharedHistoryTask?.cancel()
-        sharedHistoryTask = nil
-        sharedHistoryTaskID = nil
         sharedHistoryProjection = SharedHistoryProjection(container: container)
         partitionID = UUID()
         accountLease = ownerID.map(AccountPartitionLease.init)
+        libraryReceiver = accountLease.flatMap(makeLibraryReceiver)
         if let lease = accountLease {
+            let receiver = libraryReceiver
+            receiver?.scheduleReceive()
             let sync = AppCloudSyncCoordinator(
                 container: container, directoryURL: directory, audioPersistence: audioPersistence,
                 accountLease: lease,
@@ -413,16 +409,13 @@ final class MumlaDataStore {
                     guard lease.isActive else { throw CancellationError() }
                     try await self?.library?.reseedRetainedLibrary()
                 },
+                onRemoteChanges: { receiver?.scheduleReceive() },
                 onPersistenceError: onPersistenceError
             )
             cloudSync = sync
             Task {
                 await sync.start()
-                if lease.isActive {
-                    do { try await refreshSharedHistory() }
-                    catch { onPersistenceError?(error) }
-                    startArchivalMaintenance()
-                }
+                if lease.isActive { startArchivalMaintenance() }
             }
         }
         let persistence = audioPersistence
@@ -432,9 +425,29 @@ final class MumlaDataStore {
         }
     }
 
+    private func makeLibraryReceiver(lease: AccountPartitionLease) -> DictationLibraryReceiver? {
+        guard let library else { return nil }
+        do {
+            return DictationLibraryReceiver(archive: try library.archive(), store: library.store, projection: sharedHistoryProjection, lease: lease,
+                onEntries: { [weak library] entries in
+                    guard lease.isActive else { return }
+                    library?.receivedEntries(entries)
+                },
+                onFailure: { [onPersistenceError] error in Task { @MainActor in onPersistenceError?(error) } })
+        } catch {
+            onPersistenceError?(error)
+            return nil
+        }
+    }
+
+    func receiveLibrary() async throws {
+        try await libraryReceiver?.receive()
+    }
+
     func exportCombinedArchive() async throws -> URL {
         if let exportTask { return try await exportTask.value }
         guard let lease = accountLease, lease.isActive, let sync = cloudSync, let library else { throw AudioArchiveError.audioUnavailable }
+        let receiver = libraryReceiver
         let persistence = audioPersistence
         let archive = audioArchive
         let target = container
@@ -442,6 +455,7 @@ final class MumlaDataStore {
         let task = Task { @MainActor in
             try await sync.resumeRetainedLibraryRestoration()
             try await sync.catchUpForArchive()
+            try await receiver?.receive()
             guard lease.isActive else { throw CancellationError() }
             let recordings = try await Self.legacyRecordingInfos(in: target)
             var bytes = try await CombinedArchiveExporter.allocatedBytes(at: root)
@@ -1069,31 +1083,10 @@ final class MumlaDataStore {
     /// push-triggered automatic fetch. Useful when the app returns to the
     /// foreground.
     func fetchRemoteChanges() {
-        refreshAccount(invalidate: false)
+        refreshAccount()
+        libraryReceiver?.scheduleReceive()
         let cloudSync = cloudSync
-        Task {
-            await cloudSync?.fetchRemoteChanges()
-            do { try await refreshSharedHistory() }
-            catch { onPersistenceError?(error) }
-        }
-    }
-
-    private func refreshSharedHistory() async throws {
-        if let sharedHistoryTask { return try await sharedHistoryTask.value }
-        guard let library, let lease = accountLease, lease.isActive else { return }
-        let projection = sharedHistoryProjection
-        let taskID = UUID()
-        let task = Task {
-            try await library.refreshCatalog()
-            guard lease.isActive else { throw LibraryAgentError.accountChanged }
-            try await projection.apply(library.entries, lease: lease)
-        }
-        sharedHistoryTask = task
-        sharedHistoryTaskID = taskID
-        defer {
-            if sharedHistoryTaskID == taskID { sharedHistoryTask = nil; sharedHistoryTaskID = nil }
-        }
-        try await task.value
+        Task { await cloudSync?.fetchRemoteChanges() }
     }
 
     /// Keeps a visible cloud-backed view current using a persisted CloudKit zone
@@ -1101,15 +1094,15 @@ final class MumlaDataStore {
     /// polling never runs app-wide.
     func refreshRemoteChangesWhileVisible() async {
         guard let cloudSync else { return }
+        await Self.refreshWhileVisible(sync: cloudSync, receiver: libraryReceiver)
+    }
+
+    @concurrent
+    private static func refreshWhileVisible(sync: AppCloudSyncCoordinator, receiver: DictationLibraryReceiver?) async {
         while !Task.isCancelled {
-            await cloudSync.fetchRemoteChanges()
-            do { try await refreshSharedHistory() }
-            catch { onPersistenceError?(error) }
-            do {
-                try await Task.sleep(for: .seconds(1))
-            } catch {
-                return
-            }
+            await sync.fetchRemoteChanges()
+            try? await receiver?.receive()
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
         }
     }
 

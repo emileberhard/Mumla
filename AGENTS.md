@@ -206,9 +206,10 @@ container `iCloud.emileberhard.WisprClone`.
   canonical cloud writer. SwiftData rows with `unified/` sources are local read
   models. Profile writes go through its `DictationProfileWriter`: one at a
   time, each changing only its own field of the latest profile.
-- One publication helper owns producer retries and typed diagnostics; SpeechKit
-  owns recovery. The iOS library holds background time through sealing, results
-  and publication; [unified dictation](docs/design/unified-dictation.md) owns the lifetime.
+- SpeechKit owns publication retries and recovery; hosts add no retry timers or
+  controls, and only `DictationLibraryReceiver` receives. The iOS library
+  holds background time through sealing, results and publication;
+  [unified dictation](docs/design/unified-dictation.md) owns the lifetime.
 - `SharedHistoryProjection` materializes shared result IDs and original
   metadata into the account's SwiftData read models with no cloud outboxes and
   no audio downloads. `HistoryEntry.isHidden` keeps this device's Delete or
@@ -220,8 +221,8 @@ container `iCloud.emileberhard.WisprClone`.
   before copying.
 - `ProjectedZoneReceiver` persists old-zone metadata before advancing its token.
   CKSyncEngine schedules work but fetches no zones itself and never eagerly
-  downloads audio assets. `ProjectedCloudTransportProbe` verifies this only in a
-  Development-signed, isolated synthetic run.
+  downloads audio assets. `ProjectedCloudTransportProbe` and the synthetic
+  library probe run only Development-signed and isolated.
 - The opt-in Mac archival role retains originals outside purgeable caches and
   seals combined exports within a 64 GiB budget, keeping the latest two snapshots.
   An exhausted budget stops catch-up and never prunes originals.
@@ -229,8 +230,8 @@ container `iCloud.emileberhard.WisprClone`.
 - `mumla` requests run through the app's account lease; bounded private request
   files authorize them, not the wake URL ([contract](docs/design/library-agent-tools.md)).
   Ownership and sync controls never belong in Transcripts or the composer.
-- Signed `--dictation-library` commands run before app initialization; the
-  synthetic live probe requires Development signing ([design](docs/design/unified-dictation.md)).
+- Signed `--dictation-library` commands run before app initialization
+  ([design](docs/design/unified-dictation.md)).
 - Intentional CloudKit deletion pauses sync until explicit restoration.
   Encryption-reset recovery keeps a per-account restoration marker until
   metadata, results, profile and available originals are re-seeded; missing

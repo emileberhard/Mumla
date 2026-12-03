@@ -3,7 +3,7 @@
 Mumla defaults to Only Mine and learns its voice profile on the device. The
 engine, its model, rules, calibration and profile persistence are owned by
 SpeechKit's optional `SpeakerRecognition` product; see the
-[speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/0.8.0/docs/speaker-recognition.md).
+[speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/0.11.0/docs/speaker-recognition.md).
 Mumla owns the setting, access protocol, account partition, synced forget date,
 status wording, diagnostics and where everyone's text is retained.
 
@@ -25,8 +25,10 @@ With a trusted profile, the package watches voiced pieces and overlapping
 2-second windows every second. It requests labels when a piece or window
 matches the profile at 0.35 and either the piece detector fires or at least two
 windows score below 0.20 against the profile. A coherent mismatch alone cannot
-request a check with no recognizable owner. If the watcher is still checking
-when the ordinary transcript arrives, everyone's text is delivered immediately.
+request a check with no recognizable owner. A watcher still checking when the
+ordinary transcript arrives, as it can be for a saved recording, gets the same
+delivery budget as a labelled reply; if it is still checking at the deadline,
+everyone's text is delivered.
 
 MAI-Transcribe-2 breaks the plain transcript's line where it hears another
 speaker, so Mumla tells the package that its lines are speaker turns. A second

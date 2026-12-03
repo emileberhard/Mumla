@@ -411,8 +411,8 @@ final class FlowCoordinator {
         Task {
             defer { retryingRecoveryRecordingID = nil }
             do {
-                if try dataStore.recordingInfo(for: id).source.hasPrefix("unified/"), let library = dataStore.library {
-                    try await library.refreshArchive()
+                if try dataStore.recordingInfo(for: id).source.hasPrefix("unified/") {
+                    try await dataStore.receiveLibrary()
                     try await dataStore.retranscribe(id, using: transcriber)
                     return
                 }

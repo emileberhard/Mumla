@@ -83,7 +83,7 @@ nonisolated enum ProjectedCloudTransportProbe {
             let persistence = await AudioRecordingPersistence(container: container, archive: store.audioArchive)
             let first = AppCloudSyncCoordinator(container: container, directoryURL: root,
                 audioPersistence: persistence, accountLease: AccountPartitionLease(ownerID: owner),
-                onCloudDeletion: {}, onEncryptionReset: {}, onPersistenceError: nil)
+                onCloudDeletion: {}, onEncryptionReset: {}, onRemoteChanges: {}, onPersistenceError: nil)
             await first.start()
             let deadline = ContinuousClock.now.advanced(by: .seconds(60))
             while await first.transportProbeSnapshot().scheduledFetchCompletions == 0, ContinuousClock.now < deadline {
@@ -99,7 +99,7 @@ nonisolated enum ProjectedCloudTransportProbe {
             await first.stopTransportProbe()
             let second = AppCloudSyncCoordinator(container: container, directoryURL: root,
                 audioPersistence: persistence, accountLease: AccountPartitionLease(ownerID: owner),
-                onCloudDeletion: {}, onEncryptionReset: {}, onPersistenceError: nil)
+                onCloudDeletion: {}, onEncryptionReset: {}, onRemoteChanges: {}, onPersistenceError: nil)
             await second.start()
             try await second.catchUpForArchive()
             let b = await second.transportProbeSnapshot()
@@ -108,7 +108,7 @@ nonisolated enum ProjectedCloudTransportProbe {
             if FileManager.default.fileExists(atPath: token.path) { try FileManager.default.removeItem(at: token) }
             let replay = AppCloudSyncCoordinator(container: container, directoryURL: root,
                 audioPersistence: persistence, accountLease: AccountPartitionLease(ownerID: owner),
-                onCloudDeletion: {}, onEncryptionReset: {}, onPersistenceError: nil)
+                onCloudDeletion: {}, onEncryptionReset: {}, onRemoteChanges: {}, onPersistenceError: nil)
             await replay.start()
             try await replay.catchUpForArchive()
             let c = await replay.transportProbeSnapshot()

@@ -12,11 +12,16 @@ struct TranscriptsView: View {
         }
         .navigationTitle("Transcripts")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .task(id: scenePhase) {
+        .task(id: RemoteChangePolling(scenePhase: scenePhase, partitionID: coordinator.dataStore.partitionID)) {
             guard RemoteChangePollingPolicy.shouldPoll(in: scenePhase) else { return }
             await coordinator.dataStore.refreshRemoteChangesWhileVisible()
         }
     }
+}
+
+private struct RemoteChangePolling: Hashable {
+    let scenePhase: ScenePhase
+    let partitionID: UUID
 }
 
 private struct TranscriptList: View {
