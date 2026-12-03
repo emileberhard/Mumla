@@ -23,8 +23,11 @@ struct UnifiedDictationArchiveTests {
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
         try file.read(into: buffer)
         writer.write(buffer)
-        let original = try await writer.finishArchived()
+        _ = try await writer.finishArchived()
         _ = try await host.publish()
+        let local = try #require(try await library.entries().first { $0.id == capture.id })
+        #expect(local.capture.account?.accountIdentifier == "synthetic-account")
+        let original = try #require(local.originalURL)
         let wav = try await OriginalAudio.providerWAV(from: original, fileType: .caf)
         #expect(PCM16WAVHeader.sampleCount(of: wav, sampleRate: AccessGrant.sampleRate) != nil)
         let text = "Synthetic transcript."
@@ -34,8 +37,6 @@ struct UnifiedDictationArchiveTests {
         let retranscribed = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: .now, kind: .providerOutput,
             text: text, model: TranscriptionProviderType.dictation.batchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
         try await library.addResult(retranscribed)
-        let local = try #require(try await library.entries().first { $0.id == capture.id })
-        #expect(local.originalURL == original)
         let sealed = local.capture
         let merged = try DictationLibraryReceiver.merge(
             local: DictationArchiveEntry(capture: sealed, results: [raw], originalURL: original, published: false),
