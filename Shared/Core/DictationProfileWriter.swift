@@ -59,6 +59,7 @@ final class DictationProfileWriter {
         saveLanguages(languages, account: account, failures: 0)
     }
 
+    @discardableResult
     private func saveLanguages(_ languages: [String], account: DictationAccountSession, failures: Int) -> Task<Void, Never> {
         let id = UUID()
         latestLanguagesEdit = id
@@ -77,9 +78,9 @@ final class DictationProfileWriter {
                 languagesSave = .failed(languages)
                 failedLanguagesAccount = account
                 guard let delay = DictationRetrySchedule.delay(afterFailures: failures + 1) else { return }
-                languagesRetry = Task { [weak self] in
-                    do { try await self?.sleep(delay) } catch { return }
-                    guard let self, generation == self.generation, latestLanguagesEdit == id else { return }
+                languagesRetry = Task {
+                    do { try await sleep(delay) } catch { return }
+                    guard generation == self.generation, latestLanguagesEdit == id else { return }
                     saveLanguages(languages, account: account, failures: failures + 1)
                 }
             }
