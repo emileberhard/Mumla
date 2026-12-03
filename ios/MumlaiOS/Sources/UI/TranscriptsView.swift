@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftData
 import SwiftUI
 
@@ -29,10 +30,24 @@ private struct TranscriptList: View {
     let loadMore: (() -> Void)?
     let open: (UUID) -> Void
     @Environment(DictationCoordinator.self) private var coordinator
+    @Query private var recordings: [AudioRecording]
+    @Query private var hidden: [HistoryEntry]
+    @State private var previewURL: URL?
+    @State private var loadingAudioID: UUID?
+    @State private var failure: String?
+
+    init(entries: [HistoryEntry], loadMore: (() -> Void)?, open: @escaping (UUID) -> Void) {
+        self.entries = entries
+        self.loadMore = loadMore
+        self.open = open
+        let start = HistoryPaging.timelineStart(of: entries, hasMore: loadMore != nil)
+        _recordings = Query(HistoryPaging.recordings(since: start))
+        _hidden = Query(HistoryPaging.hiddenTranscripts(since: start))
+    }
 
     var body: some View {
-        let rows = entries.latestPerRecording()
-        let prefetch = HistoryPaging.prefetchIDs(rows)
+        let items = TranscriptTimeline.items(visible: entries, hidden: hidden, recordings: recordings)
+        let prefetch = HistoryPaging.prefetchIDs(items)
         List {
             if !coordinator.lastErrorMessage.isEmpty {
                 Section {
@@ -40,11 +55,19 @@ private struct TranscriptList: View {
                         .foregroundStyle(.orange)
                 }
             }
-            ForEach(TranscriptDay.grouping(rows, by: \.createdAt)) { day in
+            ForEach(TranscriptDay.grouping(items, by: \.createdAt)) { day in
                 Section {
-                    ForEach(day.entries) { entry in
-                        TranscriptRow(entry: entry) { open(entry.id) }
-                            .onAppear { if prefetch.contains(entry.id) { loadMore?() } }
+                    ForEach(day.entries) { item in
+                        Group {
+                            switch item {
+                            case .transcript(let entry):
+                                TranscriptRow(entry: entry) { open(entry.id) }
+                            case .untranscribed(let recording):
+                                UntranscribedRow(recording: recording, isLoadingAudio: loadingAudioID == recording.id,
+                                                 transcribe: transcribe, listen: listen)
+                            }
+                        }
+                        .onAppear { if prefetch.contains(item.id) { loadMore?() } }
                     }
                 } header: {
                     Text(day.title)
@@ -54,12 +77,72 @@ private struct TranscriptList: View {
             }
         }
         .listStyle(.plain)
-        .animation(.smooth, value: entries.first?.id)
+        .animation(.smooth, value: items.first?.id)
         .overlay {
-            if entries.isEmpty {
+            if items.isEmpty {
                 ContentUnavailableView("No Transcripts", systemImage: "waveform")
             }
         }
+        .quickLookPreview($previewURL)
+        .alert(failure ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {}
+    }
+
+    private func transcribe(_ recordingID: UUID) {
+        Task { failure = await coordinator.transcribeAgain(recordingID) }
+    }
+
+    private func listen(_ recordingID: UUID) {
+        Task {
+            loadingAudioID = recordingID
+            defer { loadingAudioID = nil }
+            do { previewURL = try await coordinator.dataStore.audioFile(for: recordingID) }
+            catch { failure = TranscriptionFailureMessage.text(for: error, allowance: coordinator.access.state) }
+        }
+    }
+}
+
+private struct UntranscribedRow: View {
+    let recording: AudioRecording
+    let isLoadingAudio: Bool
+    let transcribe: (UUID) -> Void
+    let listen: (UUID) -> Void
+    @Environment(DictationCoordinator.self) private var coordinator
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Not transcribed")
+                    .foregroundStyle(.secondary)
+                Text(recording.createdAt, format: .dateTime.hour().minute())
+                    .monospacedDigit()
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if isLoadingAudio || coordinator.retries.transcribing.contains(recording.id) {
+                ProgressView()
+                    .frame(width: 44, height: 44)
+            } else {
+                Button("Transcribe") { transcribe(recording.id) }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .padding(.vertical, 4)
+        .contextMenu {
+            Button("Transcribe", systemImage: "text.badge.plus") { transcribe(recording.id) }
+                .disabled(coordinator.retries.transcribing.contains(recording.id))
+            Button("Listen", systemImage: "play.circle") { listen(recording.id) }
+            ExportAudioLink(recordingID: recording.id, dataStore: coordinator.dataStore)
+            Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+        }
+        .swipeActions {
+            Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+        }
+    }
+
+    private func delete() {
+        coordinator.dataStore.hideRecording(recording.id)
     }
 }
 
@@ -171,16 +254,20 @@ struct TranscriptView: View {
     @Query private var matches: [HistoryEntry]
     @State private var copies = 0
     @State private var showsEveryone = false
+    @State private var failure: String?
 
     init(id: UUID) {
         _matches = Query(filter: #Predicate<HistoryEntry> { $0.id == id })
     }
 
     var body: some View {
-        if let entry = matches.first {
-            RecordingAvailability(recordingID: entry.audioRecordingID) { recordingID in
-                content(entry, recordingID: recordingID)
+        if let opened = matches.first {
+            LatestVersion(of: opened) { entry in
+                RecordingAvailability(recordingID: entry.audioRecordingID) { recordingID in
+                    content(entry, recordingID: recordingID)
+                }
             }
+            .alert(failure ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {}
         } else {
             ContentUnavailableView("Transcript Deleted", systemImage: "trash")
         }
@@ -189,6 +276,7 @@ struct TranscriptView: View {
     private func content(_ entry: HistoryEntry, recordingID: UUID?) -> some View {
         let isCopied = coordinator.copiedTranscript?.id == entry.id
         let shown = showsEveryone ? entry.unfilteredText ?? entry.text : entry.text
+        let isTranscribing = recordingID.map { coordinator.retries.transcribing.contains($0) } ?? false
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text(shown)
@@ -200,6 +288,9 @@ struct TranscriptView: View {
                 HStack {
                     if let recordingID {
                         ListenButton(recordingID: recordingID, dataStore: coordinator.dataStore)
+                    }
+                    if isTranscribing {
+                        ProgressView()
                     }
                     if entry.unfilteredText != nil {
                         Toggle(isOn: $showsEveryone) {
@@ -234,6 +325,10 @@ struct TranscriptView: View {
                     }
                     if let recordingID {
                         ExportAudioLink(recordingID: recordingID, dataStore: coordinator.dataStore)
+                        Button("Transcribe Again", systemImage: "arrow.clockwise") {
+                            Task { failure = await coordinator.transcribeAgain(recordingID) }
+                        }
+                        .disabled(isTranscribing)
                     }
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         coordinator.dataStore.deleteAllVersions(of: entry)
@@ -261,12 +356,32 @@ struct TranscriptView: View {
         let words = entry.text.split(whereSeparator: \.isWhitespace).count
         var parts = [String(localized: "\(words) words")]
         if !entry.deviceName.isEmpty {
-            parts.append(DictationLibraryPresentation.sourceName(entry.deviceName))
-        }
-        if entry.unfilteredText != nil {
-            parts.append(String(localized: "Other voices left out"))
+            parts.append(DictationSource.name(entry.deviceName))
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct LatestVersion<Content: View>: View {
+    let opened: HistoryEntry
+    @Query private var versions: [HistoryEntry]
+    @ViewBuilder let content: (HistoryEntry) -> Content
+
+    init(of opened: HistoryEntry, @ViewBuilder content: @escaping (HistoryEntry) -> Content) {
+        self.opened = opened
+        self.content = content
+        let recordingID = opened.audioRecordingID
+        var query = FetchDescriptor<HistoryEntry>(
+            predicate: recordingID.map { id in #Predicate<HistoryEntry> { $0.audioRecordingID == id && !$0.isHidden } }
+                ?? #Predicate<HistoryEntry> { _ in false },
+            sortBy: [SortDescriptor(\HistoryEntry.createdAt, order: .reverse)]
+        )
+        query.fetchLimit = 1
+        _versions = Query(query)
+    }
+
+    var body: some View {
+        content(versions.first ?? opened)
     }
 }
 
@@ -285,5 +400,38 @@ private struct RecordingAvailability<Content: View>: View {
 
     var body: some View {
         content(recordings.first?.id)
+    }
+}
+
+private struct ListenButton: View {
+    let recordingID: UUID
+    let dataStore: MumlaDataStore
+    @State private var previewURL: URL?
+    @State private var isDownloading = false
+    @State private var downloadError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button("Listen", systemImage: "play.circle") { Task { await listen() } }
+                    .disabled(isDownloading)
+                if isDownloading { ProgressView().controlSize(.small) }
+            }
+            if let downloadError {
+                Text(downloadError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            }
+        }
+        .quickLookPreview($previewURL)
+    }
+
+    private func listen() async {
+        isDownloading = true
+        defer { isDownloading = false }
+        do {
+            previewURL = try await dataStore.audioFile(for: recordingID)
+            downloadError = nil
+        } catch {
+            downloadError = error.localizedDescription
+        }
     }
 }

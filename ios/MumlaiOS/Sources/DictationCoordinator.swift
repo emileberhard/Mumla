@@ -232,6 +232,10 @@ final class DictationCoordinator {
     }
     private var recordingStopTask: Task<Void, Never>?
     private var accessPublishTask: Task<Void, Never>?
+    @ObservationIgnored private(set) lazy var retries = TranscriptionRetries(
+        needsTranscript: { [weak self] id in self?.dataStore.needsTranscript(id) ?? false },
+        attempt: { [weak self] id in try await self?.retranscribe(id) }
+    )
     private var routeValidation: ProbeSchedule?
     private var dictationStartedAt: Date?
     private var audioSessionInterrupted = false
@@ -243,8 +247,7 @@ final class DictationCoordinator {
         let (audioCommandStream, audioCommands) = AsyncStream.makeStream(of: AudioCommand.self)
         self.audioCommands = audioCommands
         let defaults = UserDefaults.standard
-        self.dictationLanguages = DictationLanguages.decode(preferenceSync.string(forKey: SharedPreferenceKey.dictationLanguages))
-            ?? DictationLanguages.systemDefault()
+        self.dictationLanguages = DictationLanguages.stored(in: preferenceSync)
         self.voices = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)) ?? .onlyMine
         let savedDuration = defaults.object(forKey: "sessionDuration") as? Int
         self.sessionDuration = SessionDuration(rawValue: savedDuration ?? 0) ?? .fifteenMinutes
@@ -896,6 +899,26 @@ final class DictationCoordinator {
         return AccessTranscript(text: text, voices: transcript.voices, unfilteredText: transcript.unfilteredText)
     }
 
+    func transcribeAgain(_ recordingID: UUID) async -> String? {
+        do {
+            try await retries.transcribe(recordingID)
+            return nil
+        } catch {
+            CrashReporting.capture(message: "Transcribe again failed", context: "transcription", error: error)
+            return TranscriptionFailureMessage.text(for: error, allowance: access.state)
+        }
+    }
+
+    private func retranscribe(_ recordingID: UUID) async throws {
+        if try dataStore.recordingInfo(for: recordingID).source.hasPrefix("unified/") {
+            try await dataStore.retranscribe(recordingID, using: transcriber)
+            return
+        }
+        let transcript = try await transcribe(wavData: dataStore.providerWAV(for: recordingID), recordingID: recordingID)
+        guard TranscriptSoundEvents.containsSpeech(transcript.text) else { throw AudioArchiveError.noSpeech }
+        dataStore.record(text: transcript.text, audioRecordingID: recordingID, unfilteredText: transcript.unfilteredText)
+    }
+
     // MARK: - Realtime Transcription
 
     private func scheduleRecordingStop() {
@@ -1136,6 +1159,7 @@ final class DictationCoordinator {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                retries.captureFailed(recordingID, error: error)
                 reportError(
                     TranscriptionFailureMessage.text(for: error, allowance: access.state),
                     error: error,

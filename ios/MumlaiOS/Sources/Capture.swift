@@ -6,6 +6,7 @@ import UIKit
 enum CaptureScreen: String, CaseIterable {
     case transcripts
     case transcriptsRecording = "transcripts-recording"
+    case transcriptsUntranscribed = "transcripts-untranscribed"
     case dictating
     case transcript
     case dictionary
@@ -24,6 +25,7 @@ enum CaptureScreen: String, CaseIterable {
         switch self {
         case .transcripts: "Transcripts"
         case .transcriptsRecording: "Transcripts · Recording"
+        case .transcriptsUntranscribed: "Transcripts · Not Transcribed"
         case .dictating: "Now Dictating"
         case .transcript: "Transcript"
         case .dictionary: "Dictionary"
@@ -85,7 +87,7 @@ struct CaptureView: View {
                 KeyboardScene(scenario: .processing)
             case .keyboardError:
                 KeyboardScene(scenario: .error)
-            case .transcripts, .transcriptsRecording, .dictating, .transcript, .dictionary, .search, .account:
+            case .transcripts, .transcriptsRecording, .transcriptsUntranscribed, .dictating, .transcript, .dictionary, .search, .account:
                 ContentView()
             case .proOffer:
                 ProOfferView(previewToken: UUID())
@@ -138,7 +140,7 @@ struct CaptureView: View {
         window.overrideUserInterfaceStyle = style
         let captured = try await withThrowingTaskGroup(of: (CaptureScreen, UIImage).self) { group in
             for next in screens {
-                CaptureFixture.configure(coordinator, for: next)
+                try CaptureFixture.configure(coordinator, for: next)
                 screen = next
                 guard await shown.next(isolation: #isolation) == next else {
                     throw CaptureError("the \(next.rawValue) screen did not appear")
@@ -365,7 +367,8 @@ private enum CaptureFixture {
         }
     }
 
-    static func configure(_ coordinator: DictationCoordinator, for screen: CaptureScreen) {
+    static func configure(_ coordinator: DictationCoordinator, for screen: CaptureScreen) throws {
+        try showUntranscribedRecording(screen == .transcriptsUntranscribed, in: coordinator)
         coordinator.transcriptsPath = []
         coordinator.selectedTab = switch screen {
         case .dictionary: .dictionary
@@ -385,6 +388,26 @@ private enum CaptureFixture {
             coordinator.access.preview("available")
             coordinator.setCapturePhase(.idle)
         }
+    }
+
+    private static let untranscribedRecordingID = UUID(uuidString: "00000000-0000-0000-0000-0000000000A1")!
+
+    private static func showUntranscribedRecording(_ shows: Bool, in coordinator: DictationCoordinator) throws {
+        let context = coordinator.dataStore.container.mainContext
+        let id = untranscribedRecordingID
+        if let recording = try context.fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == id })).first {
+            recording.isHidden = !shows
+        } else if shows {
+            let info = AudioRecordingInfo(
+                id: id, createdAt: .now - 10 * 60,
+                providerRawValue: TranscriptionProviderType.dictation.rawValue,
+                providerDisplayName: TranscriptionProviderType.dictationDisplayName,
+                deviceName: "iPhone", source: "ios/keyboard", durationMilliseconds: 4_200, byteCount: 52_000,
+                sha256: String(repeating: "b", count: 64), fileType: .caf
+            )
+            context.insert(try AudioRecording(info: info, uploaded: true))
+        }
+        try context.save()
     }
 
     static func transcriptWithAudio(in coordinator: DictationCoordinator) throws -> UUID {

@@ -55,7 +55,7 @@ private struct TranscriptPage: View {
 
     var body: some View {
         let hasMore = visible.count == limit
-        let windowStart: Date = !query.isEmpty ? .distantFuture : hasMore ? visible.last?.createdAt ?? .distantPast : .distantPast
+        let windowStart = query.isEmpty ? HistoryPaging.timelineStart(of: visible, hasMore: hasMore) : .distantFuture
         TranscriptList(coordinator: coordinator, visible: visible, windowStart: windowStart, query: query,
                        loadMore: hasMore ? loadMore : nil)
             .id(query)
@@ -77,8 +77,8 @@ private struct TranscriptList: View {
         self.visible = visible
         self.query = query
         self.loadMore = loadMore
-        _recordings = Query(filter: #Predicate<AudioRecording> { $0.createdAt >= windowStart }, sort: \.createdAt, order: .reverse)
-        _hidden = Query(filter: #Predicate<HistoryEntry> { $0.isHidden && $0.createdAt >= windowStart })
+        _recordings = Query(HistoryPaging.recordings(since: windowStart))
+        _hidden = Query(HistoryPaging.hiddenTranscripts(since: windowStart))
     }
 
     var body: some View {
@@ -152,7 +152,7 @@ private struct TranscriptRow: View {
 
     private var shown: String { showsEveryone ? entry.unfilteredText ?? entry.text : entry.text }
     private var isRetranscribing: Bool {
-        entry.audioRecordingID != nil && coordinator.retryingRecoveryRecordingID == entry.audioRecordingID
+        entry.audioRecordingID.map { coordinator.retries.transcribing.contains($0) } ?? false
     }
 
     var body: some View {
@@ -161,7 +161,7 @@ private struct TranscriptRow: View {
                 Text(shown)
                     .lineLimit(4)
                     .textSelection(.enabled)
-                RowDetails(date: entry.createdAt, device: DictationLibraryPresentation.sourceName(entry.deviceName), leftOthersOut: entry.unfilteredText != nil,
+                RowDetails(date: entry.createdAt, device: DictationSource.name(entry.deviceName), leftOthersOut: entry.unfilteredText != nil,
                            syncError: recording?.syncError)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -184,9 +184,9 @@ private struct TranscriptRow: View {
                 Button("Listen", systemImage: "play.circle") { listen(recordingID) }
                 ExportAudioLink(recordingID: recordingID, dataStore: coordinator.dataStore)
                 Button("Transcribe Again", systemImage: "arrow.clockwise") {
-                    coordinator.retryRecoverableTranscription(id: recordingID)
+                    coordinator.transcribeAgain(recordingID)
                 }
-                .disabled(coordinator.retryingRecoveryRecordingID != nil)
+                .disabled(isRetranscribing)
             }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) {
@@ -220,20 +220,19 @@ private struct UntranscribedRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Not transcribed")
                     .foregroundStyle(.secondary)
-                RowDetails(date: recording.createdAt, device: DictationLibraryPresentation.sourceName(recording.info?.deviceName ?? ""), leftOthersOut: false,
+                RowDetails(date: recording.createdAt, device: DictationSource.name(recording.info?.deviceName ?? ""), leftOthersOut: false,
                            syncError: recording.syncError)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if coordinator.retryingRecoveryRecordingID == recording.id || isLoadingAudio {
+            if isTranscribing || isLoadingAudio {
                 ProgressView().controlSize(.small)
             } else {
                 Button("Transcribe", action: transcribe)
-                    .disabled(coordinator.retryingRecoveryRecordingID != nil)
             }
         }
         .contextMenu {
             Button("Transcribe", systemImage: "text.badge.plus", action: transcribe)
-                .disabled(coordinator.retryingRecoveryRecordingID != nil)
+                .disabled(isTranscribing)
             Button("Listen", systemImage: "play.circle") { listen(recording.id) }
             ExportAudioLink(recordingID: recording.id, dataStore: coordinator.dataStore)
             Divider()
@@ -243,8 +242,10 @@ private struct UntranscribedRow: View {
         }
     }
 
+    private var isTranscribing: Bool { coordinator.retries.transcribing.contains(recording.id) }
+
     private func transcribe() {
-        coordinator.retryRecoverableTranscription(id: recording.id)
+        coordinator.transcribeAgain(recording.id)
     }
 }
 
