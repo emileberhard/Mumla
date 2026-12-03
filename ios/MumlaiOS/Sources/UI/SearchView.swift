@@ -50,23 +50,21 @@ struct SearchView: View {
 private struct SearchResults: View {
     let query: String
     let open: (UUID) -> Void
-    @Query private var entries: [HistoryEntry]
-
-    init(query: String, open: @escaping (UUID) -> Void) {
-        self.query = query
-        self.open = open
-        _entries = Query(filter: HistoryEntry.visible(matching: query), sort: \.createdAt, order: .reverse)
-    }
 
     var body: some View {
-        let results = entries.latestPerRecording()
-        List(results) { entry in
-            TranscriptRow(entry: entry) { open(entry.id) }
-        }
-        .overlay {
-            if results.isEmpty {
-                ContentUnavailableView.search(text: query)
+        VisibleHistoryPages(query: query) { entries, loadMore in
+            let results = entries.latestPerRecording()
+            let prefetch = HistoryPaging.prefetchIDs(results)
+            List(results) { entry in
+                TranscriptRow(entry: entry) { open(entry.id) }
+                    .onAppear { if prefetch.contains(entry.id) { loadMore?() } }
+            }
+            .overlay {
+                if results.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
             }
         }
+        .id(query)
     }
 }
