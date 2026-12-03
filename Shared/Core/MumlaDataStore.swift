@@ -709,8 +709,12 @@ final class MumlaDataStore {
         }
         let providerRawValue = TranscriptionProviderType.dictation.rawValue
         let destination = originalDestinations.removeValue(forKey: url)
-        if let id = library?.captureID(for: url), let target = captureContexts[id] {
-            let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+        if let library, let id = library.captureID(for: url), let target = captureContexts[id] {
+            let bytes: Data
+            do { bytes = try Data(contentsOf: url, options: .mappedIfSafe) }
+            catch where !FileManager.default.fileExists(atPath: url.path) {
+                bytes = try Data(contentsOf: try await library.original(for: id), options: .mappedIfSafe)
+            }
             let info = AudioRecordingInfo(
                 id: id, createdAt: .now, providerRawValue: providerRawValue,
                 providerDisplayName: TranscriptionProviderType.dictationDisplayName, deviceName: Self.deviceName,
