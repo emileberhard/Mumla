@@ -7,7 +7,7 @@ struct AudioArchiveView: View {
     @State private var limit = HistoryPaging.pageSize
 
     var body: some View {
-        RecordingPage(dataStore: dataStore, limit: limit) { limit += HistoryPaging.pageSize }
+        RecordingPage(dataStore: dataStore, limit: limit) { [limit] in self.limit = limit + HistoryPaging.pageSize }
             .task { await dataStore.refreshRemoteChangesWhileVisible() }
     }
 }
@@ -46,11 +46,12 @@ private struct RecordingList: View {
 
     var body: some View {
         let transcripts = HistoryPaging.latestTranscripts(history)
+        let prefetch = HistoryPaging.prefetchIDs(recordings)
         List {
             Section {
                 ForEach(recordings) { recording in
                     RecordingRow(recording: recording, transcript: transcripts[recording.id], dataStore: dataStore)
-                        .onAppear { if recording.id == recordings.last?.id { loadMore?() } }
+                        .onAppear { if prefetch.contains(recording.id) { loadMore?() } }
                 }
             } header: {
                 Text("Original Recordings")

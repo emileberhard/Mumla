@@ -54,9 +54,10 @@ private struct SearchResults: View {
     var body: some View {
         VisibleHistoryPages(query: query) { entries, loadMore in
             let results = entries.latestPerRecording()
+            let prefetch = HistoryPaging.prefetchIDs(results)
             List(results) { entry in
                 TranscriptRow(entry: entry) { open(entry.id) }
-                    .onAppear { if entry.id == results.last?.id { loadMore?() } }
+                    .onAppear { if prefetch.contains(entry.id) { loadMore?() } }
             }
             .overlay {
                 if results.isEmpty {

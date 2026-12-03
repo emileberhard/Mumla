@@ -4,6 +4,10 @@ import SwiftData
 enum HistoryPaging {
     static let pageSize = 60
 
+    static func prefetchIDs<Row: Identifiable>(_ rows: [Row]) -> Set<Row.ID> {
+        Set(rows.suffix(pageSize / 2).map(\.id))
+    }
+
     static func newestVisible(matching query: String, limit: Int) -> FetchDescriptor<HistoryEntry> {
         var descriptor = FetchDescriptor(
             predicate: HistoryEntry.visible(matching: query),

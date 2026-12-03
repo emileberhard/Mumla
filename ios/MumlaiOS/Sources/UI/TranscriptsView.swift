@@ -27,6 +27,7 @@ private struct TranscriptList: View {
 
     var body: some View {
         let rows = entries.latestPerRecording()
+        let prefetch = HistoryPaging.prefetchIDs(rows)
         List {
             if !coordinator.lastErrorMessage.isEmpty {
                 Section {
@@ -38,7 +39,7 @@ private struct TranscriptList: View {
                 Section {
                     ForEach(day.entries) { entry in
                         TranscriptRow(entry: entry) { open(entry.id) }
-                            .onAppear { if entry.id == rows.last?.id { loadMore?() } }
+                            .onAppear { if prefetch.contains(entry.id) { loadMore?() } }
                     }
                 } header: {
                     Text(day.title)
@@ -63,7 +64,7 @@ struct VisibleHistoryPages<Content: View>: View {
     @State private var limit = HistoryPaging.pageSize
 
     var body: some View {
-        VisibleHistoryPage(query: query, limit: limit, content: content) { limit += HistoryPaging.pageSize }
+        VisibleHistoryPage(query: query, limit: limit, content: content) { [limit] in self.limit = limit + HistoryPaging.pageSize }
     }
 }
 
