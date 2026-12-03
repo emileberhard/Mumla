@@ -101,14 +101,20 @@ enum SyntheticCapture {
 
     @MainActor
     static func publish(_ text: String, from store: DictationLibraryStore) async throws -> UUID {
+        let id = try await record(text, in: store)
+        let status = try await store.publishPending()
+        #expect(status.pendingCaptureCount == 0)
+        return id
+    }
+
+    @MainActor
+    static func record(_ text: String, in store: DictationLibraryStore) async throws -> UUID {
         let plan = try await store.makePlan(context: .prose, capabilities: UnifiedDictationLibrary.capabilities())
         let writer = try await store.beginCapture(plan: plan)
         try appendAudio(to: writer)
         let capture = try await writer.finish()
         try await store.addResult(DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: .now, kind: .providerOutput,
             text: text, model: "synthetic", contextWasUsed: false, parentResultID: nil, plan: plan))
-        let status = try await store.publishPending()
-        #expect(status.pendingCaptureCount == 0)
         return capture.id
     }
 

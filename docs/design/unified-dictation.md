@@ -131,7 +131,8 @@ combined exports await a pass before reading.
 The cursor is a catalog generation and revision, stored as
 `dictation-library-cursor.json` beside the partition's
 `TranscriptionHistory.store` and bound to that store's creation date. A launch
-therefore projects only what changed since the last pass. A recreated or
+therefore projects only what changed since the last pass, plus this device's
+captures that are not yet fully published. A recreated or
 in-memory store ignores the cursor and projects everything. A rebuilt replica
 catalog has a new generation and answers `isComplete`, which replaces the
 receiver's catalog and re-projects every capture. The cursor holds no user

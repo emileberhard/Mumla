@@ -35,23 +35,27 @@ import Testing
         let fixture = try await Fixture()
         defer { fixture.remove() }
         let first = try await SyntheticCapture.publish("First", from: fixture.remote)
+        let own = try await SyntheticCapture.publish("Own", from: fixture.local)
         let partitionA = fixture.root.appending(path: "history-a")
         let cursorA = partitionA.appending(path: "dictation-library-cursor.json")
         var history = MumlaDataStore(directoryURL: partitionA, cloudSyncEnabled: false)
         try await fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a").receive()
         #expect(FileManager.default.fileExists(atPath: cursorA.path))
+        #expect(try texts(in: history.container) == ["First", "Own"])
 
         try deleteRows(of: first, in: history.container)
+        try deleteRows(of: own, in: history.container)
+        let pending = try await SyntheticCapture.record("Pending", in: fixture.local)
         try await fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a").receive()
-        #expect(fixture.delivered.latest == [first])
-        #expect(try texts(in: history.container).isEmpty)
+        #expect(fixture.delivered.latest == [first, own, pending])
+        #expect(try texts(in: history.container) == ["Pending"])
 
         for suffix in ["", "-shm", "-wal"] {
             try? FileManager.default.removeItem(at: partitionA.appending(path: "TranscriptionHistory.store" + suffix))
         }
         history = MumlaDataStore(directoryURL: partitionA, cloudSyncEnabled: false)
         try await fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a").receive()
-        #expect(try texts(in: history.container) == ["First"])
+        #expect(try texts(in: history.container) == ["First", "Own", "Pending"])
         let savedA = try Data(contentsOf: cursorA)
 
         try await SyntheticCapture.switchAccount(of: [fixture.local, fixture.remote], in: fixture.cloud, to: "account-b")
@@ -63,7 +67,7 @@ import Testing
         #expect(try texts(in: historyB.container) == ["Other"])
         #expect(FileManager.default.fileExists(atPath: partitionB.appending(path: "dictation-library-cursor.json").path))
         #expect(try Data(contentsOf: cursorA) == savedA)
-        #expect(try texts(in: history.container) == ["First"])
+        #expect(try texts(in: history.container) == ["First", "Own", "Pending"])
     }
 
     @Test func requestsDuringAPassShareOneFollowUpPass() async throws {

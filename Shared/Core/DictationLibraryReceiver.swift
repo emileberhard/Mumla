@@ -101,13 +101,16 @@ actor DictationLibraryReceiver {
         let loaded = cursor != nil
         let remote: DictationCatalogChanges
         let projected: [DictationArchiveEntry]
+        let resumed: Bool
         if let cursor {
             remote = try await archive.changes(since: cursor)
             projected = remote.entries
+            resumed = false
         } else {
             remote = try await archive.changes(since: nil)
             savedCursor = loadSavedCursor()
             projected = if let savedCursor { try await archive.changes(since: savedCursor).entries } else { remote.entries }
+            resumed = savedCursor != nil
         }
         let localSeen = localChanges
         let readsLocal = remote.isComplete || localSeen != localChangesRead
@@ -121,7 +124,8 @@ actor DictationLibraryReceiver {
         for entry in local {
             next[entry.id] = try next[entry.id].map { try Self.merge(local: entry, remote: $0) } ?? entry
         }
-        let changedIDs = Set(projected.map(\.id)).union(local.map(\.id).filter { next[$0] != mirror[$0] })
+        let localChanged = local.filter { resumed ? !$0.published : next[$0.id] != mirror[$0.id] }.map(\.id)
+        let changedIDs = Set(projected.map(\.id)).union(localChanged)
         let changed = changedIDs.compactMap { next[$0] }
         if !changed.isEmpty { try await projection.apply(changed, lease: lease) }
         if remote.cursor != savedCursor {
