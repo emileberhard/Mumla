@@ -131,17 +131,18 @@ your devices hold these keys. Settings such as your languages sync through
 iCloud key-value storage.
 
 Mumla never deletes recordings on its own. Deleting or clearing transcripts in
-History removes them from your devices and iCloud and keeps their recordings;
+Transcripts removes them from your devices and iCloud and keeps their recordings;
 transcripts another app saved to the shared library are only hidden, on the
 device you deleted them on.
 Once iCloud holds a recording, its local copy moves to a cache folder the system
 may clear, and Mumla downloads it again when you play, export or transcribe it.
-On Mac, **Keep all originals on this Mac** keeps full local copies instead.
 Other apps from the same developer that use this
 iCloud library, such as RemoteCoder and AgenTTY, can save their dictations to
 it and use your shared dictation settings and dictionary; their own privacy
-policies describe them. To delete everything, delete Mumla's transcripts in
-History, remove its data from iCloud in your device's iCloud storage settings
+policies describe them. **Sync Dictations Between Apps**, on by default, also
+saves Mumla's dictations and their recordings to that shared library, where
+those apps can read them; turn it off to keep new dictations out of it. To delete everything, delete Mumla's transcripts in
+Transcripts, remove its data from iCloud in your device's iCloud storage settings
 and delete the app.
 
 On Mac, the `mumla` command-line tool reads your history and exports

@@ -310,7 +310,12 @@ seconds. Proxied WebSockets on every plan have no such read timeout, only an
 idle timeout, and live capture sends audio continuously; that is why the
 stream exists (decided 2026-11-04). Cloudflare can still end a WebSocket when it
 restarts its edge; that attempt fails like any lost connection and keeps the
-archived original for Transcribe Again. The service's own Azure leg stays one
+archived original for Transcribe Again. The app retries a capture whose failure
+it observed in the same run on SpeechKit's `DictationRetrySchedule` (10 s,
+30 s, 1, 5 and 10 minutes) through the Transcribe Again path, each attempt a new
+grant-backed request and one at a time per recording, skipping failures a retry
+cannot fix; nothing is persisted, so a failure from an earlier run keeps only
+the button. The service's own Azure leg stays one
 streamed HTTP request over loopback through the router, without Cloudflare;
 a 200-second paced upload and a 30-minute recording both finalized in about 3.4
 seconds there (observed 2026-11-04). Azure's streaming model was rejected: it is

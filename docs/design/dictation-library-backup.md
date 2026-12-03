@@ -2,6 +2,8 @@
 
 `scripts/dictation-library-backup` copies the sealed exports of a Mac's archival role into independent, verified recovery points at a destination you choose, such as a second disk. A destination on the same host is second-disk recovery, not off-host disaster recovery. The export is the working copy; the backup is separate bytes.
 
+The archival role is a maintainer setting with no UI. Turn it on for the Developer ID app with `defaults write emileberhard.WisprClone dictationArchiveRoleEnabled -bool true` (`false` turns it off) and relaunch Mumla.
+
 ## Contract
 
 ```

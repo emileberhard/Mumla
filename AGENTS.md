@@ -37,7 +37,7 @@ for the owner. Machine-specific values belong in ignored local files.
 | `ios/Shared/` | Code shared only by the iOS app and keyboard: `DictationBridge.swift` (App Group IPC), `DarwinNotifications.swift`, `CrashReporting.swift` |
 | `ios/MumlaiOS/Sources/Services/SessionAudioEngine.swift`, `AudioRouteValidationPolicy.swift` | iOS audio session and microphone routing |
 | `Shared/Core/` | Code shared by both apps: `DictationLanguages.swift` (ordered ISO 639-1 list, system languages by default), `CloudPreferenceStore.swift` (iCloud KVS), `MumlaDataStore.swift` (SwiftData models and outboxes), `AudioArchive.swift`, `OriginalAudio.swift`, `AppCloudSync.swift`, `UnifiedDictationLibrary.swift`, and the access client (`AccessClient.swift`, `MumlaAccess.swift`, `AccessTranscription.swift`) |
-| `Mumla.xcodeproj/project.xcproj` | The JSON Xcode project: targets, deployment versions, signing and entitlement wiring; edit it as JSON or in Xcode 27 |
+| `Mumla.xcodeproj/project.xcproj` | The JSON Xcode project: targets, deployment versions, signing and entitlement wiring |
 | `Apple/Config/` | Shared build settings (`Mumla.xcconfig`), per-target Info.plists and the per-channel entitlement maps `entitlements-{ios,macos,developer-id}.json` |
 | `Mumla/*.entitlements`, `ios/*/*.entitlements` | Entitlement values; every containing-app build uses the same CloudKit container and KVS identifier, Debug pins CloudKit to Production, and the keyboard has no iCloud |
 | `.local/GrantKit`, `scripts/prepare-packages`, `scripts/GrantKit.revision` | GrantKit, checked out by `just packages` at one revision; replace it with a symlink to your checkout for GrantKit work |
@@ -65,7 +65,7 @@ views theme-neutral: host apps supply button style, tint and spacing.
 - The product is Mumla. Keep the existing bundle, App Group, CloudKit, KVS,
   Keychain and persisted source identifiers, and the `WisprClone` directories
   under Application Support, Caches and Logs, so installed data stays readable.
-- Do not change signing, bundle IDs, App Group IDs or release secrets without
+- Change signing, bundle IDs, App Group IDs or release secrets only after
   verifying the App Store Connect and provisioning-profile consequences.
 - Minimum OS versions are iOS 26.0 and macOS 26.0; add no lower compatibility
   paths.
@@ -115,8 +115,10 @@ wizard's style rules.
   never sends audio past `audio_limit_samples` and stops normally at that
   bound. Batch recovery requests the recording's rounded duration. Only a
   service 401 or 503, at the handshake or before dispatch, resends with a new
-  grant; never resend an attempt that may have reached the provider. Grant
-  and allowance requests retry 503 after jittered 0.5, 1 and 2 s.
+  grant; never resend an attempt that may have reached the provider.
+  `TranscriptionRetries` retries this run's failed captures with new grants
+  on `DictationRetrySchedule`, serially. Grant and allowance
+  requests retry 503 after jittered 0.5, 1 and 2 s.
 - The keyboard reads `KeyboardAccessState` from the App Group and holds no
   credential. Provider-specific request rules belong to the access service.
 - Only Mine defaults on; profiles stay on-device and doubt or failure keeps
@@ -206,10 +208,9 @@ container `iCloud.emileberhard.WisprClone`.
   canonical cloud writer. SwiftData rows with `unified/` sources are local read
   models. Profile writes go through its `DictationProfileWriter`: one at a
   time, each changing only its own field of the latest profile.
-- SpeechKit owns publication retries and recovery; hosts add no retry timers or
-  controls, and only `DictationLibraryReceiver` receives. The iOS library
-  holds background time through sealing, results and publication;
-  [unified dictation](docs/design/unified-dictation.md) owns the lifetime.
+- SpeechKit owns publication retries and recovery, and only
+  `DictationLibraryReceiver` receives. The iOS library holds background time
+  through sealing, results and publication ([design](docs/design/unified-dictation.md)).
 - `SharedHistoryProjection` materializes shared result IDs and original
   metadata into the account's SwiftData read models with no cloud outboxes and
   no audio downloads. `HistoryEntry.isHidden` keeps this device's Delete or
@@ -223,16 +224,17 @@ container `iCloud.emileberhard.WisprClone`.
   CKSyncEngine schedules work but fetches no zones itself and never eagerly
   downloads audio assets. `ProjectedCloudTransportProbe` and the synthetic
   library probe run only Development-signed and isolated.
-- The opt-in Mac archival role retains originals outside purgeable caches and
-  seals combined exports within a 64 GiB budget, keeping the latest two snapshots.
+- The Mac archival role (a maintainer `defaults` key, no UI) retains originals
+  outside purgeable caches and seals combined exports within a 64 GiB budget, keeping the latest two snapshots.
   An exhausted budget stops catch-up and never prunes originals.
   Independent recovery points follow the [backup contract](docs/design/dictation-library-backup.md).
 - `mumla` requests run through the app's account lease; bounded private request
   files authorize them, not the wake URL ([contract](docs/design/library-agent-tools.md)).
-  Ownership and sync controls never belong in Transcripts or the composer.
+- Whatever the app or SpeechKit can do is automatic; the only user controls are
+  the sync toggle, Transcribe Again and post-deletion restoration.
 - Signed `--dictation-library` commands run before app initialization
   ([design](docs/design/unified-dictation.md)).
-- Intentional CloudKit deletion pauses sync until explicit restoration.
+- Intentional CloudKit deletion pauses sync until the user restores.
   Encryption-reset recovery keeps a per-account restoration marker until
   metadata, results, profile and available originals are re-seeded; missing
   originals stay an actionable incomplete recovery.
@@ -255,7 +257,7 @@ container `iCloud.emileberhard.WisprClone`.
   holds the page, published with `just publish-page`; it links to the newest
   GitHub release's `Mumla.dmg` and reads its version, size and digest from the
   GitHub API. Never upload a DMG by hand. The iOS card links to the
-  Public Beta group's public TestFlight link.
+  Public Beta TestFlight link.
 - The access session lives in the data-protection Keychain (`KeychainStore`,
   DP-only queries). macOS grants keychain access groups only from a
   provisioning profile (TN3137), so Debug signs with "Mumla Mac Development"
@@ -284,8 +286,7 @@ container `iCloud.emileberhard.WisprClone`.
   ownership on `viewDidAppear` and on the user's start/stop tap, and marks a
   transcript inserted only after a live, visible controller accepts it.
   Deactivated clients never refresh or consume transcripts.
-  `MumlaKeyboardTests` (`just test-keyboard`) covers delivery with isolated
-  defaults.
+  `just test-keyboard` covers delivery with isolated defaults.
 - Delivery is observable afterwards: lifecycle, ownership and insertion
   breadcrumbs (category `keyboard_delivery`) reach Sentry Logs and the device
   log at notice level; the keyboard reports an owner that cannot insert, and
@@ -294,7 +295,7 @@ container `iCloud.emileberhard.WisprClone`.
 - Key haptics and clicks are press-down feedback owned by `KeyboardFeedback`.
   Key rows keep contiguous hit targets with inset visual keycaps.
 - "Start Session" must keep working from the extension; verify the launch path
-  before replacing its `Link`-based behavior.
+  before replacing its `Link`.
 - The automatic start haptic is a durable App Group handoff: persist it before
   opening the app, let the visible controller deliver it after revalidating
   state, and clear it only after submission; never bind it to the launching
@@ -380,8 +381,7 @@ container `iCloud.emileberhard.WisprClone`.
   screen content. Sentry's network breadcrumbs record full HTTP query strings,
   so keep user content out of request URLs; it does not track WebSocket tasks.
 - When the apps change what they store or send, update `PRIVACY.md` in the
-  same change and tell the maintainer, because the App Store privacy label must
-  match.
+  same change and tell the maintainer: the App Store privacy label must match.
 - The iOS app's and keyboard's `PrivacyInfo.xcprivacy` declare each
   required-reason API and collected data type; declare new uses in the same
   change.
@@ -481,8 +481,8 @@ channel. The GitHub release rechecks the service and publishes `Mumla.dmg`.
   digest a retry must match. Re-running all jobs builds a different DMG that
   the published one rejects; a mismatch or a fix ships as the next patch.
 - The `testflight` environment (App Store Connect, Developer ID, Sentry,
-  CloudKit token) admits only version tags, and only the maintainer may
-  create tags, so only maintainer tags reach its secrets.
+  CloudKit token) admits only version tags, which only the maintainer may
+  create.
 - Cloud signing needs the App Group on every App ID; capability edits
   invalidate profiles, including the `testflight` Developer ID profile secret.
 - iOS and the sandboxed Mac target share `emileberhard.WisprClone.ios` (one App
@@ -497,7 +497,7 @@ channel. The GitHub release rechecks the service and publishes `Mumla.dmg`.
 Ask the maintainer before destructive git operations, deleting user data,
 changing signing identities, changing plan limits or an account's allowance, or
 sending externally visible communication not explicitly requested. Check
-Apple's current documentation, or crash diagnostics, rather than guessing when
+Apple's current documentation or crash diagnostics instead of guessing when
 behavior depends on keyboard extension policy, audio sessions, haptics, App
 Groups or CloudKit.
 

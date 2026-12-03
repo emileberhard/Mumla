@@ -1,9 +1,9 @@
 # Unified dictation
 
 SpeechKit owns the optional `DictationLibrary` product. Mumla edits the
-shared personal profile and dictionary and browses recordings made by itself
+shared personal profile and dictionary and lists recordings made by itself
 and by other speech apps that use the same library, such as RemoteCoder and
-AgenTTY. Each producer publishes directly; opening Mumla on the recording
+AgenTTY, in its one Transcripts list. Each producer publishes directly; opening Mumla on the recording
 device is not required for publication. Mumla continues finishing and publication
 through the iOS app's available background time.
 
@@ -25,17 +25,18 @@ CloudKit entitlements do not provide server-enforced per-app append-only
 access; the narrow publisher API is an application boundary.
 
 Account changes invalidate leases and isolate cached state and pending writes.
-Unverified captures are held for explicit assignment; known other-account
-captures cannot be adopted. Older local Mumla history has no proven owner, so
+SpeechKit assigns ownerless captures to the confirmed account on its own; a
+capture expected for another account waits for that account and is never
+adopted. Older local Mumla history has no proven owner, so
 it stays separate until it is inspected and explicitly reconciled; it is never
 assigned to the current account or included in that account's backup
 implicitly.
 
 Producer storage is capped at 512 MiB. Each publication pass releases the
 oldest fully uploaded originals whose capture and chunks still exist in CloudKit
-until the store is at most half full. Held, unacknowledged and missing-cloud
-originals stay local. Free Uploaded Local Audio releases the rest on request.
-The optional macOS archive role retains a full
+until the store is at most half full; unacknowledged and missing-cloud
+originals stay local, and there is no manual release.
+The macOS archive role, a maintainer setting with no UI, retains a full
 replica and composes unified and confirmed legacy exports within a 64 GiB
 budget. `CombinedArchiveExporter` seals them under
 `CombinedDictationExports/<account-hash>/<timestamp-UUID>`. An exhausted budget
@@ -67,6 +68,15 @@ retained data for the same account.
 
 ## Preferences and latency
 
+Sync Dictations Between Apps (the iOS Account list, the Mac's General
+settings) is the one sharing control. It writes the shared profile's
+`archiveEnabled` through `DictationProfileWriter`, defaults on and is disabled
+without a confirmed account. A confirmed account without a shared profile gets
+one created automatically with sharing on, seeded from the current languages
+and dictionary; creation never overwrites an existing profile, so an earlier
+choice to turn sharing off stays. The restoration decision after an intentional
+iCloud deletion appears directly under the toggle.
+
 Connected apps display and edit the shared model preference. Mumla shows no
 model or cleanup controls and always dictates with MAI-Transcribe-2 without
 cleanup. Spoken Languages in Settings is the one place for languages, and it
@@ -77,7 +87,8 @@ store's live state, so the two can disagree briefly during a refresh. A
 ready shared profile owns languages (an empty list means Automatic). Without
 one, the local list owns them until archival consent is known; after that,
 dictation uses an unverified plan with Automatic and the section is read-only
-with its reason. Profile saves show their progress and failures in place.
+with its reason. Profile saves show their progress and failures in place, and
+a failed language save retries on SpeechKit's `DictationRetrySchedule`.
 `DictationProfileWriter` runs one profile write at a time: each fetches the
 latest profile when its turn comes, changes only its own field (languages or
 recording storage), saves with the change tag and retries once on a conflict.
@@ -90,7 +101,7 @@ the dictionary: capture plans take its terms at capture time, because the
 shared profile's dictionary is the uploaded vocabulary and lags pending edits. Local microphone permissions, app shortcuts
 and delivery behavior remain host-owned.
 
-Archival status belongs in Settings, never in a composer. Original sealing runs
+No screen shows archival status, ownership or storage. Original sealing runs
 independently of text delivery and is drained by its library owner. Mumla ends
 microphone buffering before overlapping original sealing and provider
 finalization. PCM journals remain recoverable throughout sealing.
@@ -123,8 +134,8 @@ complete response.
 
 Passes run off the main actor one at a time; requests during a pass share one
 follow-up pass. CKSyncEngine's `didFetchChanges`, app activation, each
-publication outcome that published something, Transcribe Again and releasing
-uploaded originals request a pass. While Transcripts or Recordings is visible,
+publication outcome that published something and Transcribe Again request a
+pass. While Transcripts is visible,
 the existing one-second fallback cadence requests one too. Agent requests and
 combined exports await a pass before reading.
 
@@ -166,8 +177,7 @@ reads `publicationOutcomes()` and logs only a failed pass or a changed held
 count: trigger, duration, next attempt, pending and held counts, and at most
 three capture failures with only UUID, typed case, domain and numeric code via
 `DiagnosticError`. No descriptions, account identifiers or dictation content
-enter these records. Each outcome also refreshes the published status, profile
-state and held list.
+enter these records. Each outcome also refreshes the profile state.
 
 The Development-only synthetic CloudKit probe observes publication from a
 second reader and immediately verifies any visible capture's original. It
