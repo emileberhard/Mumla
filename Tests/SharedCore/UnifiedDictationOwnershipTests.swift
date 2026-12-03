@@ -13,7 +13,7 @@ import Testing
         #expect(prepared.plan.dictionary == ["Mumla"])
         #expect(try await store.ownership(ofCapture: prepared.id) == .awaitingVerification)
         try await library.validateProviderCapture(prepared.id)
-        #expect(try await store.heldCaptures().isEmpty)
+        #expect(try await store.status().heldCaptureCount == 0)
 
         try await SyntheticCapture.switchAccount(of: [store], in: cloud, to: "account-b")
         #expect(try await store.ownership(ofCapture: prepared.id) == .held)
@@ -36,8 +36,8 @@ import Testing
         let root = URL.temporaryDirectory.appending(path: "SyntheticOwnership-\(UUID())")
         let cloud = SyntheticLibraryCloud(account: "account-a", profile: SyntheticCapture.profile(archiveEnabled: archiveEnabled))
         let store = try DictationLibraryStore(directory: root.appending(path: "producer"), source: "synthetic", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
-        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: TestDictationBackgroundExecution(), vocabulary: { ["Mumla"] },
-            onAccountChange: { _ in }, onCapturesChanged: {}, onExportRequested: { throw DictationLibraryError.profileUnavailable }, onArchiveRoleChanged: {})
+        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: TestDictationBackgroundExecution(), languages: { [] }, vocabulary: { ["Mumla"] },
+            onAccountChange: { _ in }, onCapturesChanged: {})
         await library.refresh()
         #expect(store.accountSession()?.accountIdentifier == "account-a")
         return (root, cloud, store, library)

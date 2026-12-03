@@ -75,7 +75,7 @@ nonisolated enum DictationLibraryCloudProbe {
             unsafe samples.initialize(repeating: 0.1, count: 8_820)
             try heldWriter.configure(format: format)
             heldWriter.append(buffer)
-            let held = try await heldWriter.finish()
+            _ = try await heldWriter.finish()
             let heldOriginal = try Data(contentsOf: heldWriter.originalURL)
             try writer.configure(format: format)
             writer.append(buffer)
@@ -128,8 +128,7 @@ nonisolated enum DictationLibraryCloudProbe {
             let reclaimed = try await tightStore.publishPending()
             guard reclaimed.pendingCaptureCount == 0, reclaimed.failures.isEmpty, reclaimed.usedBytes < uploaded.usedBytes,
                   !FileManager.default.fileExists(atPath: writer.originalURL.path),
-                  try Data(contentsOf: heldWriter.originalURL) == heldOriginal,
-                  try await tightStore.heldCaptures().contains(where: { $0.id == held.id && $0.originalURL != nil }) else { throw AudioArchiveError.invalidRecording }
+                  try Data(contentsOf: heldWriter.originalURL) == heldOriginal else { throw AudioArchiveError.invalidRecording }
             let cloudIDs = [CKRecord.ID(recordName: "capture-\(capture.id.uuidString)", zoneID: HistoryCloudSchema.zoneID)]
                 + (0..<chunks).map { CKRecord.ID(recordName: "original-\(capture.id.uuidString)-\($0)", zoneID: HistoryCloudSchema.zoneID) }
             let cloudRecords = try await database.records(for: cloudIDs, desiredKeys: [])
@@ -139,9 +138,8 @@ nonisolated enum DictationLibraryCloudProbe {
             }
             let library = try await MainActor.run {
                 UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root.appendingPathComponent("host")),
-                    rootDirectory: root.appendingPathComponent("host"), background: AppDictationBackgroundExecution(), vocabulary: { [term] },
-                    onAccountChange: { _ in }, onCapturesChanged: {}, onExportRequested: { throw AudioArchiveError.invalidRecording },
-                    onArchiveRoleChanged: {})
+                    rootDirectory: root.appendingPathComponent("host"), background: AppDictationBackgroundExecution(), languages: { profile.languages }, vocabulary: { [term] },
+                    onAccountChange: { _ in }, onCapturesChanged: {})
             }
             await library.refresh()
             try await verifyReceive(library: library, capture: capture, root: root)

@@ -51,8 +51,6 @@ import Testing
         let status = try await fixture.library.store.status()
         #expect(status.pendingCaptureCount == 1)
         #expect(status.failures.isEmpty)
-        #expect(fixture.library.lastError == nil)
-        #expect(fixture.library.publicationStatus?.pendingCaptureCount == 1)
         #expect(fixture.background.holds == 1)
         #expect(fixture.background.releases == 1)
     }
@@ -94,7 +92,7 @@ import Testing
         #expect(Set(names) == Set(["capture-\(first.id.uuidString)", "capture-\(second.id.uuidString)"]))
     }
 
-    @Test func anOfflinePassPublishesItsCurrentPendingStatus() async throws {
+    @Test func anOfflinePassLeavesTheCapturePendingWithoutAFailure() async throws {
         let fixture = try await fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let prepared = try #require(try await fixture.library.prepareCapture(context: .chat))
@@ -103,8 +101,9 @@ import Testing
         await fixture.cloud.failCreates(CKError(.networkUnavailable))
         try await fixture.library.finish(writer)
         await #expect(throws: DictationLibraryError.cloudFailure(domain: CKErrorDomain, code: CKError.networkUnavailable.rawValue)) { try await fixture.library.publish() }
-        #expect(fixture.library.publicationStatus?.pendingCaptureCount == 1)
-        #expect(fixture.library.publicationStatus?.failures.isEmpty == true)
+        let status = try await fixture.library.store.status()
+        #expect(status.pendingCaptureCount == 1)
+        #expect(status.failures.isEmpty)
     }
 
     @Test func anEmptyCaptureStillAcceptsTheResultAfterFinish() async throws {
@@ -151,7 +150,7 @@ import Testing
         let cloud = PublicationCloud(preferences: profile)
         let store = try DictationLibraryStore(directory: root.appending(path: "producer"), source: "synthetic", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
         let background = TestDictationBackgroundExecution()
-        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: background, vocabulary: { [] }, onAccountChange: { _ in }, onCapturesChanged: {}, onExportRequested: { throw DictationLibraryError.profileUnavailable }, onArchiveRoleChanged: {})
+        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: background, languages: { [] }, vocabulary: { [] }, onAccountChange: { _ in }, onCapturesChanged: {})
         await library.refresh()
         background.reset()
         return (root, library, cloud, background)

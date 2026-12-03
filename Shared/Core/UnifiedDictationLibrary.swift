@@ -15,7 +15,6 @@ enum SpokenLanguagesOwner: Equatable {
         case checking
         case signedOut
         case unreachable
-        case noSharedProfile
     }
 
     case local
@@ -60,21 +59,12 @@ final class UnifiedDictationLibrary {
     private var plans: [UUID: (plan: DictationPlan, account: String?)] = [:]
     private var archivalConsentKnown = UserDefaults.standard.bool(forKey: "dictationArchiveConsent")
     private(set) var accountSession: DictationAccountSession?
-    private(set) var heldCaptures: [DictationHeldCapture] = []
     private(set) var entries: [DictationArchiveEntry] = []
-    private(set) var publicationStatus: DictationPublicationStatus?
-    private(set) var archiveRefreshedAt: Date?
-    private(set) var lastExportURL: URL?
-    var lastError: String?
-    var archiveRoleEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(archiveRoleEnabled, forKey: "dictationArchiveRoleEnabled")
-            onArchiveRoleChanged()
-        }
-    }
+    private var archiveSave: Bool?
+    @ObservationIgnored private var creatingProfile: DictationAccountSession?
+    let archiveRoleEnabled = UserDefaults.standard.bool(forKey: "dictationArchiveRoleEnabled")
     @ObservationIgnored private var publicationRequested = false
     @ObservationIgnored private var lastOutcomeStatus: DictationPublicationStatus?
-    @ObservationIgnored private var publicationError: String?
     @ObservationIgnored private var publicationTask: Task<DictationPublicationStatus, any Error>?
     @ObservationIgnored private let background: any DictationBackgroundExecution
     @ObservationIgnored private lazy var work = DictationLibraryWork(background: background) { [weak self] in
@@ -83,11 +73,10 @@ final class UnifiedDictationLibrary {
     private var accountTask: Task<Void, Never>?
     private var outcomeTask: Task<Void, Never>?
     private var reader: DictationArchive?
+    private let languages: @MainActor () -> [String]
     private let vocabulary: @MainActor () -> [String]
     private let onAccountChange: @MainActor (DictationAccountSession?) -> Void
     private let onCapturesChanged: @MainActor () -> Void
-    private let onExportRequested: @MainActor () async throws -> URL
-    private let onArchiveRoleChanged: @MainActor () -> Void
 
     static func makeStore(rootDirectory: URL) throws -> DictationLibraryStore {
         try DictationLibraryStore(
@@ -99,20 +88,17 @@ final class UnifiedDictationLibrary {
     init(store: DictationLibraryStore,
          rootDirectory: URL,
          background: any DictationBackgroundExecution,
+         languages: @escaping @MainActor () -> [String],
          vocabulary: @escaping @MainActor () -> [String],
          onAccountChange: @escaping @MainActor (DictationAccountSession?) -> Void,
-         onCapturesChanged: @escaping @MainActor () -> Void,
-         onExportRequested: @escaping @MainActor () async throws -> URL,
-         onArchiveRoleChanged: @escaping @MainActor () -> Void) {
+         onCapturesChanged: @escaping @MainActor () -> Void) {
         self.background = background
         self.store = store
         self.rootDirectory = rootDirectory
+        self.languages = languages
         self.vocabulary = vocabulary
         self.onAccountChange = onAccountChange
         self.onCapturesChanged = onCapturesChanged
-        self.onExportRequested = onExportRequested
-        self.onArchiveRoleChanged = onArchiveRoleChanged
-        archiveRoleEnabled = UserDefaults.standard.bool(forKey: "dictationArchiveRoleEnabled")
         accountTask = Task { [weak self] in
             for await session in await store.accountEvents() {
                 guard let self else { return }
@@ -136,22 +122,14 @@ final class UnifiedDictationLibrary {
             guard store.accountSession() == session else { throw DictationLibraryError.accountChanged }
             applyAccountSession(session)
             applyProfileState(state)
-            heldCaptures = try await unassignedCaptures()
             for entry in try await store.entries() where plans[entry.id] == nil {
                 plans[entry.id] = (entry.capture.plan, session?.accountIdentifier)
             }
-            publicationStatus = try await publish()
-            heldCaptures = try await unassignedCaptures()
-            lastError = nil
+            try await publish()
         } catch {
             profileState = await store.profileState()
-            publicationStatus = try? await store.status()
-            if !(error is CancellationError) { lastError = error.localizedDescription }
+            if !(error is CancellationError) { notice("Dictation library refresh failed", metadata: DiagnosticError(error).metadata) }
         }
-    }
-
-    private func unassignedCaptures() async throws -> [DictationHeldCapture] {
-        try await store.heldCaptures().filter { $0.reason == .unverifiedPlan }
     }
 
     private func applyProfileState(_ state: DictationProfileState) {
@@ -161,36 +139,53 @@ final class UnifiedDictationLibrary {
             profile = snapshot.profile
             archivalConsentKnown = snapshot.profile.archiveEnabled
             UserDefaults.standard.set(snapshot.profile.archiveEnabled, forKey: "dictationArchiveConsent")
-        case .absent: profile = nil
+        case .absent:
+            profile = nil
+            createProfile()
         case .unverified, .unavailable: break
+        }
+    }
+
+    private func createProfile() {
+        guard let accountSession, creatingProfile != accountSession else { return }
+        creatingProfile = accountSession
+        let creation = profileWriter.createIfAbsent(newProfile(), account: accountSession)
+        Task {
+            guard case .failure(let error) = await creation.result, creatingProfile == accountSession else { return }
+            creatingProfile = nil
+            notice("Dictation profile creation failed", metadata: DiagnosticError(error).metadata)
+        }
+    }
+
+    private func newProfile() -> DictationProfile {
+        DictationProfile(languages: languages(), dictionary: vocabulary())
+    }
+
+    var sharesDictations: Bool { archiveSave ?? profile?.archiveEnabled ?? true }
+
+    func setSharesDictations(_ enabled: Bool) {
+        guard let accountSession else { return }
+        archiveSave = enabled
+        let save = profileWriter.submit(.archiveEnabled(enabled), account: accountSession, creatingFrom: newProfile())
+        Task {
+            let result = await save.result
+            guard self.accountSession == accountSession, archiveSave == enabled else { return }
+            archiveSave = nil
+            if case .failure(let error) = result { notice("Dictation sharing change failed", metadata: DiagnosticError(error).metadata) }
         }
     }
 
     private func received(_ outcome: DictationPublicationOutcome) async {
         let previous = lastOutcomeStatus
-        if let status = outcome.status {
-            lastOutcomeStatus = status
-            publicationStatus = status
-        }
+        if let status = outcome.status { lastOutcomeStatus = status }
         logPublication(outcome, previous: previous)
         if outcome.trigger == .request || outcome.status.map({ $0.pendingCaptureCount < (previous?.pendingCaptureCount ?? .max) }) == true {
             onCapturesChanged()
-        }
-        if let error = outcome.error {
-            lastError = error.localizedDescription
-            publicationError = lastError
-        } else if let publicationError, lastError == publicationError {
-            lastError = nil
-            self.publicationError = nil
         }
         let session = accountSession
         let state = await store.profileState()
         guard store.accountSession() == session, accountSession == session else { return }
         applyProfileState(state)
-        if let status = outcome.status, status.heldCaptureCount != previous?.heldCaptureCount ?? 0 {
-            do { heldCaptures = try await unassignedCaptures() }
-            catch { lastError = error.localizedDescription }
-        }
     }
 
     private func applyAccountSession(_ session: DictationAccountSession?) {
@@ -200,24 +195,15 @@ final class UnifiedDictationLibrary {
         historyResults = [:]
         profileState = .unverified
         entries = []
-        archiveRefreshedAt = nil
-        lastExportURL = nil
-        publicationStatus = nil
-        lastError = nil
+        archiveSave = nil
+        creatingProfile = nil
         reader = nil
         profileWriter.accountChanged()
+        if let session { profileWriter.retryLanguages(account: session) }
         onAccountChange(session)
     }
 
     var languagesSave: SpokenLanguagesSave? { profileWriter.languagesSave }
-
-    func retrySpokenLanguages() {
-        guard profileWriter.retryLanguages(account: accountSession) == nil else { return }
-        Task {
-            await refresh()
-            profileWriter.retryLanguages(account: accountSession)
-        }
-    }
 
     func updateProfile(_ edit: DictationProfileEdit, account: DictationAccountSession, creatingFrom base: DictationProfile) async throws {
         try await profileWriter.submit(edit, account: account, creatingFrom: base).value
@@ -227,7 +213,6 @@ final class UnifiedDictationLibrary {
         guard accountSession == account else { return }
         do { try store.validateAccountSession(account) } catch { return }
         applyProfileState(await store.profileState())
-        publicationStatus = try? await store.status()
     }
 
     func spokenLanguagesOwner(iCloudSignedOut: Bool) -> SpokenLanguagesOwner {
@@ -257,17 +242,10 @@ final class UnifiedDictationLibrary {
         case .localSettings: .local
         case .unverifiedProfile:
             switch state {
-            case .absent: .unavailable(.noSharedProfile)
             case .unavailable: .unavailable(iCloudSignedOut ? .signedOut : .unreachable)
-            case .unverified, .ready: .unavailable(.checking)
+            case .absent, .unverified, .ready: .unavailable(.checking)
             }
         }
-    }
-
-    func reconcileHeldCapture(_ id: UUID, expectedAccount: DictationAccountSession) async throws {
-        try await store.reconcileHeldCapture(id: id, session: expectedAccount)
-        heldCaptures = try await unassignedCaptures()
-        publicationStatus = try await publish()
     }
 
     static func capabilities() throws -> DictationCapabilities {
@@ -298,9 +276,7 @@ final class UnifiedDictationLibrary {
                   case .ready(let snapshot) = state else { throw DictationLibraryError.accountChanged }
             account = snapshot.accountIdentifier
         case .unverifiedProfile:
-            var localProfile = DictationProfile(languages: [], dictionary: [])
-            localProfile.archiveEnabled = true
-            plan = DictationPlan(unverifiedProfile: localProfile, context: context, capabilities: capabilities)
+            plan = DictationPlan(unverifiedProfile: DictationProfile(languages: [], dictionary: []), context: context, capabilities: capabilities)
         case .localSettings:
             return nil
         }
@@ -317,7 +293,6 @@ final class UnifiedDictationLibrary {
 
     func receivedEntries(_ entries: [DictationArchiveEntry]) {
         self.entries = entries
-        archiveRefreshedAt = .now
     }
 
     func original(for id: UUID) async throws -> URL {
@@ -395,14 +370,7 @@ final class UnifiedDictationLibrary {
     }
 
     private func performPublication() async throws -> DictationPublicationStatus {
-        do {
-            let status = try await store.publishPending()
-            publicationStatus = status
-            return status
-        } catch {
-            publicationStatus = try? await store.status()
-            throw error
-        }
+        try await store.publishPending()
     }
 
     private func logPublication(_ outcome: DictationPublicationOutcome, previous: DictationPublicationStatus?) {
@@ -439,13 +407,6 @@ final class UnifiedDictationLibrary {
         #endif
     }
 
-    func releaseUploadedOriginals(session: DictationAccountSession) async throws {
-        try store.validateAccountSession(session)
-        _ = try await store.releasePublishedOriginals(finishedBefore: .now, session: session)
-        publicationStatus = try await store.status()
-        onCapturesChanged()
-    }
-
     private enum ResultDestination {
         case producer
         case archive(DictationArchive, DictationAccountSession)
@@ -468,10 +429,8 @@ final class UnifiedDictationLibrary {
             work.begin()
             Task {
                 defer { work.end() }
-                do {
-                    try await archive.publishPendingResults(session: session)
-                    publicationStatus = try await store.status()
-                } catch { lastError = error.localizedDescription }
+                do { try await archive.publishPendingResults(session: session) }
+                catch { notice("Dictation library result publication failed", metadata: DiagnosticError(error).metadata) }
             }
         }
         historyResults[captureID] = result
@@ -540,15 +499,7 @@ final class UnifiedDictationLibrary {
             throw SpeechKitError.invalidRequest(String(localized: "Restoration is incomplete: \(report.missingOriginalCaptureIDs.count) original recordings are unavailable."))
         }
         try await profileWriter.restoreCachedProfile(account: session).value
-        publicationStatus = try await publish()
-    }
-
-    func exportArchive() async throws -> URL {
-        guard let session = accountSession else { throw DictationLibraryError.accountUnavailable }
-        let result = try await onExportRequested()
-        try store.validateAccountSession(session)
-        lastExportURL = result
-        return result
+        try await publish()
     }
 
     private func retainOriginals(reader: DictationArchive, entries: [DictationArchiveEntry]) async throws {
@@ -584,7 +535,7 @@ final class UnifiedDictationLibrary {
 extension DictationProfile {
     init(languages: [String], dictionary: [String]) {
         self.init(
-            archiveEnabled: false, preferredModel: TranscriptionProviderType.dictation.libraryModelID,
+            archiveEnabled: true, preferredModel: TranscriptionProviderType.dictation.libraryModelID,
             languages: languages, dictionary: dictionary, cleanupEnabled: false, outputLanguage: nil, thinkingLevel: "low"
         )
     }
