@@ -4,43 +4,53 @@ import SwiftUI
 
 struct AudioArchiveView: View {
     let dataStore: MumlaDataStore
-    @Query(sort: \AudioRecording.createdAt, order: .reverse) private var recordings: [AudioRecording]
-    @Query(filter: #Predicate<HistoryEntry> { !$0.isHidden }, sort: \HistoryEntry.createdAt, order: .reverse) private var history: [HistoryEntry]
+    @State private var limit = HistoryPaging.pageSize
 
-    private var latestTranscripts: [UUID: String] {
-        var values: [UUID: String] = [:]
-        for entry in history {
-            if let id = entry.audioRecordingID, values[id] == nil { values[id] = entry.text }
-        }
-        return values
+    var body: some View {
+        RecordingPage(dataStore: dataStore, limit: limit) { limit += HistoryPaging.pageSize }
+            .task { await dataStore.refreshRemoteChangesWhileVisible() }
+    }
+}
+
+private struct RecordingPage: View {
+    let dataStore: MumlaDataStore
+    let limit: Int
+    let loadMore: () -> Void
+    @Query private var recordings: [AudioRecording]
+
+    init(dataStore: MumlaDataStore, limit: Int, loadMore: @escaping () -> Void) {
+        self.dataStore = dataStore
+        self.limit = limit
+        self.loadMore = loadMore
+        _recordings = Query(HistoryPaging.newestRecordings(limit: limit))
     }
 
     var body: some View {
-        let transcripts = latestTranscripts
+        RecordingList(dataStore: dataStore, recordings: recordings, limit: limit,
+                      loadMore: recordings.count == limit ? loadMore : nil)
+    }
+}
+
+private struct RecordingList: View {
+    let dataStore: MumlaDataStore
+    let recordings: [AudioRecording]
+    let loadMore: (() -> Void)?
+    @Query private var history: [HistoryEntry]
+
+    init(dataStore: MumlaDataStore, recordings: [AudioRecording], limit: Int, loadMore: (() -> Void)?) {
+        self.dataStore = dataStore
+        self.recordings = recordings
+        self.loadMore = loadMore
+        _history = Query(HistoryPaging.transcripts(of: recordings, limit: limit))
+    }
+
+    var body: some View {
+        let transcripts = HistoryPaging.latestTranscripts(history)
         List {
             Section {
                 ForEach(recordings) { recording in
-                    if let info = recording.info {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(info.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.headline)
-                            Text(transcripts[info.id] ?? String(localized: "Audio saved without a transcript"))
-                                .lineLimit(3)
-                                .textSelection(.enabled)
-                            Text("\(info.deviceName) · \(info.byteCount.formatted(.byteCount(style: .file)))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            if let error = recording.syncError {
-                                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
-                            }
-                            AudioAttachmentControls(recordingID: info.id, dataStore: dataStore)
-                                .buttonStyle(.borderless)
-                        }
-                        .padding(.vertical, 4)
-                    } else {
-                        Label("Recording metadata could not be read", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
-                    }
+                    RecordingRow(recording: recording, transcript: transcripts[recording.id], dataStore: dataStore)
+                        .onAppear { if recording.id == recordings.last?.id { loadMore?() } }
                 }
             } header: {
                 Text("Original Recordings")
@@ -53,7 +63,38 @@ struct AudioArchiveView: View {
                 ContentUnavailableView("No Recordings", systemImage: "waveform", description: Text("Your original audio will appear here as you dictate."))
             }
         }
-        .task { await dataStore.refreshRemoteChangesWhileVisible() }
+    }
+}
+
+private struct RecordingRow: View {
+    let recording: AudioRecording
+    let transcript: String?
+    let dataStore: MumlaDataStore
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if let info = recording.info {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(info.createdAt.formatted(date: .abbreviated, time: .shortened))
+                        .font(.headline)
+                    Text(transcript ?? String(localized: "Audio saved without a transcript"))
+                        .lineLimit(3)
+                        .textSelection(.enabled)
+                    Text("\(info.deviceName) · \(info.byteCount.formatted(.byteCount(style: .file)))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let error = recording.syncError {
+                        Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                    }
+                    AudioAttachmentControls(recordingID: info.id, dataStore: dataStore)
+                        .buttonStyle(.borderless)
+                }
+                .padding(.vertical, 4)
+            } else {
+                Label("Recording metadata could not be read", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+            }
+        }
     }
 }
 

@@ -460,6 +460,12 @@
       ]
     },
     {
+      "path": "ios/MumlaiOS/Sources/HistoryPaging.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
       "path": "ios/MumlaiOS/Sources/Services/IdleSessionPolicy.swift",
       "target-membership": [
         "MumlaSharedTests/compile-sources"
