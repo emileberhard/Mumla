@@ -109,6 +109,44 @@ Normal History includes shared captures from other producers through
 account-bound SwiftData read models, with audio fetched only on request. See
 [agent library access](library-agent-tools.md) for the command contract.
 
+## Receiving
+
+`DictationLibraryReceiver` is the one receive path. `MumlaDataStore` creates one
+per account partition with its lease. A pass refreshes the archive replica,
+publishes archive-side results, asks `DictationArchive.changes(since:)` for the
+captures changed after its cursor and applies only those to
+`SharedHistoryProjection`. The receiver keeps the merged catalog (replica plus
+this device's producer entries) in memory and hands the main actor a new sorted
+list only when it changed, so an empty delta costs a replica fetch and no main-
+actor work. Producer entries are re-read only after a local change signal or a
+complete response.
+
+Passes run off the main actor one at a time; requests during a pass share one
+follow-up pass. CKSyncEngine's `didFetchChanges`, app activation, each
+publication outcome that published something, Transcribe Again and releasing
+uploaded originals request a pass. While Transcripts or Recordings is visible,
+the existing one-second fallback cadence requests one too. Agent requests and
+combined exports await a pass before reading.
+
+The cursor is a catalog generation and revision, stored as
+`dictation-library-cursor.json` beside the partition's
+`TranscriptionHistory.store` and bound to that store's creation date. A launch
+therefore projects only what changed since the last pass. A recreated or
+in-memory store ignores the cursor and projects everything. A rebuilt replica
+catalog has a new generation and answers `isComplete`, which replaces the
+receiver's catalog and re-projects every capture. The cursor holds no user
+content and is rebuildable; the projection's per-row checks keep a repeated
+application harmless.
+
+Decision summary: the goal is automatic, near-instant receipt that stays cheap
+while idle and keeps catalog work off the main actor. Re-reading and diffing the
+whole replica on every refresh, as before, made each tick proportional to
+library size on the main actor. SpeechKit has no change notification, so the
+CKSyncEngine fetch signal and the visible cadence remain the triggers. The
+first pass after each launch still reads the complete catalog to rebuild the
+in-memory merge; that cost grows with the library and is the first thing to
+revisit if launches slow down.
+
 ## Publication lifetime and diagnostics
 
 The library owns one coalesced producer task. Sealing enters its background
@@ -120,13 +158,15 @@ pass in that expired work interval; durable originals and receipts let later
 admitted work resume.
 The Mac implementation needs no UIKit assertion.
 
-One helper calls `publishPending()` and records pending-before/after, held and
-failure counts, duration and outcome through the host diagnostics. At most three
-capture failures include only UUID, typed case, domain and numeric code via
-`DiagnosticError`; no descriptions, account identifiers or dictation content
-enter these records. Foreground refresh no longer runs recovery separately:
 SpeechKit's pass owns recovery before account verification, newest-first
-publication, chunk-before-capture-before-result ordering, retries and receipts.
+publication, chunk-before-capture-before-result ordering, retries and receipts,
+so hosts keep no retry timer and show no retry or refresh control. The library
+reads `publicationOutcomes()` and logs only a failed pass or a changed held
+count: trigger, duration, next attempt, pending and held counts, and at most
+three capture failures with only UUID, typed case, domain and numeric code via
+`DiagnosticError`. No descriptions, account identifiers or dictation content
+enter these records. Each outcome also refreshes the published status, profile
+state and held list.
 
 The Development-only synthetic CloudKit probe observes publication from a
 second reader and immediately verifies any visible capture's original. It
@@ -134,7 +174,10 @@ resets local receipts and proves replay acknowledges every record without
 changing its server change tag. A different-hash capture conflict leaves only
 that capture pending while a healthy capture publishes. These checks run inside
 the probe's existing signature, absent-profile and temporary-directory isolation;
-cleanup targets only its synthetic Development records. Signed `--dictation-library list|search|audio` commands run before normal app
+cleanup targets only its synthetic Development records. The probe also
+receives through a fresh partition, deletes the projected recording and proves
+a second receiver resumes from the persisted cursor without re-projecting it.
+Signed `--dictation-library list|search|audio` commands run before normal app
 initialization and return JSON with account, freshness and errors. They read
 through a separate temporary archive reader and never open a producer spool.
 `MUMLA_LIBRARY_PROBE=1` refuses a non-Development signature.
