@@ -12,11 +12,9 @@ struct AllowanceView: View {
         case .available(let allowance):
             AllowanceMeter(allowance: allowance)
         case .iCloudUnavailable(let status):
-            ICloudUnavailableView(status: status, access: access)
+            ICloudUnavailableView(status: status)
         case .serviceUnavailable:
-            AccessIssueRow(systemImage: "wifi.exclamationmark", title: "Can't Reach Mumla") {
-                Button("Try Again") { Task { await access.refresh() } }
-            }
+            AccessIssueRow(systemImage: "wifi.exclamationmark", title: "Can't Reach Mumla") {}
         }
     }
 }
@@ -129,7 +127,6 @@ private struct AllowanceMeter: View {
 
 private struct ICloudUnavailableView: View {
     let status: CKAccountStatus
-    let access: MumlaAccess
 
     var body: some View {
         switch status {
@@ -143,9 +140,7 @@ private struct ICloudUnavailableView: View {
                     .foregroundStyle(.secondary)
             }
         default:
-            AccessIssueRow(systemImage: "exclamationmark.icloud", title: "iCloud Isn't Responding") {
-                Button("Try Again") { Task { await access.refresh() } }
-            }
+            AccessIssueRow(systemImage: "exclamationmark.icloud", title: "iCloud Isn't Responding") {}
         }
     }
 }

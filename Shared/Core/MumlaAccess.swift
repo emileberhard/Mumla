@@ -1,6 +1,7 @@
 import CloudKit
 import Foundation
 import Observation
+import SpeechKit
 
 @MainActor
 @Observable
@@ -12,6 +13,7 @@ final class MumlaAccess {
         case serviceUnavailable
 
         var isICloudSignedOut: Bool { self == .iCloudUnavailable(.noAccount) }
+        var isTransientlyUnavailable: Bool { self == .serviceUnavailable || self == .iCloudUnavailable(.temporarilyUnavailable) || self == .iCloudUnavailable(.couldNotDetermine) }
 
         var blockingFailure: AccessFailure? {
             switch self {
@@ -66,6 +68,13 @@ final class MumlaAccess {
         guard refreshTask == nil else { return }
         refreshTask = Task {
             await refresh()
+            var failures = 0
+            while client != nil, state.isTransientlyUnavailable {
+                failures += 1
+                guard let delay = DictationRetrySchedule.delay(afterFailures: failures) else { break }
+                do { try await Task.sleep(for: delay) } catch { break }
+                await refresh()
+            }
             refreshTask = nil
         }
     }
