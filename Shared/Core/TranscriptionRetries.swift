@@ -30,7 +30,11 @@ final class TranscriptionRetries {
 
     func captureFailed(_ id: UUID, error: any Error) {
         guard Self.canRecover(from: error), let delay = DictationRetrySchedule.delay(afterFailures: 1) else { return }
-        schedule(id, failures: 1, after: delay)
+        schedule(id, failures: 1, after: delay, until: .now + Self.lateWake)
+    }
+
+    private nonisolated static var lateWake: TimeInterval {
+        2 * Double(DictationRetrySchedule.delays.reduce(.zero, +).components.seconds)
     }
 
     nonisolated static func canRecover(from error: any Error) -> Bool {
@@ -41,14 +45,15 @@ final class TranscriptionRetries {
         }
         switch error {
         case AudioArchiveError.noSpeech, AudioArchiveError.invalidRecording, AudioArchiveError.corruptAudio,
-             DictationLibraryError.accountUnavailable, DictationLibraryError.noAudio, is AccessTranscriptionError:
+             DictationLibraryError.accountUnavailable, DictationLibraryError.noAudio, DictationLibraryError.archiveDisabled,
+             is AccessTranscriptionError:
             return false
         default:
             return true
         }
     }
 
-    private func schedule(_ id: UUID, failures: Int, after delay: Duration) {
+    private func schedule(_ id: UUID, failures: Int, after delay: Duration, until deadline: Date) {
         guard scheduled[id] == nil else { return }
         scheduled[id] = Task {
             defer { scheduled[id] = nil }
@@ -56,7 +61,7 @@ final class TranscriptionRetries {
             var wait = delay
             while true {
                 do { try await sleep(wait) } catch { return }
-                guard needsTranscript(id) else { return }
+                guard Date.now <= deadline, needsTranscript(id) else { return }
                 if transcribing.insert(id).inserted {
                     defer { transcribing.remove(id) }
                     do {

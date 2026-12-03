@@ -32,17 +32,16 @@ struct AccountView: View {
                     } label: {
                         row("Statistics", systemImage: "chart.bar.fill", color: .orange, value: nil)
                     }
-                    if let library = coordinator.dataStore.library {
-                        Toggle(isOn: Binding(get: { library.sharesDictations }, set: { library.setSharesDictations($0) })) {
-                            Label {
-                                Text("Sync Dictations Between Apps")
-                            } icon: {
-                                SettingsIcon(systemImage: "icloud.fill", color: .cyan)
-                            }
+                    let library = coordinator.dataStore.library
+                    Toggle(isOn: Binding(get: { library?.sharesDictations ?? true }, set: { library?.setSharesDictations($0) })) {
+                        Label {
+                            Text("Sync Dictations Between Apps")
+                        } icon: {
+                            SettingsIcon(systemImage: "icloud.fill", color: .cyan)
                         }
-                        .disabled(library.accountSession == nil)
-                        CloudLibraryRestorationView(dataStore: coordinator.dataStore)
                     }
+                    .disabled(library?.accountSession == nil)
+                    CloudLibraryRestorationView(dataStore: coordinator.dataStore)
                 }
 
                 Section {

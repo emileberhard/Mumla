@@ -230,12 +230,11 @@ struct GeneralSettingsTab: View {
                 }
             }
 
-            if let library = coordinator.dataStore.library {
-                Section {
-                    Toggle("Sync Dictations Between Apps", isOn: Binding(get: { library.sharesDictations }, set: { library.setSharesDictations($0) }))
-                        .disabled(library.accountSession == nil)
-                    CloudLibraryRestorationView(dataStore: coordinator.dataStore)
-                }
+            Section {
+                let library = coordinator.dataStore.library
+                Toggle("Sync Dictations Between Apps", isOn: Binding(get: { library?.sharesDictations ?? true }, set: { library?.setSharesDictations($0) }))
+                    .disabled(library?.accountSession == nil)
+                CloudLibraryRestorationView(dataStore: coordinator.dataStore)
             }
 
             Section {
