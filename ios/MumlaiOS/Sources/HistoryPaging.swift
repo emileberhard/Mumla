@@ -4,6 +4,15 @@ import SwiftData
 enum HistoryPaging {
     static let pageSize = 60
 
+    static func newestVisible(matching query: String, limit: Int) -> FetchDescriptor<HistoryEntry> {
+        var descriptor = FetchDescriptor(
+            predicate: HistoryEntry.visible(matching: query),
+            sortBy: [SortDescriptor(\HistoryEntry.createdAt, order: .reverse)]
+        )
+        descriptor.fetchLimit = limit
+        return descriptor
+    }
+
     static func newestRecordings(limit: Int) -> FetchDescriptor<AudioRecording> {
         var descriptor = FetchDescriptor(sortBy: [SortDescriptor(\AudioRecording.createdAt, order: .reverse)])
         descriptor.fetchLimit = limit

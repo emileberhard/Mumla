@@ -5,10 +5,28 @@ struct TranscriptsView: View {
     let open: (UUID) -> Void
     @Environment(DictationCoordinator.self) private var coordinator
     @Environment(\.scenePhase) private var scenePhase
-    @Query(filter: #Predicate<HistoryEntry> { !$0.isHidden }, sort: \HistoryEntry.createdAt, order: .reverse)
-    private var entries: [HistoryEntry]
 
     var body: some View {
+        VisibleHistoryPages(query: "") { entries, loadMore in
+            TranscriptList(entries: entries, loadMore: loadMore, open: open)
+        }
+        .navigationTitle("Transcripts")
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .task(id: scenePhase) {
+            guard RemoteChangePollingPolicy.shouldPoll(in: scenePhase) else { return }
+            await coordinator.dataStore.refreshRemoteChangesWhileVisible()
+        }
+    }
+}
+
+private struct TranscriptList: View {
+    let entries: [HistoryEntry]
+    let loadMore: (() -> Void)?
+    let open: (UUID) -> Void
+    @Environment(DictationCoordinator.self) private var coordinator
+
+    var body: some View {
+        let rows = entries.latestPerRecording()
         List {
             if !coordinator.lastErrorMessage.isEmpty {
                 Section {
@@ -16,10 +34,11 @@ struct TranscriptsView: View {
                         .foregroundStyle(.orange)
                 }
             }
-            ForEach(TranscriptDay.grouping(entries.latestPerRecording(), by: \.createdAt)) { day in
+            ForEach(TranscriptDay.grouping(rows, by: \.createdAt)) { day in
                 Section {
                     ForEach(day.entries) { entry in
                         TranscriptRow(entry: entry) { open(entry.id) }
+                            .onAppear { if entry.id == rows.last?.id { loadMore?() } }
                     }
                 } header: {
                     Text(day.title)
@@ -29,18 +48,41 @@ struct TranscriptsView: View {
             }
         }
         .listStyle(.plain)
-        .navigationTitle("Transcripts")
-        .toolbarTitleDisplayMode(.inlineLarge)
         .animation(.smooth, value: entries.first?.id)
         .overlay {
             if entries.isEmpty {
                 ContentUnavailableView("No Transcripts", systemImage: "waveform")
             }
         }
-        .task(id: scenePhase) {
-            guard RemoteChangePollingPolicy.shouldPoll(in: scenePhase) else { return }
-            await coordinator.dataStore.refreshRemoteChangesWhileVisible()
-        }
+    }
+}
+
+struct VisibleHistoryPages<Content: View>: View {
+    let query: String
+    @ViewBuilder let content: (_ entries: [HistoryEntry], _ loadMore: (() -> Void)?) -> Content
+    @State private var limit = HistoryPaging.pageSize
+
+    var body: some View {
+        VisibleHistoryPage(query: query, limit: limit, content: content) { limit += HistoryPaging.pageSize }
+    }
+}
+
+private struct VisibleHistoryPage<Content: View>: View {
+    let limit: Int
+    let content: (_ entries: [HistoryEntry], _ loadMore: (() -> Void)?) -> Content
+    let loadMore: () -> Void
+    @Query private var entries: [HistoryEntry]
+
+    init(query: String, limit: Int, content: @escaping (_ entries: [HistoryEntry], _ loadMore: (() -> Void)?) -> Content,
+         loadMore: @escaping () -> Void) {
+        self.limit = limit
+        self.content = content
+        self.loadMore = loadMore
+        _entries = Query(HistoryPaging.newestVisible(matching: query, limit: limit))
+    }
+
+    var body: some View {
+        content(entries, entries.count == limit ? loadMore : nil)
     }
 }
 
