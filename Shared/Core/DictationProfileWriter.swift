@@ -88,8 +88,8 @@ final class DictationProfileWriter {
 
     @discardableResult
     func retryLanguages(account: DictationAccountSession) -> Task<Void, Never>? {
-        guard case .failed(let languages) = languagesSave, let target = failedLanguagesAccount ?? account else { return nil }
-        return saveLanguages(languages, account: target)
+        guard case .failed(let languages) = languagesSave else { return nil }
+        return saveLanguages(languages, account: failedLanguagesAccount ?? account)
     }
 
     func submit(_ edit: DictationProfileEdit, account: DictationAccountSession, creatingFrom base: DictationProfile?) -> Task<Void, any Error> {
