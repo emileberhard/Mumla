@@ -3,12 +3,10 @@ import SwiftData
 import SwiftUI
 
 struct TranscriptsTab: View {
-    private static let pageSize = 60
-
     @Bindable var coordinator: FlowCoordinator
     @State private var searchText = ""
     @State private var query = ""
-    @State private var limit = pageSize
+    @State private var limit = HistoryPaging.pageSize
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,13 +27,13 @@ struct TranscriptsTab: View {
                 .padding(.horizontal)
                 .padding(.bottom, 8)
             }
-            TranscriptPage(coordinator: coordinator, query: query, limit: limit) { limit += Self.pageSize }
+            TranscriptPage(coordinator: coordinator, query: query, limit: limit) { [limit] in self.limit = limit + HistoryPaging.pageSize }
         }
         .task(id: searchText) {
             guard searchText != query else { return }
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
             query = searchText
-            limit = Self.pageSize
+            limit = HistoryPaging.pageSize
         }
     }
 }
@@ -52,12 +50,7 @@ private struct TranscriptPage: View {
         self.query = query
         self.limit = limit
         self.loadMore = loadMore
-        var descriptor = FetchDescriptor(
-            predicate: HistoryEntry.visible(matching: query),
-            sortBy: [SortDescriptor(\HistoryEntry.createdAt, order: .reverse)]
-        )
-        descriptor.fetchLimit = limit
-        _visible = Query(descriptor)
+        _visible = Query(HistoryPaging.newestVisible(matching: query, limit: limit))
     }
 
     var body: some View {
@@ -91,13 +84,14 @@ private struct TranscriptList: View {
     var body: some View {
         let items = TranscriptTimeline.items(visible: visible, hidden: hidden, recordings: recordings)
         let recordingsByID = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let prefetch = HistoryPaging.prefetchIDs(items)
         List {
             ForEach(TranscriptDay.grouping(items, by: \.createdAt)) { day in
                 Section(day.title) {
                     ForEach(day.entries) { item in
                         TimelineRow(item: item, recordingsByID: recordingsByID, coordinator: coordinator,
                                     loadingAudioID: loadingAudioID, listen: listen)
-                            .onAppear { if item.id == items.last?.id { loadMore?() } }
+                            .onAppear { if prefetch.contains(item.id) { loadMore?() } }
                     }
                 }
             }
