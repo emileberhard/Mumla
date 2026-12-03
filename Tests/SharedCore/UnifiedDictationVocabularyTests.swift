@@ -54,6 +54,8 @@ private actor UploadedVocabularyCloud: LibraryCloud {
 
     func missing(_ ids: [CKRecord.ID]) -> Set<CKRecord.ID> { Set(ids) }
 
+    func records(_ ids: [CKRecord.ID], desiredKeys: [String]) -> [CKRecord.ID: CKRecord] { [:] }
+
     func changes(since token: Data?, desiredKeys: [String]) -> LibraryCloudPage {
         LibraryCloudPage(records: [], deletedCount: 0, token: Data(), moreComing: false)
     }
@@ -83,7 +85,7 @@ struct UnifiedDictationVocabularyTests {
         let cloud = UploadedVocabularyCloud(preferences: preferences, uploadedTerms: ["Synthetic Uploaded"])
         let store = try DictationLibraryStore(directory: root.appendingPathComponent("library"), source: "synthetic-vocabulary", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
         let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: TestDictationBackgroundExecution(), vocabulary: { dataStore.vocabularyTerms },
-            onAccountChange: { _ in }, onExportRequested: { throw DictationLibraryError.profileUnavailable }, onArchiveRoleChanged: {})
+            onAccountChange: { _ in }, onCapturesChanged: {}, onExportRequested: { throw DictationLibraryError.profileUnavailable }, onArchiveRoleChanged: {})
         await library.refresh()
         return Fixture(root: root, dataStore: dataStore, cloud: cloud, library: library)
     }

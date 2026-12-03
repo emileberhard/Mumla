@@ -151,7 +151,7 @@ import Testing
         let cloud = PublicationCloud(preferences: profile)
         let store = try DictationLibraryStore(directory: root.appending(path: "producer"), source: "synthetic", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
         let background = TestDictationBackgroundExecution()
-        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: background, vocabulary: { [] }, onAccountChange: { _ in }, onExportRequested: { throw DictationLibraryError.profileUnavailable }, onArchiveRoleChanged: {})
+        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: background, vocabulary: { [] }, onAccountChange: { _ in }, onCapturesChanged: {}, onExportRequested: { throw DictationLibraryError.profileUnavailable }, onArchiveRoleChanged: {})
         await library.refresh()
         background.reset()
         return (root, library, cloud, background)
@@ -210,6 +210,7 @@ private actor PublicationCloud: LibraryCloud {
     }
     func release() { continuation?.resume(); continuation = nil }
     func missing(_ ids: [CKRecord.ID]) -> Set<CKRecord.ID> { [] }
+    func records(_ ids: [CKRecord.ID], desiredKeys: [String]) -> [CKRecord.ID: CKRecord] { [:] }
     func changes(since token: Data?, desiredKeys: [String]) -> LibraryCloudPage { LibraryCloudPage(records: [], deletedCount: 0, token: Data(), moreComing: false) }
     func originalChunk(_ id: CKRecord.ID) throws -> Data { throw DictationLibraryError.invalidRecord(id.recordName) }
 }

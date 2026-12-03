@@ -8,7 +8,7 @@ struct AudioArchiveView: View {
 
     var body: some View {
         RecordingPage(dataStore: dataStore, limit: limit) { [limit] in self.limit = limit + HistoryPaging.pageSize }
-            .task { await dataStore.refreshRemoteChangesWhileVisible() }
+            .task(id: dataStore.partitionID) { await dataStore.refreshRemoteChangesWhileVisible() }
     }
 }
 

@@ -16,10 +16,8 @@ struct SpokenLanguagesStatus: View {
         case .unavailable(.noSharedProfile):
             Label("Set up your profile in Dictation Library to change your languages.", systemImage: "person.crop.circle.badge.plus")
         case .unavailable(.unreachable):
-            retryRow("Can't reach iCloud to load your languages.", systemImage: "exclamationmark.icloud") {
-                Task { await library.refresh() }
-            }
-            .disabled(library.isRefreshing)
+            Label("Can't reach iCloud to load your languages.", systemImage: "exclamationmark.icloud")
+                .foregroundStyle(.orange)
         case .local, .profile:
             switch library.languagesSave {
             case .saving:

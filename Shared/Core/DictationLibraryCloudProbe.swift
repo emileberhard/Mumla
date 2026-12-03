@@ -4,6 +4,7 @@ import CloudKit
 import CryptoKit
 import DictationLibrary
 import Foundation
+import SwiftData
 
 nonisolated enum DictationLibraryCloudProbe {
     static func runAndExit() -> Never {
@@ -39,6 +40,7 @@ nonisolated enum DictationLibraryCloudProbe {
         let audioBeforeCaptureVisibilityVerified: Bool
         let receiptReplayVerified: Bool
         let conflictIsolationVerified: Bool
+        let receiveCursorVerified: Bool
     }
 
     static func run() async throws {
@@ -138,12 +140,11 @@ nonisolated enum DictationLibraryCloudProbe {
             let library = try await MainActor.run {
                 UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root.appendingPathComponent("host")),
                     rootDirectory: root.appendingPathComponent("host"), background: AppDictationBackgroundExecution(), vocabulary: { [term] },
-                    onAccountChange: { _ in }, onExportRequested: { throw AudioArchiveError.invalidRecording },
+                    onAccountChange: { _ in }, onCapturesChanged: {}, onExportRequested: { throw AudioArchiveError.invalidRecording },
                     onArchiveRoleChanged: {})
             }
             await library.refresh()
-            try await library.refreshArchive()
-            guard await library.entries.contains(where: { $0.id == capture.id }) else { throw AudioArchiveError.invalidRecording }
+            try await verifyReceive(library: library, capture: capture, root: root)
             var settingsOnly = profile
             settingsOnly.archiveEnabled = false
             settingsOnly.cleanupEnabled = true
@@ -218,7 +219,7 @@ nonisolated enum DictationLibraryCloudProbe {
                   conflictStatus.failures.first?.captureID == conflicting.id,
                   conflictStatus.failures.first?.error == .contentConflict(conflictID.recordName) else { throw AudioArchiveError.invalidRecording }
             _ = try await database.record(for: CKRecord.ID(recordName: "capture-\(healthy.id.uuidString)", zoneID: HistoryCloudSchema.zoneID))
-            let receipt = Receipt(passed: true, publishedCaptures: 1, publishedResults: 1, metadataInitiallyHadAudio: hadAudio, restartedCaptureCount: replay.newCaptureCount, originalByteCount: bytes.count, originalSHA256: sha, exportComplete: export.manifest.complete, nativeSearchVerified: true, nativeOriginalVerified: true, backupRestoreVerified: backupVerified, reclaimedOriginal: true, heldOriginalRetained: true, cloudCaptureAndChunksVerified: true, audioBeforeCaptureVisibilityVerified: true, receiptReplayVerified: true, conflictIsolationVerified: true)
+            let receipt = Receipt(passed: true, publishedCaptures: 1, publishedResults: 1, metadataInitiallyHadAudio: hadAudio, restartedCaptureCount: replay.newCaptureCount, originalByteCount: bytes.count, originalSHA256: sha, exportComplete: export.manifest.complete, nativeSearchVerified: true, nativeOriginalVerified: true, backupRestoreVerified: backupVerified, reclaimedOriginal: true, heldOriginalRetained: true, cloudCaptureAndChunksVerified: true, audioBeforeCaptureVisibilityVerified: true, receiptReplayVerified: true, conflictIsolationVerified: true, receiveCursorVerified: true)
             let path = ProcessInfo.processInfo.environment["MUMLA_LIBRARY_PROBE_RECEIPT"] ?? "/tmp/mumla-library-probe.json"
             try JSONEncoder().encode(receipt).write(to: URL(fileURLWithPath: path), options: .atomic)
         } catch {
@@ -226,6 +227,32 @@ nonisolated enum DictationLibraryCloudProbe {
             throw error
         }
         for id in created.reversed() { _ = try await database.deleteRecord(withID: id) }
+    }
+
+    @MainActor
+    private static func verifyReceive(library: UnifiedDictationLibrary, capture: DictationCapture, root: URL) async throws {
+        guard let session = library.accountSession else { throw AudioArchiveError.invalidRecording }
+        let history = MumlaDataStore(directoryURL: root.appendingPathComponent("receive-history"), cloudSyncEnabled: false)
+        let projection = SharedHistoryProjection(container: history.container)
+        let lease = AccountPartitionLease(ownerID: session.accountIdentifier)
+        let archive = try library.archive()
+        func receiver() -> DictationLibraryReceiver {
+            DictationLibraryReceiver(archive: archive, store: library.store, projection: projection, lease: lease,
+                onEntries: { library.receivedEntries($0) }, onFailure: { _ in })
+        }
+        try await receiver().receive()
+        let id = capture.id
+        let recordings = FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == id })
+        guard library.entries.contains(where: { $0.id == id }),
+              let recording = try history.container.mainContext.fetch(recordings).first, recording.info?.sha256 == capture.originalSHA256,
+              FileManager.default.fileExists(atPath: root.appendingPathComponent("receive-history/dictation-library-cursor.json").path)
+        else { throw AudioArchiveError.invalidRecording }
+        history.container.mainContext.delete(recording)
+        try history.container.mainContext.save()
+        library.receivedEntries([])
+        try await receiver().receive()
+        guard library.entries.contains(where: { $0.id == id }),
+              try history.container.mainContext.fetchCount(recordings) == 0 else { throw AudioArchiveError.invalidRecording }
     }
 
     private struct NativeCatalog: Decodable {

@@ -241,6 +241,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     private let restorationMarkerURL: URL
     private let onCloudDeletion: @MainActor @Sendable () -> Void
     private let onEncryptionReset: @MainActor @Sendable () async throws -> Void
+    private let onRemoteChanges: @Sendable () -> Void
     private var recoveringReset = false
     private let stateURL: URL
     private let pollingTokenURL: URL
@@ -286,9 +287,11 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         accountLease: AccountPartitionLease,
         onCloudDeletion: @escaping @MainActor @Sendable () -> Void,
         onEncryptionReset: @escaping @MainActor @Sendable () async throws -> Void,
+        onRemoteChanges: @escaping @Sendable () -> Void,
         onPersistenceError: (@MainActor @Sendable (Error) -> Void)?
     ) {
         self.onEncryptionReset = onEncryptionReset
+        self.onRemoteChanges = onRemoteChanges
         self.accountLease = accountLease
         self.onCloudDeletion = onCloudDeletion
         self.deletionMarkerURL = directoryURL.appendingPathComponent("cloud-intentionally-deleted")
@@ -507,6 +510,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
                 if event.context.reason == .scheduled { probeSnapshot.scheduledFetchCompletions += 1 }
                 #endif
                 Task { await self.fetchRemoteChanges() }
+                onRemoteChanges()
             case .fetchedDatabaseChanges,
                  .willFetchChanges,
                  .willFetchRecordZoneChanges,

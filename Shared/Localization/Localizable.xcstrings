@@ -2471,26 +2471,6 @@
         }
       }
     },
-    "Refresh" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uppdatera"
-          }
-        }
-      }
-    },
-    "Refresh the library for the current iCloud account." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uppdatera biblioteket för det aktuella iCloud-kontot."
-          }
-        }
-      }
-    },
     "Reload" : {
       "localizations" : {
         "sv" : {
@@ -3367,6 +3347,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tredjepartsmeddelanden"
+          }
+        }
+      }
+    },
+    "This recording isn't in the current iCloud account's library." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspelningen finns inte i det aktuella iCloud-kontots bibliotek."
           }
         }
       }

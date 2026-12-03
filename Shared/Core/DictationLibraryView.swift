@@ -8,7 +8,6 @@ struct DictationLibraryView: View {
     let dataStore: MumlaDataStore
     let transcriber: AccessTranscriber
     let initialProfile: DictationProfile
-    @State private var isRefreshing = false
     @State private var isExporting = false
     @State private var error: String?
     @State private var heldOriginal: URL?
@@ -85,11 +84,6 @@ struct DictationLibraryView: View {
             }
         }
         .navigationTitle("Dictation Library")
-        .toolbar {
-            Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
-                .disabled(isRefreshing)
-            if isRefreshing { ProgressView().controlSize(.small) }
-        }
         .quickLookPreview($heldOriginal)
         .confirmationDialog("Assign this recording to the current iCloud account?", isPresented: Binding(
             get: { heldAssignment != nil }, set: { if !$0 { heldAssignment = nil } }
@@ -105,19 +99,6 @@ struct DictationLibraryView: View {
         } message: {
             Text("The original and its saved results will be shared with your other dictation apps.")
         }
-        .task { await refresh() }
-    }
-
-    private func refresh() async {
-        guard !isRefreshing else { return }
-        isRefreshing = true
-        defer { isRefreshing = false }
-        await library.refresh()
-        guard library.accountSession != nil else { return }
-        do {
-            try await library.refreshArchive()
-            error = nil
-        } catch { self.error = error.localizedDescription }
     }
 }
 
@@ -164,13 +145,6 @@ private struct DictationLibraryStatusSection: View {
             }
             #if os(macOS)
             Toggle("Keep all originals on this Mac", isOn: $library.archiveRoleEnabled)
-                .onChange(of: library.archiveRoleEnabled) { _, enabled in
-                    guard enabled else { return }
-                    Task {
-                        do { try await library.refreshArchive() }
-                        catch { library.lastError = error.localizedDescription }
-                    }
-                }
             #endif
             if let error = library.lastError {
                 Text(error).foregroundStyle(.red).textSelection(.enabled)
@@ -233,7 +207,7 @@ private struct DictationLibraryCaptureView: View {
             if let entry = library.entries.first(where: { $0.id == captureID }) {
                 DictationLibraryCaptureDetail(library: library, dataStore: dataStore, transcriber: transcriber, entry: entry)
             } else {
-                ContentUnavailableView("Recording Unavailable", systemImage: "waveform", description: Text("Refresh the library for the current iCloud account."))
+                ContentUnavailableView("Recording Unavailable", systemImage: "waveform", description: Text("This recording isn't in the current iCloud account's library."))
             }
         }
     }
