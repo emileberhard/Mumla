@@ -910,13 +910,18 @@ final class DictationCoordinator {
     }
 
     private func retranscribe(_ recordingID: UUID) async throws {
-        if try dataStore.recordingInfo(for: recordingID).source.hasPrefix("unified/") {
-            try await dataStore.retranscribe(recordingID, using: transcriber)
-            return
+        do {
+            if try dataStore.recordingInfo(for: recordingID).source.hasPrefix("unified/") {
+                try await dataStore.retranscribe(recordingID, using: transcriber)
+                return
+            }
+            let transcript = try await transcribe(wavData: dataStore.providerWAV(for: recordingID), recordingID: recordingID)
+            guard TranscriptSoundEvents.containsSpeech(transcript.text) else { throw AudioArchiveError.noSpeech }
+            dataStore.record(text: transcript.text, audioRecordingID: recordingID, unfilteredText: transcript.unfilteredText)
+        } catch AudioArchiveError.noSpeech {
+            dataStore.hideRecording(recordingID)
+            throw AudioArchiveError.noSpeech
         }
-        let transcript = try await transcribe(wavData: dataStore.providerWAV(for: recordingID), recordingID: recordingID)
-        guard TranscriptSoundEvents.containsSpeech(transcript.text) else { throw AudioArchiveError.noSpeech }
-        dataStore.record(text: transcript.text, audioRecordingID: recordingID, unfilteredText: transcript.unfilteredText)
     }
 
     // MARK: - Realtime Transcription
@@ -1034,6 +1039,7 @@ final class DictationCoordinator {
             }
             guard !Task.isCancelled else { return }
             guard duration >= 0.5, !wavData.isEmpty else {
+                dataStore.hideRecording(recordingID)
                 realtimeDictationController = nil
                 CrashReporting.breadcrumb(
                     "Realtime capture discarded",
@@ -1109,11 +1115,13 @@ final class DictationCoordinator {
                         throw failure
                     }
                 } else {
+                    dataStore.hideRecording(recordingID)
                     phase = .idle
                     return
                 }
                 guard !Task.isCancelled else { return }
                 guard TranscriptSoundEvents.containsSpeech(text) else {
+                    dataStore.hideRecording(recordingID)
                     CrashReporting.breadcrumb(
                         "Transcript discarded as non-speech",
                         category: "transcription",
