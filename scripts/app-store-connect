@@ -362,8 +362,8 @@ def submit_beta(app, version, build, notes):
     if not groups:
         print(f"The {version} build reaches the internal testers; the app has no external group to submit it to.", file=sys.stderr)
         return
-    api("POST", f"builds/{build}/relationships/betaGroups", [{"type": "betaGroups", "id": g["id"]} for g in groups])
-    state = api("GET", f"builds/{build}/buildBetaDetail")["attributes"]["externalBuildState"]
+    add_to_groups(build, groups)
+    state =api("GET", f"builds/{build}/buildBetaDetail")["attributes"]["externalBuildState"]
     if state == "READY_FOR_BETA_SUBMISSION":
         api("POST", "betaAppReviewSubmissions", {"type": "betaAppReviewSubmissions", "relationships": {"build": link("builds", build)}})
         print(f"Submitted the {version} build for TestFlight review for {', '.join(g['attributes']['name'] for g in groups)}.", file=sys.stderr)
@@ -371,6 +371,16 @@ def submit_beta(app, version, build, notes):
         print(f"The {version} build is already {state} in TestFlight.", file=sys.stderr)
     else:
         sys.exit(f"The {version} build is {state} in TestFlight, so it cannot go to external testers.")
+
+
+def add_to_groups(build, groups):
+    while True:
+        try:
+            return api("POST", f"builds/{build}/relationships/betaGroups", [{"type": "betaGroups", "id": g["id"]} for g in groups])
+        except RequestFailed as failure:
+            if " failed with 404:" not in str(failure) or time.monotonic() > DEADLINE:
+                raise
+            time.sleep(20)
 
 
 def processed_screenshots(placements):
