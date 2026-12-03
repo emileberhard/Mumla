@@ -46,10 +46,13 @@ final class MumlaAccess {
     private(set) var accountGeneration = 0
     @ObservationIgnored private let client: AccessClient?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var recheckTask: Task<Void, Never>?
+    @ObservationIgnored private let sleep: @MainActor (Duration) async throws -> Void
     @ObservationIgnored private var accountObserver: (any NSObjectProtocol)?
 
-    init(client: AccessClient? = .live()) {
+    init(client: AccessClient? = .live(), sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.client = client
+        self.sleep = sleep
         state = client == nil ? .serviceUnavailable : .checking
         #if DEBUG
         if let preview = Self.debugState(named: UserDefaults.standard.string(forKey: "MumlaDebugAccessState")) {
@@ -66,16 +69,23 @@ final class MumlaAccess {
 
     func refreshInBackground() {
         guard refreshTask == nil else { return }
+        recheckTask?.cancel()
+        recheckTask = nil
         refreshTask = Task {
             await refresh()
-            var failures = 0
-            while client != nil, state.isTransientlyUnavailable {
-                failures += 1
-                guard let delay = DictationRetrySchedule.delay(afterFailures: failures) else { break }
-                do { try await Task.sleep(for: delay) } catch { break }
-                await refresh()
-            }
             refreshTask = nil
+            recheckWhileUnavailable(failures: 1)
+        }
+    }
+
+    private func recheckWhileUnavailable(failures: Int) {
+        guard client != nil, state.isTransientlyUnavailable,
+              let delay = DictationRetrySchedule.delay(afterFailures: failures) else { return }
+        recheckTask = Task {
+            do { try await sleep(delay) } catch { return }
+            await refresh()
+            guard !Task.isCancelled else { return }
+            recheckWhileUnavailable(failures: failures + 1)
         }
     }
 

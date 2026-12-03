@@ -30,6 +30,7 @@ final class ProStore {
     @ObservationIgnored private var answers: (account: Int, byJWS: [String: Answer]) = (0, [:])
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var updates: Task<Void, Never>?
+    private(set) var isCheckingActivation = false
     @ObservationIgnored private var pendingRetry: Task<Void, Never>?
 
     init(access: MumlaAccess) {
@@ -152,6 +153,7 @@ final class ProStore {
 
     private func retryPending() {
         guard pendingRetry == nil else { return }
+        isCheckingActivation = true
         pendingRetry = Task { [weak self] in
             var failures = 0
             while let self, activation == .pending {
@@ -161,6 +163,7 @@ final class ProStore {
                 await reconcile()
             }
             self?.pendingRetry = nil
+            self?.isCheckingActivation = false
         }
     }
 

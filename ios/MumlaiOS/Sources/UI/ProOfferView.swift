@@ -157,7 +157,9 @@ struct ProPlanRows<Allowance: View>: View {
         case (_, .activating):
             LabeledContent("Activating Mumla Pro") { ProgressView() }
         case (_, .pending):
-            LabeledContent("Mumla Pro Isn't Active Yet") { ProgressView() }
+            LabeledContent("Mumla Pro Isn't Active Yet") {
+                if pro.isCheckingActivation { ProgressView() }
+            }
         case (_, .ownedElsewhere):
             Text("Mumla Pro belongs to another iCloud account.")
             Button("Manage Subscription") { isManaging = true }
