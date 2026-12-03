@@ -23,7 +23,7 @@ nonisolated struct HistoryStats: Sendable {
         wordCount = entries.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
         oldest = entries.map(\.createdAt).min()
         self.storeSizeInBytes = storeSizeInBytes
-        entriesPerDevice = Dictionary(grouping: entries, by: { DictationLibraryPresentation.sourceName($0.deviceName) })
+        entriesPerDevice = Dictionary(grouping: entries, by: { DictationSource.name($0.deviceName) })
             .map { (name: $0.key.isEmpty ? String(localized: "Unknown") : $0.key, count: $0.value.count) }
             .sorted {
                 $0.count == $1.count

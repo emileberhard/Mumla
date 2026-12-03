@@ -198,7 +198,6 @@ struct SettingsView: View {
 
 struct GeneralSettingsTab: View {
     @Bindable var coordinator: FlowCoordinator
-    @State private var showDictationLibrary = false
     @State private var showThirdPartyNotices = false
     @State private var confirmsClearing = false
     @State private var stats: HistoryStats?
@@ -232,11 +231,13 @@ struct GeneralSettingsTab: View {
             }
 
             Section {
-                if coordinator.dataStore.library != nil {
-                    Button("Dictation Library", systemImage: "waveform.and.magnifyingglass") {
-                        showDictationLibrary = true
-                    }
-                }
+                let library = coordinator.dataStore.library
+                Toggle("Sync Dictations Between Apps", isOn: Binding(get: { library?.sharesDictations ?? true }, set: { library?.setSharesDictations($0) }))
+                    .disabled(library?.accountSession == nil)
+                CloudLibraryRestorationView(dataStore: coordinator.dataStore)
+            }
+
+            Section {
                 Button("Clear Transcripts…", systemImage: "trash", role: .destructive) { confirmsClearing = true }
                     .confirmationDialog("Clear All Transcripts?", isPresented: $confirmsClearing) {
                         Button("Clear Transcripts", role: .destructive) {
@@ -267,22 +268,6 @@ struct GeneralSettingsTab: View {
                     }
             }
             .frame(minWidth: 520, minHeight: 500)
-        }
-        .sheet(isPresented: $showDictationLibrary) {
-            if let library = coordinator.dataStore.library {
-                NavigationStack {
-                    DictationLibraryView(
-                        library: library, dataStore: coordinator.dataStore, transcriber: coordinator.transcriber,
-                        initialProfile: DictationProfile(languages: coordinator.dictationLanguages, dictionary: coordinator.customVocabulary)
-                    )
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") { showDictationLibrary = false }
-                        }
-                    }
-                }
-                .frame(minWidth: 640, minHeight: 560)
-            }
         }
     }
 

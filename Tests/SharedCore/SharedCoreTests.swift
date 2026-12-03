@@ -61,8 +61,8 @@ struct SpokenLanguagesOwnerTests {
         #expect(SpokenLanguagesOwner.unavailable(.checking).edit(["sv"]) == .ignored)
     }
 
-    @Test func absentWithConsentKnownIsReadOnly() {
-        #expect(Self.owner(.absent, consentKnown: true) == .unavailable(.noSharedProfile))
+    @Test func absentWithConsentKnownWaitsForTheCreatedProfile() {
+        #expect(Self.owner(.absent, consentKnown: true) == .unavailable(.checking))
     }
 
     @Test func consentBecomingKnownMovesDictationAndTheEditorTogether() {

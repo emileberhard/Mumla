@@ -2,6 +2,7 @@ import CloudKit
 import DictationLibrary
 import Foundation
 import Observation
+import SpeechKit
 
 nonisolated protocol DictationProfileRemote: Sendable {
     func latestProfile(for account: DictationAccountSession) async throws -> DictationProfileSnapshot?
@@ -38,20 +39,33 @@ final class DictationProfileWriter {
     private var latestLanguagesEdit: UUID?
     private var generation = UUID()
     private var tail: Task<Void, Never>?
+    private var languagesRetry: Task<Void, Never>?
     private let remote: any DictationProfileRemote
+    private let sleep: @MainActor (Duration) async throws -> Void
     private let onSaved: @MainActor (DictationAccountSession) async -> Void
 
-    init(remote: any DictationProfileRemote, onSaved: @escaping @MainActor (DictationAccountSession) async -> Void) {
+    init(
+        remote: any DictationProfileRemote,
+        sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        onSaved: @escaping @MainActor (DictationAccountSession) async -> Void
+    ) {
         self.remote = remote
+        self.sleep = sleep
         self.onSaved = onSaved
     }
 
     @discardableResult
     func saveLanguages(_ languages: [String], account: DictationAccountSession) -> Task<Void, Never> {
+        saveLanguages(languages, account: account, failures: 0)
+    }
+
+    @discardableResult
+    private func saveLanguages(_ languages: [String], account: DictationAccountSession, failures: Int) -> Task<Void, Never> {
         let id = UUID()
         latestLanguagesEdit = id
         failedLanguagesAccount = nil
         languagesSave = .saving(languages)
+        languagesRetry?.cancel()
         let write = submit(.languages(languages), account: account, creatingFrom: nil)
         let generation = generation
         return Task {
@@ -63,14 +77,20 @@ final class DictationProfileWriter {
             case .failure:
                 languagesSave = .failed(languages)
                 failedLanguagesAccount = account
+                guard let delay = DictationRetrySchedule.delay(afterFailures: failures + 1) else { return }
+                languagesRetry = Task {
+                    do { try await sleep(delay) } catch { return }
+                    guard generation == self.generation, latestLanguagesEdit == id else { return }
+                    saveLanguages(languages, account: account, failures: failures + 1)
+                }
             }
         }
     }
 
     @discardableResult
-    func retryLanguages(account: DictationAccountSession?) -> Task<Void, Never>? {
-        guard case .failed(let languages) = languagesSave, let target = failedLanguagesAccount ?? account else { return nil }
-        return saveLanguages(languages, account: target)
+    func retryLanguages(account: DictationAccountSession) -> Task<Void, Never>? {
+        guard case .failed(let languages) = languagesSave else { return nil }
+        return saveLanguages(languages, account: failedLanguagesAccount ?? account)
     }
 
     func submit(_ edit: DictationProfileEdit, account: DictationAccountSession, creatingFrom base: DictationProfile?) -> Task<Void, any Error> {
@@ -80,6 +100,14 @@ final class DictationProfileWriter {
             } catch is DictationProfileConflict {
                 try await apply(edit, account: account, creatingFrom: base)
             }
+        }
+    }
+
+    func createIfAbsent(_ profile: DictationProfile, account: DictationAccountSession) -> Task<Void, any Error> {
+        enqueue(account: account) { [remote] in
+            guard try await remote.latestProfile(for: account) == nil else { return }
+            do { try await remote.saveProfile(profile, for: account) }
+            catch is DictationProfileConflict {}
         }
     }
 

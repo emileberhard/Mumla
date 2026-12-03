@@ -22,6 +22,10 @@ enum DictationLanguages {
         return codes.isEmpty ? nil : codes
     }
 
+    static func stored(in preferences: CloudPreferenceStore) -> [String] {
+        decode(preferences.string(forKey: SharedPreferenceKey.dictationLanguages)) ?? systemDefault()
+    }
+
     static func encode(_ codes: [String]) -> String {
         codes.joined(separator: ",")
     }

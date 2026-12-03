@@ -1,3 +1,4 @@
+import SpeechKit
 import StoreKit
 import SwiftUI
 
@@ -35,9 +36,6 @@ struct ProOfferView: View {
                     Label("Mumla Pro Isn't Active Yet", systemImage: "clock.badge.exclamationmark")
                 } description: {
                     Text("Your purchase went through.")
-                } actions: {
-                    Button("Try Again") { Task { await pro.reconcile() } }
-                        .buttonStyle(.borderedProminent)
                 }
             }
         case (.ownedElsewhere, _):
@@ -56,12 +54,7 @@ struct ProOfferView: View {
             }
         case (.idle, .failure?):
             closable {
-                ContentUnavailableView {
-                    Label("Can't Reach Mumla", systemImage: "wifi.exclamationmark")
-                } actions: {
-                    Button("Try Again") { token = nil }
-                        .buttonStyle(.borderedProminent)
-                }
+                ContentUnavailableView("Can't Reach Mumla", systemImage: "wifi.exclamationmark")
             }
         case (.idle, .success(let token)?):
             store(purchasingFor: token)
@@ -95,11 +88,21 @@ struct ProOfferView: View {
     }
 
     private func loadToken() async {
-        do {
-            token = .success(try await pro.access.accountToken())
-        } catch is CancellationError {
-        } catch {
-            token = .failure(error)
+        var failures = 0
+        while true {
+            do {
+                token = .success(try await pro.access.accountToken())
+                return
+            } catch is CancellationError {
+                return
+            } catch {
+                failures += 1
+                guard let delay = DictationRetrySchedule.delay(afterFailures: failures) else {
+                    token = .failure(error)
+                    return
+                }
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
         }
     }
 }
@@ -155,7 +158,7 @@ struct ProPlanRows<Allowance: View>: View {
             LabeledContent("Activating Mumla Pro") { ProgressView() }
         case (_, .pending):
             LabeledContent("Mumla Pro Isn't Active Yet") {
-                Button("Try Again") { Task { await pro.reconcile() } }
+                if pro.isCheckingActivation { ProgressView() }
             }
         case (_, .ownedElsewhere):
             Text("Mumla Pro belongs to another iCloud account.")

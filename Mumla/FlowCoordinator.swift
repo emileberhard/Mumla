@@ -43,7 +43,10 @@ final class FlowCoordinator {
     var transcript = ""
     var settingsTab: SettingsTab = .general
     var recoveryError: String?
-    var retryingRecoveryRecordingID: UUID?
+    @ObservationIgnored private(set) lazy var retries = TranscriptionRetries(
+        needsTranscript: { [weak self] id in self?.dataStore.needsTranscript(id) ?? false },
+        attempt: { [weak self] id in try await self?.retranscribe(id) }
+    )
 
     /// Ordered ISO 639-1 codes; defaults to the system languages until the
     /// user edits the list in Settings.
@@ -186,8 +189,7 @@ final class FlowCoordinator {
     private init() {
         let defaults = UserDefaults.standard
 
-        self.dictationLanguages = DictationLanguages.decode(preferenceSync.string(forKey: SharedPreferenceKey.dictationLanguages))
-            ?? DictationLanguages.systemDefault()
+        self.dictationLanguages = DictationLanguages.stored(in: preferenceSync)
         self.voices = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)) ?? .onlyMine
         self.autoSend = defaults.bool(forKey: "autoSend")
         let keyboardShortcutModeRaw = defaults.string(forKey: "keyboardShortcutMode") ?? KeyboardShortcutMode.holdToTalk.rawValue
@@ -402,46 +404,30 @@ final class FlowCoordinator {
         }
     }
 
-    func retryRecoverableTranscription(id: UUID) {
-        guard retryingRecoveryRecordingID == nil else { return }
-
-        retryingRecoveryRecordingID = id
+    func transcribeAgain(_ id: UUID) {
         recoveryError = nil
-
         Task {
-            defer { retryingRecoveryRecordingID = nil }
             do {
-                if try dataStore.recordingInfo(for: id).source.hasPrefix("unified/") {
-                    try await dataStore.receiveLibrary()
-                    try await dataStore.retranscribe(id, using: transcriber)
-                    return
-                }
-                guard let recording = try recoveryStore.recording(with: id) else {
-                    throw AudioArchiveError.invalidRecording
-                }
-                let transcript = try await transcribeRecoverableRecording(recording)
-                let text = transcript.text
-                dataStore.record(text: text, audioRecordingID: recording.id, unfilteredText: transcript.unfilteredText)
-                AppDiagnostics.info(
-                    "Recoverable recording transcription retry succeeded",
-                    category: "recovery",
-                    metadata: [
-                        "recording_id": recording.id.uuidString,
-                        "length": String(text.count),
-                    ]
-                )
-            } catch AudioArchiveError.noSpeech {
-                dataStore.hideRecording(id)
-                recoveryError = AudioArchiveError.noSpeech.localizedDescription
+                try await retries.transcribe(id)
             } catch {
                 recoveryError = TranscriptionFailureMessage.text(for: error, allowance: access.state)
-                AppDiagnostics.error(
-                    "Recoverable recording transcription retry failed",
-                    category: "recovery",
-                    metadata: ["recording_id": id.uuidString],
-                    error: error
-                )
+                AppDiagnostics.error("Transcribe again failed", category: "recovery", metadata: ["recording_id": id.uuidString], error: error)
             }
+        }
+    }
+
+    private func retranscribe(_ id: UUID) async throws {
+        do {
+            if try dataStore.recordingInfo(for: id).source.hasPrefix("unified/") {
+                try await dataStore.retranscribe(id, using: transcriber)
+                return
+            }
+            guard let recording = try recoveryStore.recording(with: id) else { throw AudioArchiveError.invalidRecording }
+            let transcript = try await transcribeRecoverableRecording(recording)
+            dataStore.record(text: transcript.text, audioRecordingID: recording.id, unfilteredText: transcript.unfilteredText)
+        } catch AudioArchiveError.noSpeech {
+            dataStore.hideRecording(id)
+            throw AudioArchiveError.noSpeech
         }
     }
 
@@ -558,6 +544,7 @@ final class FlowCoordinator {
                 metadata: metadata,
                 error: error
             )
+            retries.captureFailed(recording.id, error: error)
             return TranscriptionFailureMessage.text(for: error, allowance: access.state)
         }
     }
@@ -945,7 +932,7 @@ final class FlowCoordinator {
                     self.keyboardMonitor.resetToggleMode()
                     return
                 case .refused, .keepForRetry:
-                    break
+                    if let recordingID = recoverableRecording?.id { self.retries.captureFailed(recordingID, error: failure) }
                 }
                 self.showError(TranscriptionFailureMessage.text(for: failure, allowance: self.access.state))
                 return

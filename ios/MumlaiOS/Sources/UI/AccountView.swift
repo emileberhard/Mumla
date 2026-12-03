@@ -1,5 +1,3 @@
-import DictationLibrary
-import SwiftData
 import SwiftUI
 
 struct AccountView: View {
@@ -30,10 +28,20 @@ struct AccountView: View {
                         row("Keyboard", systemImage: "keyboard", color: .gray, value: sessionSummary)
                     }
                     NavigationLink {
-                        ICloudView()
+                        StatisticsView()
                     } label: {
-                        row("iCloud", systemImage: "icloud.fill", color: .cyan, value: coordinator.access.state.isICloudSignedOut ? String(localized: "Signed Out") : nil)
+                        row("Statistics", systemImage: "chart.bar.fill", color: .orange, value: nil)
                     }
+                    let library = coordinator.dataStore.library
+                    Toggle(isOn: Binding(get: { library?.sharesDictations ?? true }, set: { library?.setSharesDictations($0) })) {
+                        Label {
+                            Text("Sync Dictations Between Apps")
+                        } icon: {
+                            SettingsIcon(systemImage: "icloud.fill", color: .cyan)
+                        }
+                    }
+                    .disabled(library?.accountSession == nil)
+                    CloudLibraryRestorationView(dataStore: coordinator.dataStore)
                 }
 
                 Section {
@@ -159,31 +167,21 @@ private struct VoicesView: View {
     }
 }
 
-private struct ICloudView: View {
+private struct StatisticsView: View {
     @Environment(DictationCoordinator.self) private var coordinator
     @State private var stats: HistoryStats?
 
     var body: some View {
         Form {
-            Section {
-                NavigationLink("Recordings") {
-                    AudioArchiveView(dataStore: coordinator.dataStore)
-                        .navigationTitle("Recordings")
-                        .navigationBarTitleDisplayMode(.inline)
-                }
-                if let library = coordinator.dataStore.library {
-                    NavigationLink("Dictation Library") {
-                        DictationLibraryView(
-                            library: library, dataStore: coordinator.dataStore, transcriber: coordinator.transcriber,
-                            initialProfile: DictationProfile(languages: coordinator.dictationLanguages, dictionary: coordinator.customVocabulary)
-                        )
-                    }
-                }
-            }
             HistoryStatisticsSections(stats: stats)
         }
+        .overlay {
+            if stats?.entryCount == 0 {
+                ContentUnavailableView("No Transcripts", systemImage: "waveform")
+            }
+        }
         .task(id: coordinator.dataStore.partitionID) { stats = await coordinator.dataStore.historyStats() }
-        .navigationTitle("iCloud")
+        .navigationTitle("Statistics")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

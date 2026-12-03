@@ -35,7 +35,6 @@ nonisolated enum DictationLibraryCloudProbe {
         let nativeOriginalVerified: Bool
         let backupRestoreVerified: Bool
         let reclaimedOriginal: Bool
-        let heldOriginalRetained: Bool
         let cloudCaptureAndChunksVerified: Bool
         let audioBeforeCaptureVisibilityVerified: Bool
         let receiptReplayVerified: Bool
@@ -65,18 +64,12 @@ nonisolated enum DictationLibraryCloudProbe {
             let capabilities = try DictationCapabilities(models: [model], fallbackModel: model, supportsCleanup: true)
             let plan = try await store.makePlan(context: .chat, capabilities: capabilities)
             guard plan.dictionary.contains(term), plan.languages == ["sv", "en"] else { throw AudioArchiveError.invalidRecording }
-            let heldPlan = DictationPlan(unverifiedProfile: profile, context: .chat, capabilities: capabilities)
-            let heldWriter = try await store.beginCapture(plan: heldPlan)
             let writer = try await store.beginCapture(plan: plan)
             guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100, channels: 1, interleaved: false),
                   let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_820),
                   let samples = unsafe buffer.floatChannelData?[0] else { throw AudioArchiveError.invalidRecording }
             buffer.frameLength = 8_820
             unsafe samples.initialize(repeating: 0.1, count: 8_820)
-            try heldWriter.configure(format: format)
-            heldWriter.append(buffer)
-            let held = try await heldWriter.finish()
-            let heldOriginal = try Data(contentsOf: heldWriter.originalURL)
             try writer.configure(format: format)
             writer.append(buffer)
             let capture = try await writer.finish()
@@ -127,9 +120,7 @@ nonisolated enum DictationLibraryCloudProbe {
             _ = try await tightStore.refresh()
             let reclaimed = try await tightStore.publishPending()
             guard reclaimed.pendingCaptureCount == 0, reclaimed.failures.isEmpty, reclaimed.usedBytes < uploaded.usedBytes,
-                  !FileManager.default.fileExists(atPath: writer.originalURL.path),
-                  try Data(contentsOf: heldWriter.originalURL) == heldOriginal,
-                  try await tightStore.heldCaptures().contains(where: { $0.id == held.id && $0.originalURL != nil }) else { throw AudioArchiveError.invalidRecording }
+                  !FileManager.default.fileExists(atPath: writer.originalURL.path) else { throw AudioArchiveError.invalidRecording }
             let cloudIDs = [CKRecord.ID(recordName: "capture-\(capture.id.uuidString)", zoneID: HistoryCloudSchema.zoneID)]
                 + (0..<chunks).map { CKRecord.ID(recordName: "original-\(capture.id.uuidString)-\($0)", zoneID: HistoryCloudSchema.zoneID) }
             let cloudRecords = try await database.records(for: cloudIDs, desiredKeys: [])
@@ -139,9 +130,8 @@ nonisolated enum DictationLibraryCloudProbe {
             }
             let library = try await MainActor.run {
                 UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root.appendingPathComponent("host")),
-                    rootDirectory: root.appendingPathComponent("host"), background: AppDictationBackgroundExecution(), vocabulary: { [term] },
-                    onAccountChange: { _ in }, onCapturesChanged: {}, onExportRequested: { throw AudioArchiveError.invalidRecording },
-                    onArchiveRoleChanged: {})
+                    rootDirectory: root.appendingPathComponent("host"), background: AppDictationBackgroundExecution(), languages: { profile.languages }, vocabulary: { [term] },
+                    onAccountChange: { _ in }, onCapturesChanged: {})
             }
             await library.refresh()
             try await verifyReceive(library: library, capture: capture, root: root)
@@ -219,7 +209,7 @@ nonisolated enum DictationLibraryCloudProbe {
                   conflictStatus.failures.first?.captureID == conflicting.id,
                   conflictStatus.failures.first?.error == .contentConflict(conflictID.recordName) else { throw AudioArchiveError.invalidRecording }
             _ = try await database.record(for: CKRecord.ID(recordName: "capture-\(healthy.id.uuidString)", zoneID: HistoryCloudSchema.zoneID))
-            let receipt = Receipt(passed: true, publishedCaptures: 1, publishedResults: 1, metadataInitiallyHadAudio: hadAudio, restartedCaptureCount: replay.newCaptureCount, originalByteCount: bytes.count, originalSHA256: sha, exportComplete: export.manifest.complete, nativeSearchVerified: true, nativeOriginalVerified: true, backupRestoreVerified: backupVerified, reclaimedOriginal: true, heldOriginalRetained: true, cloudCaptureAndChunksVerified: true, audioBeforeCaptureVisibilityVerified: true, receiptReplayVerified: true, conflictIsolationVerified: true, receiveCursorVerified: true)
+            let receipt = Receipt(passed: true, publishedCaptures: 1, publishedResults: 1, metadataInitiallyHadAudio: hadAudio, restartedCaptureCount: replay.newCaptureCount, originalByteCount: bytes.count, originalSHA256: sha, exportComplete: export.manifest.complete, nativeSearchVerified: true, nativeOriginalVerified: true, backupRestoreVerified: backupVerified, reclaimedOriginal: true, cloudCaptureAndChunksVerified: true, audioBeforeCaptureVisibilityVerified: true, receiptReplayVerified: true, conflictIsolationVerified: true, receiveCursorVerified: true)
             let path = ProcessInfo.processInfo.environment["MUMLA_LIBRARY_PROBE_RECEIPT"] ?? "/tmp/mumla-library-probe.json"
             try JSONEncoder().encode(receipt).write(to: URL(fileURLWithPath: path), options: .atomic)
         } catch {

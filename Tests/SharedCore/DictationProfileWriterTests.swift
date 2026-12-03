@@ -2,6 +2,19 @@ import DictationLibrary
 import Foundation
 import Testing
 
+@MainActor
+private final class ManualSleeper {
+    private(set) var requested: [Duration] = []
+    private var sleepers: [CheckedContinuation<Void, any Error>] = []
+
+    func sleep(_ duration: Duration) async throws {
+        requested.append(duration)
+        try await withCheckedThrowingContinuation { sleepers.append($0) }
+    }
+
+    func advance() { sleepers.removeFirst().resume() }
+}
+
 private actor FakeProfileRemote: DictationProfileRemote {
     private(set) var stored: DictationProfile?
     private(set) var savedAccounts: [String] = []
@@ -80,16 +93,22 @@ struct DictationProfileWriterTests {
         #expect(await remote.stored?.languages == ["sv", "en"])
     }
 
-    @Test func aFailedSaveShowsTheRetryRowAndRetryWritesTheSameLanguages() async throws {
+    @Test func aFailedSaveRetriesTheSameLanguagesOnTheSchedule() async throws {
         let remote = FakeProfileRemote(stored: Self.profile(languages: ["sv"], archiveEnabled: true))
-        await remote.failNextSaves(with: [URLError(.notConnectedToInternet)])
-        let writer = DictationProfileWriter(remote: remote) { _ in }
+        await remote.failNextSaves(with: [URLError(.notConnectedToInternet), URLError(.timedOut)])
+        let sleeper = ManualSleeper()
+        let writer = DictationProfileWriter(remote: remote, sleep: { try await sleeper.sleep($0) }) { _ in }
         await writer.saveLanguages(["en"], account: try Self.account("synthetic-a")).value
         #expect(writer.languagesSave == .failed(["en"]))
         #expect(await remote.stored?.languages == ["sv"])
 
-        await writer.retryLanguages(account: nil)?.value
-        #expect(writer.languagesSave == nil)
+        while sleeper.requested.count < 1 { await Task.yield() }
+        sleeper.advance()
+        while sleeper.requested.count < 2 { await Task.yield() }
+        #expect(writer.languagesSave == .failed(["en"]))
+        sleeper.advance()
+        while writer.languagesSave != nil { await Task.yield() }
+        #expect(sleeper.requested == [.seconds(10), .seconds(30)])
         #expect(await remote.stored?.languages == ["en"])
     }
 
@@ -153,12 +172,11 @@ struct DictationProfileWriterTests {
         #expect(await remote.writes == ["save", "restore"])
     }
 
-    @Test func anEditWithoutAnAccountSurvivesTheAccountArrivingAndTryAgainSavesItThere() async throws {
+    @Test func anEditWithoutAnAccountSurvivesTheAccountArrivingAndIsSavedThere() async throws {
         let remote = FakeProfileRemote(stored: Self.profile(languages: ["sv"], archiveEnabled: true))
         let writer = DictationProfileWriter(remote: remote) { _ in }
         writer.failWithoutAccount(["en"])
         #expect(writer.languagesSave == .failed(["en"]))
-        #expect(writer.retryLanguages(account: nil) == nil)
 
         writer.accountChanged()
         #expect(writer.languagesSave == .failed(["en"]))
@@ -181,7 +199,28 @@ struct DictationProfileWriterTests {
         }
     }
 
-    @Test func anAccountSwitchDropsAFailedEditSoTryAgainCannotWriteItToTheNewAccount() async throws {
+    @Test func creatingAProfileSavesTheSeedOnlyWhenTheAccountHasNone() async throws {
+        let seed = Self.profile(languages: ["en"], archiveEnabled: true)
+        let absent = FakeProfileRemote(stored: nil)
+        try await DictationProfileWriter(remote: absent) { _ in }.createIfAbsent(seed, account: try Self.account("synthetic-a")).value
+        #expect(await absent.stored == seed)
+
+        let existing = FakeProfileRemote(stored: Self.profile(languages: ["sv"], archiveEnabled: false))
+        try await DictationProfileWriter(remote: existing) { _ in }.createIfAbsent(seed, account: try Self.account("synthetic-a")).value
+        #expect(await existing.stored == Self.profile(languages: ["sv"], archiveEnabled: false))
+        #expect(await existing.writes.isEmpty)
+    }
+
+    @Test func aConflictWhileCreatingLeavesTheOtherWritersProfile() async throws {
+        let remote = FakeProfileRemote(stored: nil)
+        await remote.failNextSaves(with: [DictationProfileConflict()])
+        let writer = DictationProfileWriter(remote: remote) { _ in }
+        try await writer.createIfAbsent(Self.profile(languages: ["en"], archiveEnabled: true), account: try Self.account("synthetic-a")).value
+        #expect(await remote.stored == nil)
+        #expect(await remote.writes.isEmpty)
+    }
+
+    @Test func anAccountSwitchDropsAFailedEditSoItIsNeverWrittenToTheNewAccount() async throws {
         let remote = FakeProfileRemote(stored: Self.profile(languages: ["sv"], archiveEnabled: true))
         await remote.failNextSaves(with: [URLError(.notConnectedToInternet)])
         let writer = DictationProfileWriter(remote: remote) { _ in }

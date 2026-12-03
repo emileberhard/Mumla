@@ -226,17 +226,13 @@ final class MumlaDataStore {
         if accountPartitioningEnabled {
             do {
                 library = UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root), rootDirectory: root, background: AppDictationBackgroundExecution(),
+                    languages: { DictationLanguages.stored(in: CloudPreferenceStore()) },
                     vocabulary: { [weak self] in self?.vocabularyTerms ?? [] },
                     onAccountChange: { [weak self] session in
                         self?.accountLease?.invalidate()
                         self?.activatePartition(ownerID: session?.accountIdentifier)
                     },
-                    onCapturesChanged: { [weak self] in self?.libraryReceiver?.localCapturesChanged() },
-                    onExportRequested: { [weak self] in
-                        guard let self else { throw CancellationError() }
-                        return try await self.exportCombinedArchive()
-                    },
-                    onArchiveRoleChanged: { [weak self] in self?.startArchivalMaintenance() }
+                    onCapturesChanged: { [weak self] in self?.libraryReceiver?.localCapturesChanged() }
                 )
                 refreshAccount()
             } catch { onPersistenceError?(error) }
@@ -505,7 +501,7 @@ final class MumlaDataStore {
             while !Task.isCancelled {
                 guard let self, self.library?.archiveRoleEnabled == true else { return }
                 do { _ = try await self.exportCombinedArchive() }
-                catch { self.library?.lastError = error.localizedDescription }
+                catch { self.onPersistenceError?(error) }
                 do { try await Task.sleep(for: .seconds(3_600)) }
                 catch { return }
             }
@@ -633,6 +629,7 @@ final class MumlaDataStore {
 
     func retranscribe(_ id: UUID, using transcriber: AccessTranscriber) async throws {
         guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
+        try await receiveLibrary()
         let retranscribed = try await library.retranscribe(id, using: transcriber)
         guard !retranscribed.result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AudioArchiveError.noSpeech }
         try await sharedHistoryProjection.insert(retranscribed.result, deviceName: retranscribed.source,
@@ -712,8 +709,12 @@ final class MumlaDataStore {
         }
         let providerRawValue = TranscriptionProviderType.dictation.rawValue
         let destination = originalDestinations.removeValue(forKey: url)
-        if let id = library?.captureID(for: url), let target = captureContexts[id] {
-            let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+        if let library, let id = library.captureID(for: url), let target = captureContexts[id] {
+            let bytes: Data
+            do { bytes = try Data(contentsOf: url, options: .mappedIfSafe) }
+            catch where !FileManager.default.fileExists(atPath: url.path) {
+                bytes = try Data(contentsOf: try await library.original(for: id), options: .mappedIfSafe)
+            }
             let info = AudioRecordingInfo(
                 id: id, createdAt: .now, providerRawValue: providerRawValue,
                 providerDisplayName: TranscriptionProviderType.dictationDisplayName, deviceName: Self.deviceName,
@@ -861,6 +862,17 @@ final class MumlaDataStore {
         } else {
             try enqueueSyncChange(for: entry.id, kind: .delete)
             context.delete(entry)
+        }
+    }
+
+    func needsTranscript(_ id: UUID) -> Bool {
+        let recordingID: UUID? = id
+        do {
+            guard let recording = try Self.recording(id, in: context), !recording.isHidden else { return false }
+            return try context.fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.audioRecordingID == recordingID })) == 0
+        } catch {
+            onPersistenceError?(error)
+            return false
         }
     }
 

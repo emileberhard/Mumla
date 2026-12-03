@@ -90,8 +90,8 @@ deliveries converge.
   generation, and an answer that arrives after a change publishes nothing.
   While an entitling transaction is submitted the paywall shows "Activating
   Mumla Pro"; once the access client's bounded retries fail, it keeps the
-  transaction unfinished and shows "Mumla Pro isn't active yet" with Try Again,
-  which reconciles, as the next foreground does. A 409 for an entitling
+  transaction unfinished, shows "Mumla Pro isn't active yet" and reconciles
+  again on SpeechKit's `DictationRetrySchedule`, as the next foreground does. A 409 for an entitling
   transaction shows the owned-elsewhere state until a full reconciliation finds
   none; a failed status lookup leaves it as it was. Get Pro stays hidden
   meanwhile.
@@ -181,7 +181,7 @@ acceptance while no Pro build is in TestFlight or App Review.
   No Minutes Left opens the paywall.
 - **iOS Account** (`ProPlanRows`, wrapping the allowance row): Free shows Get
   Mumla Pro and Restore Purchases; Pro shows Manage Subscription; activation
-  shows its progress and Try Again; a subscription owned by another iCloud
+  shows its progress while it checks again; a subscription owned by another iCloud
   account says so and offers Manage Subscription. Its sheets and alert hang
   on the allowance row, the one row every state keeps: in a `Form`, modifiers
   on several rows attach to each row and present nothing. The toolbar's

@@ -17,25 +17,15 @@ enum HistoryPaging {
         return descriptor
     }
 
-    static func newestRecordings(limit: Int) -> FetchDescriptor<AudioRecording> {
-        var descriptor = FetchDescriptor(sortBy: [SortDescriptor(\AudioRecording.createdAt, order: .reverse)])
-        descriptor.fetchLimit = limit
-        return descriptor
+    static func timelineStart(of page: [HistoryEntry], hasMore: Bool) -> Date {
+        hasMore ? page.last?.createdAt ?? .distantPast : .distantPast
     }
 
-    static func transcripts(of page: [AudioRecording], limit: Int) -> FetchDescriptor<HistoryEntry> {
-        let start = page.count == limit ? page.last?.createdAt ?? .distantPast : .distantPast
-        return FetchDescriptor(
-            predicate: #Predicate { !$0.isHidden && $0.audioRecordingID != nil && $0.createdAt >= start },
-            sortBy: [SortDescriptor(\HistoryEntry.createdAt, order: .reverse)]
-        )
+    static func recordings(since start: Date) -> FetchDescriptor<AudioRecording> {
+        FetchDescriptor(predicate: #Predicate { $0.createdAt >= start }, sortBy: [SortDescriptor(\AudioRecording.createdAt, order: .reverse)])
     }
 
-    static func latestTranscripts(_ newestFirst: [HistoryEntry]) -> [UUID: String] {
-        var texts: [UUID: String] = [:]
-        for entry in newestFirst {
-            if let id = entry.audioRecordingID, texts[id] == nil { texts[id] = entry.text }
-        }
-        return texts
+    static func hiddenTranscripts(since start: Date) -> FetchDescriptor<HistoryEntry> {
+        FetchDescriptor(predicate: #Predicate { $0.isHidden && $0.createdAt >= start })
     }
 }

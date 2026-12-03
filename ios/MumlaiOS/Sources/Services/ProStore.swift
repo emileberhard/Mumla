@@ -1,4 +1,5 @@
 import Observation
+import SpeechKit
 import StoreKit
 
 @MainActor
@@ -29,6 +30,8 @@ final class ProStore {
     @ObservationIgnored private var answers: (account: Int, byJWS: [String: Answer]) = (0, [:])
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var updates: Task<Void, Never>?
+    private(set) var isCheckingActivation = false
+    @ObservationIgnored private var pendingRetry: Task<Void, Never>?
 
     init(access: MumlaAccess) {
         self.access = access
@@ -41,6 +44,7 @@ final class ProStore {
 
     isolated deinit {
         updates?.cancel()
+        pendingRetry?.cancel()
     }
 
     var activation: Activation {
@@ -131,7 +135,10 @@ final class ProStore {
             answer = .invalid
         } catch {
             guard !(error is CancellationError), account == access.accountGeneration else { return nil }
-            if entitles { pending = (account, result) }
+            if entitles {
+                pending = (account, result)
+                retryPending()
+            }
             CrashReporting.breadcrumb("Pro activation pending", category: "pro", metadata: DiagnosticError(error).metadata)
             return nil
         }
@@ -142,6 +149,22 @@ final class ProStore {
         if case .verified(let held)? = pending?.result, held.id == transaction.id { pending = nil }
         if answer == .ownedElsewhere, entitles { conflict = account }
         return answer
+    }
+
+    private func retryPending() {
+        guard pendingRetry == nil else { return }
+        isCheckingActivation = true
+        pendingRetry = Task { [weak self] in
+            var failures = 0
+            while let self, activation == .pending {
+                failures += 1
+                guard let delay = DictationRetrySchedule.delay(afterFailures: failures) else { break }
+                do { try await Task.sleep(for: delay) } catch { break }
+                await reconcile()
+            }
+            self?.pendingRetry = nil
+            self?.isCheckingActivation = false
+        }
     }
 
     private static func entitles(_ transaction: Transaction) -> Bool {

@@ -490,6 +490,8 @@ enum TranscriptionFailureMessage {
             return text(for: failure, allowance: allowance)
         case let error as DictationLibraryError:
             return error.localizedDescription
+        case let error as AudioArchiveError:
+            return error.localizedDescription
         case AccessTranscriptionError.recordingTooLong:
             let limit = Duration.seconds(AccessGrant.maximumAudioSeconds).formatted(.units(allowed: [.minutes], width: .wide))
             return String(localized: "Recordings longer than \(limit) can't be transcribed.")
