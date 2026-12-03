@@ -10,10 +10,9 @@ import ServiceManagement
 import SpeechKit
 
 enum SettingsTab: Hashable {
-    case general
+    case transcripts
     case dictionary
-    case history
-    case recovery
+    case general
 }
 
 @MainActor
@@ -43,7 +42,7 @@ final class FlowCoordinator {
     }
     var transcript = ""
     var settingsTab: SettingsTab = .general
-    var recoveryStatusMessage = ""
+    var recoveryError: String?
     var retryingRecoveryRecordingID: UUID?
 
     /// Ordered ISO 639-1 codes; defaults to the system languages until the
@@ -398,7 +397,7 @@ final class FlowCoordinator {
     func importLegacyAudio() async {
         do { try await recoveryStore.importLegacyRecordings() }
         catch {
-            recoveryStatusMessage = String(localized: "Audio import failed: \(error.localizedDescription)")
+            recoveryError = String(localized: "Audio import failed: \(error.localizedDescription)")
             AppDiagnostics.error("Legacy audio import failed", category: "recovery", error: error)
         }
     }
@@ -407,15 +406,14 @@ final class FlowCoordinator {
         guard retryingRecoveryRecordingID == nil else { return }
 
         retryingRecoveryRecordingID = id
-        recoveryStatusMessage = String(localized: "Retrying transcription…")
+        recoveryError = nil
 
         Task {
+            defer { retryingRecoveryRecordingID = nil }
             do {
                 if try dataStore.recordingInfo(for: id).source.hasPrefix("unified/"), let library = dataStore.library {
                     try await library.refreshArchive()
                     try await dataStore.retranscribe(id, using: transcriber)
-                    recoveryStatusMessage = String(localized: "A new result was saved in the shared library.")
-                    retryingRecoveryRecordingID = nil
                     return
                 }
                 guard let recording = try recoveryStore.recording(with: id) else {
@@ -424,7 +422,6 @@ final class FlowCoordinator {
                 let transcript = try await transcribeRecoverableRecording(recording)
                 let text = transcript.text
                 dataStore.record(text: text, audioRecordingID: recording.id, unfilteredText: transcript.unfilteredText)
-                recoveryStatusMessage = String(localized: "Recovered transcript updated.")
                 AppDiagnostics.info(
                     "Recoverable recording transcription retry succeeded",
                     category: "recovery",
@@ -433,8 +430,11 @@ final class FlowCoordinator {
                         "length": String(text.count),
                     ]
                 )
+            } catch AudioArchiveError.noSpeech {
+                dataStore.hideRecording(id)
+                recoveryError = AudioArchiveError.noSpeech.localizedDescription
             } catch {
-                recoveryStatusMessage = TranscriptionFailureMessage.text(for: error, allowance: access.state)
+                recoveryError = TranscriptionFailureMessage.text(for: error, allowance: access.state)
                 AppDiagnostics.error(
                     "Recoverable recording transcription retry failed",
                     category: "recovery",
@@ -442,8 +442,6 @@ final class FlowCoordinator {
                     error: error
                 )
             }
-
-            retryingRecoveryRecordingID = nil
         }
     }
 
@@ -455,7 +453,7 @@ final class FlowCoordinator {
             recordingID: recording.id
         )
         guard !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw RecoveryTranscriptionError.emptyRecoveredTranscript
+            throw AudioArchiveError.noSpeech
         }
         return transcript
     }
@@ -540,7 +538,8 @@ final class FlowCoordinator {
                 "audio_file": recording.audioFileName,
                 "audio_bytes": String(recording.audioByteCount),
             ]
-            if case RecoveryTranscriptionError.emptyRecoveredTranscript = error {
+            if case AudioArchiveError.noSpeech = error {
+                dataStore.hideRecording(recording.id)
                 // Expected outcome for silence-only audio (HTTP 200, empty
                 // text): return to idle quietly, matching iOS, instead of
                 // flashing an error at someone who dictated nothing.
@@ -586,7 +585,7 @@ final class FlowCoordinator {
                 ],
                 error: error
             )
-            recoveryStatusMessage = String(localized: "Audio could not be archived: \(error.localizedDescription)")
+            recoveryError = String(localized: "Audio could not be archived: \(error.localizedDescription)")
             return nil
         }
     }
@@ -910,6 +909,7 @@ final class FlowCoordinator {
                 // Debounce short taps: skip the batch fallback and the error
                 // flash, matching the 0.5 s guards on both batch paths.
                 if let durationMillisecondsValue = Int(durationMilliseconds), durationMillisecondsValue < 500 {
+                    if let recordingID = recoverableRecording?.id { self.dataStore.hideRecording(recordingID) }
                     AppDiagnostics.info(
                         "Realtime recording discarded as too short",
                         category: "realtime",
@@ -923,6 +923,7 @@ final class FlowCoordinator {
                     return
                 }
                 guard let failure = result.failure else {
+                    if let recordingID = recoverableRecording?.id { self.dataStore.hideRecording(recordingID) }
                     self.state = .idle
                     self.keyboardMonitor.resetToggleMode()
                     return
@@ -954,7 +955,7 @@ final class FlowCoordinator {
                library.plan(for: recordingID) != nil {
                 do { try await library.recordProviderOutput(text, captureID: recordingID, model: TranscriptionProviderType.dictation.libraryModelID) }
                 catch {
-                    self.recoveryStatusMessage = error.localizedDescription
+                    self.recoveryError = error.localizedDescription
                     self.state = .idle
                     self.keyboardMonitor.resetToggleMode()
                     return
@@ -1006,15 +1007,4 @@ final class FlowCoordinator {
         AppDiagnostics.copyRecentDiagnostics()
     }
 
-}
-
-enum RecoveryTranscriptionError: LocalizedError {
-    case emptyRecoveredTranscript
-
-    var errorDescription: String? {
-        switch self {
-        case .emptyRecoveredTranscript:
-            String(localized: "Fallback transcription produced no transcript.")
-        }
-    }
 }

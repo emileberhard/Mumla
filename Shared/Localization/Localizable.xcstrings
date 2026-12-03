@@ -309,46 +309,6 @@
         }
       }
     },
-    "%lld transcriptions" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld transcription"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld transcriptions"
-                }
-              }
-            }
-          }
-        },
-        "sv" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld transkription"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld transkriptioner"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld words" : {
       "localizations" : {
         "en" : {
@@ -442,16 +402,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "En annan inspelning har redan det här inspelnings-ID:t."
-          }
-        }
-      }
-    },
-    "A new result was saved in the shared library." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ett nytt resultat sparades i det delade biblioteket."
           }
         }
       }
@@ -562,16 +512,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lägg till Mumla-tangentbordet"
-          }
-        }
-      }
-    },
-    "Add words or phrases to improve transcription accuracy." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lägg till ord eller fraser för att förbättra transkriberingen."
           }
         }
       }
@@ -880,12 +820,32 @@
         }
       }
     },
+    "Clear All Transcripts?" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rensa alla transkriptioner?"
+          }
+        }
+      }
+    },
     "Clear Transcripts" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rensa transkriptioner"
+          }
+        }
+      }
+    },
+    "Clear Transcripts…" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rensa transkriptioner…"
           }
         }
       }
@@ -1140,6 +1100,16 @@
         }
       }
     },
+    "Diagnostics" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnostik"
+          }
+        }
+      }
+    },
     "Dictate" : {
       "localizations" : {
         "sv" : {
@@ -1200,6 +1170,16 @@
         }
       }
     },
+    "Dismiss" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stäng"
+          }
+        }
+      }
+    },
     "Dismiss keyboard" : {
       "localizations" : {
         "sv" : {
@@ -1226,6 +1206,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tryck två gånger på"
+          }
+        }
+      }
+    },
+    "Edit" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redigera"
           }
         }
       }
@@ -1290,16 +1280,6 @@
         }
       }
     },
-    "Export" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Exportera"
-          }
-        }
-      }
-    },
     "Export Audio" : {
       "localizations" : {
         "sv" : {
@@ -1340,12 +1320,12 @@
         }
       }
     },
-    "Fallback transcription produced no transcript." : {
+    "Export…" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reservtranskriberingen gav ingen text."
+            "value" : "Exportera…"
           }
         }
       }
@@ -1450,16 +1430,6 @@
         }
       }
     },
-    "History" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Historik"
-          }
-        }
-      }
-    },
     "Hold" : {
       "localizations" : {
         "sv" : {
@@ -1490,12 +1460,12 @@
         }
       }
     },
-    "Import" : {
+    "Import…" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Importera"
+            "value" : "Importera…"
           }
         }
       }
@@ -1921,26 +1891,6 @@
         }
       }
     },
-    "No Terms" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inga ord"
-          }
-        }
-      }
-    },
-    "No Transcriptions" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inga transkriptioner"
-          }
-        }
-      }
-    },
     "No Transcripts" : {
       "localizations" : {
         "sv" : {
@@ -2081,6 +2031,16 @@
         }
       }
     },
+    "No speech was found in this recording." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inget tal hittades i inspelningen."
+          }
+        }
+      }
+    },
     "No text returned" : {
       "localizations" : {
         "sv" : {
@@ -2097,6 +2057,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Det finns inte tillräckligt med minuter kvar för den här inspelningen."
+          }
+        }
+      }
+    },
+    "Not transcribed" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inte transkriberad"
           }
         }
       }
@@ -2277,6 +2247,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Originalljud utan resultat"
+          }
+        }
+      }
+    },
+    "Original recordings are kept." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Originalinspelningarna behålls."
           }
         }
       }
@@ -2491,36 +2471,6 @@
         }
       }
     },
-    "Recover Recordings..." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Återställ inspelningar…"
-          }
-        }
-      }
-    },
-    "Recovered transcript updated." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Den återställda transkriptionen har uppdaterats."
-          }
-        }
-      }
-    },
-    "Recovery" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Återställning"
-          }
-        }
-      }
-    },
     "Refresh" : {
       "localizations" : {
         "sv" : {
@@ -2721,16 +2671,6 @@
         }
       }
     },
-    "Retrying transcription…" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Försöker transkribera igen…"
-          }
-        }
-      }
-    },
     "Return" : {
       "localizations" : {
         "sv" : {
@@ -2851,7 +2791,7 @@
         }
       }
     },
-    "Search transcriptions" : {
+    "Search Transcripts" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -2911,7 +2851,7 @@
         }
       }
     },
-    "Settings..." : {
+    "Settings…" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -3187,16 +3127,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Byt till Mumla"
-          }
-        }
-      }
-    },
-    "Synced across your devices with iCloud." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Synkas mellan dina enheter med iCloud."
           }
         }
       }
@@ -3521,16 +3451,6 @@
         }
       }
     },
-    "Transcription History" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Transkriptionshistorik"
-          }
-        }
-      }
-    },
     "Transcription history" : {
       "localizations" : {
         "sv" : {
@@ -3541,22 +3461,22 @@
         }
       }
     },
-    "Transcriptions appear here as you dictate." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Transkriptioner visas här när du dikterar."
-          }
-        }
-      }
-    },
     "Transcripts" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Transkriptioner"
+          }
+        }
+      }
+    },
+    "Transcripts…" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkriptioner…"
           }
         }
       }
@@ -3917,16 +3837,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iCloud har återställts och originalet finns inte kvar på den här enheten. Återställ det från en arkivkopia."
-          }
-        }
-      }
-    },
-    "since %@" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "sedan %@"
           }
         }
       }

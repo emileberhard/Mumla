@@ -161,6 +161,7 @@ private struct VoicesView: View {
 
 private struct ICloudView: View {
     @Environment(DictationCoordinator.self) private var coordinator
+    @State private var stats: HistoryStats?
 
     var body: some View {
         Form {
@@ -179,8 +180,9 @@ private struct ICloudView: View {
                     }
                 }
             }
-            StatisticsSection()
+            HistoryStatisticsSections(stats: stats)
         }
+        .task(id: coordinator.dataStore.partitionID) { stats = await coordinator.dataStore.historyStats() }
         .navigationTitle("iCloud")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -281,41 +283,5 @@ private struct AddDictationLanguageView: View {
         }
         .navigationTitle("Add Language")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct StatisticsSection: View {
-    @Environment(DictationCoordinator.self) private var coordinator
-    @Query(filter: #Predicate<HistoryEntry> { !$0.isHidden }) private var entries: [HistoryEntry]
-    @State private var stats: HistoryStats?
-
-    var body: some View {
-        Group {
-            if let stats {
-                Section("Statistics") {
-                    LabeledContent("Transcripts", value: stats.entryCount.formatted())
-                    LabeledContent("Words", value: stats.wordCount.formatted())
-                    LabeledContent("On Disk", value: stats.storeSizeInBytes.formatted(.byteCount(style: .file)))
-                    if let oldest = stats.oldest {
-                        LabeledContent("Since", value: oldest.formatted(date: .abbreviated, time: .omitted))
-                    }
-                }
-                if stats.entriesPerDevice.count > 1 {
-                    Section("Devices") {
-                        ForEach(stats.entriesPerDevice, id: \.name) { device in
-                            LabeledContent(device.name, value: device.count.formatted())
-                        }
-                    }
-                }
-            }
-        }
-        .task(id: entries.count) {
-#if MUMLA_SCREENSHOTS
-            let storeSize: Int64 = 1_048_576
-#else
-            let storeSize = coordinator.dataStore.storeSizeInBytes
-#endif
-            stats = entries.isEmpty ? nil : HistoryStats(entries: entries, storeSizeInBytes: storeSize)
-        }
     }
 }

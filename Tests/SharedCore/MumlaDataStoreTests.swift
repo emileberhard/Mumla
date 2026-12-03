@@ -202,6 +202,31 @@ struct MumlaDataStoreTests {
         #expect(try store.container.mainContext.fetchCount(FetchDescriptor<AudioRecording>()) == 3)
     }
 
+    @Test func searchMatchesIgnoringCaseAndDiacriticsAndSkipsHiddenEntries() throws {
+        let store = makeStore(in: try makeTemporaryDirectory())
+        store.record(text: "Smörgåsbord at the Café")
+        store.record(text: "Something else")
+        let hidden = HistoryEntry(text: "Hidden smorgasbord", providerDisplayName: "Synthetic", deviceName: "Test")
+        hidden.isHidden = true
+        store.container.mainContext.insert(hidden)
+        try store.container.mainContext.save()
+
+        let matches = try ModelContext(store.container).fetch(FetchDescriptor(predicate: HistoryEntry.visible(matching: "SMORGASBORD at the cafe")))
+
+        #expect(matches.map(\.text) == ["Smörgåsbord at the Café"])
+    }
+
+    @Test func historyStatsCountVisibleTranscriptsOffTheMainActor() async throws {
+        let store = makeStore(in: try makeTemporaryDirectory())
+        store.record(text: "one two three")
+        store.record(text: "four five")
+
+        let stats = try #require(await store.historyStats())
+
+        #expect(stats.entryCount == 2)
+        #expect(stats.wordCount == 5)
+    }
+
     @Test func recordsDurablePendingSave() throws {
         let store = makeStore(in: try makeTemporaryDirectory())
         store.record(text: "sync me")

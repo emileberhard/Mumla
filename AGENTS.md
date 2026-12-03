@@ -160,15 +160,16 @@ container `iCloud.emileberhard.WisprClone`.
   Application Support.
 - `HistoryEntry.audioRecordingID` optionally links to an immutable recording,
   which several transcript versions may share. Deleting or clearing text history
-  retains audio. Text-only legacy entries stay valid.
+  keeps audio; `AudioRecording.isHidden` hides its untranscribed row.
+  Text-only legacy entries are valid.
 - `DictationAudioChunk` records carry encrypted metadata and `CKAsset` fields.
   Lossless 8 MiB chunks bound transfers, not recording length or retention; at
   most four chunks go in one send batch. Copy downloaded staging files before
   advancing the polling token, publish audio only after all chunks and its full
   SHA-256 verify, and keep the durable chunk outbox until acknowledgement.
 - The macOS recovery adapter imports the old five-recording JSON store once with
-  stable IDs and keeps those files for rollback. Audio sync errors show in the
-  archive; failed uploads retain local originals and their pending work.
+  stable IDs and keeps those files for rollback. Audio sync errors show on its
+  row; failed uploads keep local originals and pending work.
 - The audio and vocabulary zone-replay markers force one full polling replay for
   older clients whose tokens may have passed record types they did not
   understand. Keep them, the seed markers, durable outboxes, sync-state files
@@ -192,7 +193,7 @@ container `iCloud.emileberhard.WisprClone`.
   against Production without the maintainer's explicit approval. Local history
   wipes do not delete CloudKit data and re-sync on the next signed launch.
 - Builds without the iCloud entitlement (unsigned `just build-mac`) and users
-  signed out of iCloud keep the same local store without sync.
+  signed out of iCloud keep the same local store, unsynced.
 
 ### Unified dictation library
 

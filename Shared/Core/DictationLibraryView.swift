@@ -316,7 +316,7 @@ private struct DictationLibraryResultRow: View {
     }
 }
 
-private enum DictationLibraryPresentation {
+nonisolated enum DictationLibraryPresentation {
     static func kindName(_ kind: DictationResultKind) -> LocalizedStringResource {
         switch kind {
         case .providerOutput: "Transcript"
