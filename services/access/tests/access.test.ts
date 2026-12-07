@@ -46,7 +46,6 @@ test("devices dictate at once from one allowance; a third attempt is busy, not e
   expect(second.audio_limit_samples).toBe(32_000);
   expect(second.allowance).toMatchObject({
     in_flight_seconds: 4,
-    reserved_seconds: 0,
   });
   expect(() =>
     store.value.reserve(

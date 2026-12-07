@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { transcriptionPath } from "../src/protocol";
 import { syntheticPolicy } from "./appstore-fixture";
+import { finish, pcm, start, streamDictation } from "./stream-client";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
 const preload = new URL("fixtures/cloudkit-preload.ts", import.meta.url)
@@ -216,28 +216,14 @@ test("CLI initializes explicitly, starts fenced, snapshots live state and checks
     });
     expect(admitted.status).toBe(201);
     const grant = await admitted.json();
-    const fixture = new URL("fixtures/", import.meta.url);
-    const transcript = await fetch(
-      `${url}${transcriptionPath}?api-version=2025-10-15`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${grant.token}`,
-          "Content-Type": (
-            await Bun.file(
-              new URL("speechkit-content-type.txt", fixture),
-            ).text()
-          ).trim(),
-        },
-        body: await Bun.file(
-          new URL("speechkit-progressive.bin", fixture),
-        ).bytes(),
-      },
-    );
-    expect(transcript.status).toBe(200);
-    expect(await transcript.json()).toEqual({
-      combinedPhrases: [{ text: "Synthetic result." }],
-    });
+    const { closed } = streamDictation(url, grant.token, [
+      start,
+      pcm(16_000),
+      finish,
+    ]);
+    expect(await closed).toEqual([
+      { type: "result", text: "Synthetic result.", id: expect.any(String) },
+    ]);
     expect((await fetch(`${url}/healthz`)).status).toBe(200);
     expect((await operator("/internal/fence")).status).toBe(200);
     processHandle.kill("SIGTERM");

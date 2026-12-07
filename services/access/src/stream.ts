@@ -7,7 +7,7 @@ import {
   sampleRate,
 } from "./protocol";
 
-const providerVocabularyTerms = 50;
+const providerVocabularyTerms = 10_000;
 const providerTermLength = 50;
 const pauseBytes = 1024 * 1024;
 const resumeBytes = 256 * 1024;
@@ -49,10 +49,19 @@ function speakers(value: unknown): Speakers | undefined {
   throw new AccessError(400, "invalid_message");
 }
 
-export function definition(
+type TranscriptStyle = "clean" | "verbatim";
+
+function transcriptStyle(value: unknown): TranscriptStyle {
+  if (value === undefined) return "clean";
+  if (value === "clean" || value === "verbatim") return value;
+  throw new AccessError(400, "invalid_message");
+}
+
+function definition(
   languages: unknown,
   vocabulary: unknown,
-  diarized = false,
+  style: TranscriptStyle,
+  diarized: boolean,
 ) {
   const hints = strings(languages);
   const phrases = strings(vocabulary)
@@ -64,12 +73,13 @@ export function definition(
   return JSON.stringify({
     enhancedMode: {
       enabled: true,
-      model: "MAI-Transcribe-2",
+      model: "MAI-Transcribe-2.5",
       modelOptions: {
-        transcribeStyle: "clean",
+        transcribeStyle: style,
         timestamps: diarized ? "word" : "none",
       },
     },
+    profanityFilterMode: "None",
     ...(diarized ? { diarization: { enabled: true } } : {}),
     ...(phrases.length ? { phraseList: { phrases } } : {}),
     ...(locale ? { locales: [locale] } : {}),
@@ -256,17 +266,26 @@ export class StreamUpload {
 
   private control(value: Record<string, unknown>) {
     if (value.type === "start" && this.definition === undefined) {
-      exactKeys(value, ["type", "languages", "vocabulary", "speakers"]);
+      exactKeys(value, [
+        "type",
+        "languages",
+        "vocabulary",
+        "speakers",
+        "style",
+      ]);
+      const style = transcriptStyle(value.style);
       this.mode = speakers(value.speakers);
       this.definition = definition(
         value.languages,
         value.vocabulary,
+        style,
         this.diarized,
       );
       if (this.mode === "onRequest") {
         this.diarizedDefinition = definition(
           value.languages,
           value.vocabulary,
+          style,
           true,
         );
         this.kept = [];
