@@ -79,10 +79,10 @@ struct AccessTranscriptionTests {
         }
 
         await #expect(throws: AccessFailure.allowanceExhausted) {
-            try await transcriber.transcribe(wav: wav(seconds: AccessGrant.maximumAudioSeconds), languageHints: [], customVocabulary: [])
+            try await transcriber.transcribe(wav: wav(seconds: AccessGrant.maximumAudioSeconds), languageHints: [], customVocabulary: [], style: .clean)
         }
         await #expect(throws: AccessTranscriptionError.recordingTooLong) {
-            try await transcriber.transcribe(wav: wav(seconds: AccessGrant.maximumAudioSeconds + 1), languageHints: [], customVocabulary: [])
+            try await transcriber.transcribe(wav: wav(seconds: AccessGrant.maximumAudioSeconds + 1), languageHints: [], customVocabulary: [], style: .clean)
         }
 
         let reservations = service.requests.filter { $0.route == "POST /v1/dictations" }

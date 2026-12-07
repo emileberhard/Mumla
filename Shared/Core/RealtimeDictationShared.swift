@@ -70,6 +70,7 @@ struct RealtimeDictationProviderConfiguration: Sendable {
     let grant: Task<AccessGrant, any Error>
     let customVocabulary: [String]
     let languageHints: [String]
+    let transcriptStyle: TranscriptStyle
     let voice: OnlyMyVoice?
     let onAudioLimitReached: @Sendable () -> Void
 
@@ -78,6 +79,7 @@ struct RealtimeDictationProviderConfiguration: Sendable {
             grant: grant,
             languageHints: languageHints,
             customVocabulary: customVocabulary,
+            style: transcriptStyle,
             voice: voice,
             onAudioLimitReached: onAudioLimitReached
         )
@@ -86,10 +88,11 @@ struct RealtimeDictationProviderConfiguration: Sendable {
     var diagnosticsMetadata: [String: String] {
         [
             "provider": "azure-speech",
-            "model": "MAI-Transcribe-2",
+            "model": "MAI-Transcribe-2.5",
             "transport": "access-websocket",
             "custom_vocabulary_count": String(customVocabulary.count),
             "language_hints": languageHints.joined(separator: ","),
+            "transcript_style": transcriptStyle.rawValue,
         ]
     }
 }

@@ -215,6 +215,10 @@ struct GeneralSettingsTab: View {
 
             VoicesSection(coordinator: coordinator)
 
+            Section {
+                Toggle("Transcribe Word for Word", isOn: Binding(get: { coordinator.transcriptStyle == .verbatim }, set: { coordinator.transcriptStyle = $0 ? .verbatim : .clean }))
+            }
+
             Section("Permissions") {
                 PermissionStatusRow(
                     title: "Dictation Shortcut",

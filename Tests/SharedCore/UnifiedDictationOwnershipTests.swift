@@ -36,7 +36,7 @@ import Testing
         let root = URL.temporaryDirectory.appending(path: "SyntheticOwnership-\(UUID())")
         let cloud = SyntheticLibraryCloud(account: "account-a", profile: SyntheticCapture.profile(archiveEnabled: archiveEnabled))
         let store = try DictationLibraryStore(directory: root.appending(path: "producer"), source: "synthetic", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
-        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: TestDictationBackgroundExecution(), languages: { [] }, vocabulary: { ["Mumla"] },
+        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: TestDictationBackgroundExecution(), languages: { [] }, vocabulary: { ["Mumla"] }, transcriptStyle: { .clean },
             onAccountChange: { _ in }, onCapturesChanged: {})
         await library.refresh()
         #expect(store.accountSession()?.accountIdentifier == "account-a")

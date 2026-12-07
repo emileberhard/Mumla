@@ -109,7 +109,7 @@ enum SyntheticCapture {
 
     @MainActor
     static func record(_ text: String, in store: DictationLibraryStore) async throws -> UUID {
-        let plan = try await store.makePlan(context: .prose, capabilities: UnifiedDictationLibrary.capabilities())
+        let plan = try await store.makePlan(context: .prose, capabilities: UnifiedDictationLibrary.capabilities(style: .clean))
         let writer = try await store.beginCapture(plan: plan)
         try appendAudio(to: writer)
         let capture = try await writer.finish()

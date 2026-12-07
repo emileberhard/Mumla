@@ -150,7 +150,7 @@ import Testing
         let cloud = PublicationCloud(preferences: profile)
         let store = try DictationLibraryStore(directory: root.appending(path: "producer"), source: "synthetic", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
         let background = TestDictationBackgroundExecution()
-        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: background, languages: { [] }, vocabulary: { [] }, onAccountChange: { _ in }, onCapturesChanged: {})
+        let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: background, languages: { [] }, vocabulary: { [] }, transcriptStyle: { .clean }, onAccountChange: { _ in }, onCapturesChanged: {})
         await library.refresh()
         background.reset()
         return (root, library, cloud, background)

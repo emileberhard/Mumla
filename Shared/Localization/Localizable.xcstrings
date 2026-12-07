@@ -2714,6 +2714,16 @@
         }
       }
     },
+    "Transcribe Word for Word" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transkribera ordagrant"
+          }
+        }
+      }
+    },
     "Transcribing" : {
       "localizations" : {
         "sv" : {

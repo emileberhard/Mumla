@@ -228,6 +228,7 @@ final class MumlaDataStore {
                 library = UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root), rootDirectory: root, background: AppDictationBackgroundExecution(),
                     languages: { DictationLanguages.stored(in: CloudPreferenceStore()) },
                     vocabulary: { [weak self] in self?.vocabularyTerms ?? [] },
+                    transcriptStyle: { TranscriptStyle.stored(in: CloudPreferenceStore()) },
                     onAccountChange: { [weak self] session in
                         self?.accountLease?.invalidate()
                         self?.activatePartition(ownerID: session?.accountIdentifier)

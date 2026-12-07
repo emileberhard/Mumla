@@ -19,7 +19,7 @@ enum SettingsTab: Hashable {
 @Observable
 final class FlowCoordinator {
     static let shared = FlowCoordinator()
-    private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices]
+    private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices, SharedPreferenceKey.transcriptStyle]
 
     private let preferenceSync = CloudPreferenceStore()
     let access = MumlaAccess()
@@ -58,6 +58,10 @@ final class FlowCoordinator {
 
     var voices: VoiceSelection {
         didSet { preferenceSync.set(voices.rawValue, forKey: SharedPreferenceKey.voices) }
+    }
+
+    var transcriptStyle: TranscriptStyle {
+        didSet { preferenceSync.set(transcriptStyle.rawValue, forKey: SharedPreferenceKey.transcriptStyle) }
     }
 
     var spokenLanguagesOwner: SpokenLanguagesOwner {
@@ -191,6 +195,7 @@ final class FlowCoordinator {
 
         self.dictationLanguages = DictationLanguages.stored(in: preferenceSync)
         self.voices = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)) ?? .onlyMine
+        self.transcriptStyle = TranscriptStyle.stored(in: preferenceSync)
         self.autoSend = defaults.bool(forKey: "autoSend")
         let keyboardShortcutModeRaw = defaults.string(forKey: "keyboardShortcutMode") ?? KeyboardShortcutMode.holdToTalk.rawValue
         self.keyboardShortcutMode = KeyboardShortcutMode(rawValue: keyboardShortcutModeRaw) ?? .holdToTalk
@@ -244,6 +249,10 @@ final class FlowCoordinator {
         if shouldSync(SharedPreferenceKey.voices),
            let synced = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)), synced != voices {
             voices = synced
+        }
+        if shouldSync(SharedPreferenceKey.transcriptStyle) {
+            let synced = TranscriptStyle.stored(in: preferenceSync)
+            if synced != transcriptStyle { transcriptStyle = synced }
         }
         if shouldSync(SharedPreferenceKey.voiceForgottenAt) { applyForgottenVoice() }
     }
@@ -654,7 +663,8 @@ final class FlowCoordinator {
         let transcript = try await transcriber.transcribe(
             wav: wavData,
             languageHints: plan?.languages ?? dictationLanguages,
-            customVocabulary: plan?.dictionary ?? customVocabulary
+            customVocabulary: plan?.dictionary ?? customVocabulary,
+            style: TranscriptStyle(plan: plan, fallback: transcriptStyle)
         )
         guard !Task.isCancelled else { throw CancellationError() }
 
@@ -740,6 +750,7 @@ final class FlowCoordinator {
         }
         let vocabulary = customVocabulary
         let languages = dictationLanguages
+        let style = transcriptStyle
         let partition = dataStore.partitionID
         let captureID = UUID()
         realtimeCaptureID = captureID
@@ -753,6 +764,7 @@ final class FlowCoordinator {
                     grant: grant,
                     customVocabulary: plan?.dictionary ?? vocabulary,
                     languageHints: plan?.languages ?? languages,
+                    transcriptStyle: TranscriptStyle(plan: plan, fallback: style),
                     voice: await voice.value,
                     onAudioLimitReached: { Task { @MainActor in self?.stopRecording(captureID: captureID) } }
                 )

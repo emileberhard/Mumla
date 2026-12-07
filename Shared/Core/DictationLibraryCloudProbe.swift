@@ -130,7 +130,7 @@ nonisolated enum DictationLibraryCloudProbe {
             }
             let library = try await MainActor.run {
                 UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root.appendingPathComponent("host")),
-                    rootDirectory: root.appendingPathComponent("host"), background: AppDictationBackgroundExecution(), languages: { profile.languages }, vocabulary: { [term] },
+                    rootDirectory: root.appendingPathComponent("host"), background: AppDictationBackgroundExecution(), languages: { profile.languages }, vocabulary: { [term] }, transcriptStyle: { .clean },
                     onAccountChange: { _ in }, onCapturesChanged: {})
             }
             await library.refresh()

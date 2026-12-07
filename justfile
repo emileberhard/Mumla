@@ -42,7 +42,7 @@ test-keyboard: packages
     xcodebuild -project Mumla.xcodeproj -scheme MumlaKeyboardTests \
         -destination 'platform=macOS' -quiet test CODE_SIGNING_ALLOWED=NO
 
-# Live access acceptance from the signed Debug app: native CloudKit enrollment, proof replay, Transcribe Again and paced progressive uploads to the 110 s bound; spends about four minutes of the signed-in account's allowance.
+# Live access acceptance from the signed Debug app: native CloudKit enrollment, proof replay, Transcribe Again, voices, and paced, grant-bounded and canceled streams with a 10,001-term dictionary; spends a few minutes of the signed-in account's allowance.
 test-access-live: packages
     #!/usr/bin/env bash
     set -euo pipefail

@@ -22,6 +22,13 @@ struct AccountView: View {
                     } label: {
                         row("Voices", systemImage: "person.wave.2.fill", color: .indigo, value: String(localized: coordinator.voices.title))
                     }
+                    Toggle(isOn: Binding(get: { coordinator.transcriptStyle == .verbatim }, set: { coordinator.transcriptStyle = $0 ? .verbatim : .clean })) {
+                        Label {
+                            Text("Transcribe Word for Word")
+                        } icon: {
+                            SettingsIcon(systemImage: "text.quote", color: .purple)
+                        }
+                    }
                     NavigationLink {
                         KeyboardSessionView()
                     } label: {

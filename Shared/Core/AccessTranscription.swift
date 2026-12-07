@@ -72,6 +72,19 @@ nonisolated enum AccessSpeakers: String, Encodable, Sendable {
     case diarize
 }
 
+nonisolated enum TranscriptStyle: String, Encodable, Sendable {
+    case clean
+    case verbatim
+
+    @MainActor static func stored(in preferences: CloudPreferenceStore) -> Self {
+        Self(rawValue: preferences.string(forKey: SharedPreferenceKey.transcriptStyle)) ?? .clean
+    }
+
+    init(plan: DictationPlan?, fallback: Self) {
+        self = plan.flatMap { $0.providerOptions["transcribeStyle"] }.flatMap(Self.init(rawValue:)) ?? fallback
+    }
+}
+
 nonisolated final class AccessStream: Sendable {
     static let vocabularyBudgetBytes = 128 * 1024
     private static let transport = AccessClient.makeTransport()
@@ -84,7 +97,8 @@ nonisolated final class AccessStream: Sendable {
         reply = Task { try await Self.awaitReply(on: socket) }
     }
 
-    static func open(_ grant: AccessGrant, languages: [String], vocabulary: [String], speakers: AccessSpeakers?) async throws -> AccessStream {
+    static func open(_ grant: AccessGrant, languages: [String], vocabulary: [String], speakers: AccessSpeakers?,
+                     style: TranscriptStyle) async throws -> AccessStream {
         var components = URLComponents(url: grant.origin.appending(path: "/v1/dictations/stream"), resolvingAgainstBaseURL: false)
         components?.scheme = grant.origin.scheme == "http" ? "ws" : "wss"
         guard let url = components?.url else { throw AccessFailure.serviceUnavailable }
@@ -96,7 +110,7 @@ nonisolated final class AccessStream: Sendable {
         socket.resume()
         let stream = AccessStream(socket: socket)
         do {
-            let start = try JSONEncoder().encode(Start(languages: languages, vocabulary: leadingTerms(of: vocabulary), speakers: speakers))
+            let start = try JSONEncoder().encode(Start(languages: languages, vocabulary: leadingTerms(of: vocabulary), speakers: speakers, style: style))
             try await stream.deliver(.string(String(decoding: start, as: UTF8.self)))
         } catch {
             stream.cancel()
@@ -199,6 +213,7 @@ nonisolated final class AccessStream: Sendable {
         let languages: [String]
         let vocabulary: [String]
         let speakers: AccessSpeakers?
+        let style: TranscriptStyle
     }
 
     private struct Reply: Decodable {
@@ -231,6 +246,7 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
     private let grant: Task<AccessGrant, any Error>
     private let languageHints: [String]
     private let customVocabulary: [String]
+    private let style: TranscriptStyle
     private let onAudioLimitReached: @Sendable () -> Void
     private let voice: OnlyMyVoice?
     private let voiceCheck: VoiceCheck?
@@ -246,11 +262,12 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
     private(set) var voices: VoiceFilterOutcome?
     private(set) var unfilteredText: String?
 
-    init(grant: Task<AccessGrant, any Error>, languageHints: [String], customVocabulary: [String], voice: OnlyMyVoice?,
-         onAudioLimitReached: @escaping @Sendable () -> Void) {
+    init(grant: Task<AccessGrant, any Error>, languageHints: [String], customVocabulary: [String], style: TranscriptStyle,
+         voice: OnlyMyVoice?, onAudioLimitReached: @escaping @Sendable () -> Void) {
         self.grant = grant
         self.languageHints = languageHints
         self.customVocabulary = customVocabulary
+        self.style = style
         self.voice = voice
         self.onAudioLimitReached = onAudioLimitReached
         do {
@@ -269,7 +286,8 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
     func connectTranscription() async throws -> AsyncThrowingStream<RealtimeTranscriptionEvent, any Error> {
         let grant = try await grant.value
         guard !isDisconnected else { throw CancellationError() }
-        let stream = try await AccessStream.open(grant, languages: languageHints, vocabulary: customVocabulary, speakers: voice?.speakers)
+        let stream = try await AccessStream.open(grant, languages: languageHints, vocabulary: customVocabulary, speakers: voice?.speakers,
+                                                style: style)
         guard !isDisconnected, !Task.isCancelled else {
             stream.cancel()
             throw CancellationError()
@@ -407,7 +425,7 @@ struct AccessTranscriber {
     let access: MumlaAccess
     let voice: @MainActor () async -> OnlyMyVoice?
 
-    func transcribe(wav: Data, languageHints: [String], customVocabulary: [String]) async throws -> AccessTranscript {
+    func transcribe(wav: Data, languageHints: [String], customVocabulary: [String], style: TranscriptStyle) async throws -> AccessTranscript {
         guard let samples = PCM16WAVHeader.sampleCount(of: wav, sampleRate: AccessGrant.sampleRate), samples > 0 else {
             throw AccessTranscriptionError.unsupportedAudio
         }
@@ -423,7 +441,8 @@ struct AccessTranscriber {
             guard grant.audioLimitSamples >= samples else { throw AccessTranscriptionError.notEnoughAllowance }
             do {
                 let reply = try await Self.upload(pcm, grant: grant, languages: languageHints, vocabulary: customVocabulary,
-                                                  speakers: isTrusted ? .diarize : nil, deadline: .seconds(seconds) + Self.serviceMargin)
+                                                  speakers: isTrusted ? .diarize : nil, style: style,
+                                                  deadline: .seconds(seconds) + Self.serviceMargin)
                 guard let voice, isTrusted else { return AccessTranscript(text: reply.text, voices: nil, unfilteredText: nil) }
                 return await Self.filter(reply, pcm: pcm, voice: voice)
             } catch where attempt < Self.maximumAttempts && TranscriptionRecovery.isUndispatched(error) {
@@ -442,11 +461,12 @@ struct AccessTranscriber {
     }
 
     nonisolated private static func upload(
-        _ pcm: Data, grant: AccessGrant, languages: [String], vocabulary: [String], speakers: AccessSpeakers?, deadline: Duration
+        _ pcm: Data, grant: AccessGrant, languages: [String], vocabulary: [String], speakers: AccessSpeakers?, style: TranscriptStyle,
+        deadline: Duration
     ) async throws -> AccessStreamReply {
         try await withThrowingTaskGroup(of: AccessStreamReply.self) { group in
             group.addTask {
-                let stream = try await AccessStream.open(grant, languages: languages, vocabulary: vocabulary, speakers: speakers)
+                let stream = try await AccessStream.open(grant, languages: languages, vocabulary: vocabulary, speakers: speakers, style: style)
                 defer { stream.cancel() }
                 for offset in stride(from: pcm.startIndex, to: pcm.endIndex, by: chunkBytes) {
                     try await stream.send(Data(pcm[offset..<min(offset + chunkBytes, pcm.endIndex)]))

@@ -26,10 +26,10 @@ failed transcription can be retried.
 
 ## Transcription
 
-Mumla sends each dictation to Microsoft's MAI-Transcribe-2 speech model on
+Mumla sends each dictation to Microsoft's MAI-Transcribe-2.5 speech model on
 Azure. Microsoft receives the audio while you speak, together with your
-dictation languages and dictionary terms, which help it recognize names and
-words. If that fails, and when you use Transcribe Again, Mumla sends the saved
+dictation languages, dictionary terms, which help it recognize names and
+words, and whether you chose word-for-word transcripts. If that fails, and when you use Transcribe Again, Mumla sends the saved
 recording again. Mumla never captures your screen.
 
 The official builds send each recording to Mumla's access service, which the

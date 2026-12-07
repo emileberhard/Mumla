@@ -31,7 +31,7 @@ enum SessionDuration: Int, CaseIterable, Sendable, Identifiable {
 @MainActor
 @Observable
 final class DictationCoordinator {
-    private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices]
+    private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices, SharedPreferenceKey.transcriptStyle]
 
     private let preferenceSync = CloudPreferenceStore()
     let access = MumlaAccess(client: SimulatedDictation.transcript == nil ? .live() : nil)
@@ -159,6 +159,10 @@ final class DictationCoordinator {
         didSet { preferenceSync.set(voices.rawValue, forKey: SharedPreferenceKey.voices) }
     }
 
+    var transcriptStyle: TranscriptStyle {
+        didSet { preferenceSync.set(transcriptStyle.rawValue, forKey: SharedPreferenceKey.transcriptStyle) }
+    }
+
     var spokenLanguagesOwner: SpokenLanguagesOwner {
         dataStore.library?.spokenLanguagesOwner(iCloudSignedOut: access.state.isICloudSignedOut) ?? .local
     }
@@ -249,6 +253,7 @@ final class DictationCoordinator {
         let defaults = UserDefaults.standard
         self.dictationLanguages = DictationLanguages.stored(in: preferenceSync)
         self.voices = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)) ?? .onlyMine
+        self.transcriptStyle = TranscriptStyle.stored(in: preferenceSync)
         let savedDuration = defaults.object(forKey: "sessionDuration") as? Int
         self.sessionDuration = SessionDuration(rawValue: savedDuration ?? 0) ?? .fifteenMinutes
         self.showSwipeBackHint = showSwipeBackHint
@@ -297,6 +302,10 @@ final class DictationCoordinator {
         if shouldSync(SharedPreferenceKey.voices),
            let synced = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)), synced != voices {
             voices = synced
+        }
+        if shouldSync(SharedPreferenceKey.transcriptStyle) {
+            let synced = TranscriptStyle.stored(in: preferenceSync)
+            if synced != transcriptStyle { transcriptStyle = synced }
         }
         if shouldSync(SharedPreferenceKey.voiceForgottenAt) { applyForgottenVoice() }
     }
@@ -886,7 +895,8 @@ final class DictationCoordinator {
         let transcript = try await transcriber.transcribe(
             wav: wavData,
             languageHints: plan?.languages ?? dictationLanguages,
-            customVocabulary: plan?.dictionary ?? customVocabulary
+            customVocabulary: plan?.dictionary ?? customVocabulary,
+            style: TranscriptStyle(plan: plan, fallback: transcriptStyle)
         )
         if let library = dataStore.library, plan != nil {
             try await library.recordProviderOutput(transcript.text, captureID: recordingID, model: TranscriptionProviderType.dictation.batchResultModelID)
@@ -961,6 +971,7 @@ final class DictationCoordinator {
             grant: grant,
             customVocabulary: plan?.dictionary ?? customVocabulary,
             languageHints: plan?.languages ?? dictationLanguages,
+            transcriptStyle: TranscriptStyle(plan: plan, fallback: transcriptStyle),
             voice: await voice,
             onAudioLimitReached: { [weak self] in
                 Task { @MainActor in self?.requestDictationStop(capture: capture) }
