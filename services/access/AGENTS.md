@@ -12,8 +12,7 @@ to SpeechKit or llm-router.
 - SQLite is the sole ledger; one exclusive process owns it. Admission and
   settlement are synchronous transactions. Devices share the remaining
   allowance: a grant's bound never exceeds `limit - spent` at admission, at
-  most two attempts per subject run at once, and `reserved_seconds` stays 0
-  for apps before 1.1.1. Crash recovery releases dangling holds
+  most two attempts per subject run at once. Crash recovery releases dangling holds
   and reports an incident; dispatch starts when Bun fetch pulls the rebuilt
   request body's first bytes, after the definition and first audio. A claimed
   attempt the client fails, dispatched or not, charges measured input with a
@@ -28,12 +27,14 @@ to SpeechKit or llm-router.
   typed status only, never a credential. Pass authenticated sessions into store
   operations; grant insertion rechecks the token and expiry after its body read.
 
-- Current apps stream a dictation over one WebSocket at `/v1/dictations/stream`:
-  `start` with languages and vocabulary, binary 16 kHz mono PCM16 frames,
-  `finish`, then one `result` or `error` message. The service builds the fixed
-  clean MAI-Transcribe-2 definition, streams one multipart request to the
-  router, meters actual samples and propagates cancellation to both sides. The
-  HTTP WAV route stays for installs before 1.1, bounded to 120 seconds. No other
+- Apps stream a dictation over one WebSocket at `/v1/dictations/stream`:
+  `start` with languages, vocabulary and an optional `style`, binary 16 kHz
+  mono PCM16 frames, `finish`, then one `result` or `error` message. The
+  service builds the MAI-Transcribe-2.5 definition, streams one multipart
+  request to the router, meters actual samples and propagates cancellation to
+  both sides. `style` is `clean` (the default) or `verbatim`, which keeps
+  fillers and repetitions; profanity is never masked in either. Vocabulary is
+  capped at the provider's 10,000 terms of at most 50 characters. No other
   upgrades, URLs, arbitrary prompts or generic proxy routes.
 
 - `start` may set `speakers`. `diarize` makes the one request diarized with
@@ -79,9 +80,7 @@ to SpeechKit or llm-router.
   seconds of waiting for client input; trickling cannot reset it. Count parser
   arrivals independently of upstream consumption and pause that clock under
   upstream backpressure. Header and first audio must arrive within three
-  seconds. Upload cancellation owns every timer and both streams. Validate the
-  first preamble bytes and Busboy's first closing delimiter, requiring CRLF then
-  EOF.
+  seconds. Upload cancellation owns every timer and both streams.
 
 - Pro entitlements come only from Apple-signed transactions verified offline
   against the pinned Apple Root CA - G3, through `POST /v1/purchases` and App

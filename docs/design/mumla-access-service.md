@@ -11,7 +11,7 @@ transcription input, and forwards admitted traffic to llm-router. The router
 keeps provider credentials and inference transport. It gains no Mumla identity,
 quota, subscription, subject-usage or delegated-token feature.
 
-New builds have one transcription operation: MAI-Transcribe-2 in clean mode,
+New builds have one transcription operation: MAI-Transcribe-2.5, clean or word for word,
 streamed live during capture and resent from the archive for recovery. There is no model picker,
 provider branding, separate cleanup, screen-context capture, personal key entry,
 or key baking in any app channel. SpeechKit retains its other providers for
@@ -207,8 +207,7 @@ content is reflected into diagnostics.
 | `DELETE /v1/session` | Session | Revoke this session and any unclaimed grants issued under it |
 | `GET /v1/access` | Session | Authoritative allowance snapshot, server time and reset time |
 | `POST /v1/dictations` | Session | Atomically reserve one supported transcription attempt; return one-use grant, claim deadline and audio limit |
-| `GET /v1/dictations/stream` | One-use grant, WebSocket upgrade | Current apps: one dictation stream and one result or error message; claim grant atomically at the upgrade |
-| SpeechKit's Azure transcription path | One-use grant | Installs before 1.1: one upload of at most 120 seconds and the provider response |
+| `GET /v1/dictations/stream` | One-use grant, WebSocket upgrade | One dictation stream and one result or error message; claim grant atomically at the upgrade |
 | `GET /healthz` | Public | 200 with version/commit only when ready and admission is open; otherwise 503 |
 | `GET /internal/status` | Operator only | SQLite, configuration and router readiness; aggregate active work and actionable failures |
 
@@ -232,11 +231,9 @@ does not dispatch and lets that unused grant expire. Progressive capture asks
 for the operation maximum and stops at the returned sample bound.
 
 Allowance fields are `limit_seconds`, `used_seconds`, `in_flight_seconds`,
-`reserved_seconds`, `period_start`, `resets_at` and `observed_at`. Remaining
+`period_start`, `resets_at` and `observed_at`. Remaining
 values are derived. `in_flight_seconds` sums the audio bounds of admitted,
-unsettled attempts; it does not reduce what another attempt may use.
-`reserved_seconds` is always 0: apps before 1.1.1 subtract it from the
-remaining minutes and would otherwise block while another device dictates. The
+unsettled attempts; it does not reduce what another attempt may use. The
 session reply includes `token`, `expires_at`, `subject` and `allowance`;
 `subject` is never used as authorization. Reject unknown and contradictory
 fields and duplicate JSON keys at every nesting level. Bound session input to 16
@@ -249,48 +246,41 @@ automatically. A fence-revoked grant returns 401 `invalid_grant`; request a new
 grant without re-enrolling. No inference was dispatched under that
 refused/revoked grant.
 
-Current apps open the stream with the grant as its bearer. Installs before
-1.1 present the grant to SpeechKit's `LLMRouter` factory and upload over HTTP;
-that route stays for them, bounded to 120 seconds by its body limit. Neither
-introduces token policy into SpeechKit or the router. Identity sessions cannot call inference paths and grants cannot mint
+Apps open the stream with the grant as its bearer, which introduces no token
+policy into SpeechKit or the router. Identity sessions cannot call inference paths and grants cannot mint
 sessions or further grants. Refresh for later requests does not interrupt an
 already admitted upload.
 
 ## Supported operation and metering
 
-The service has one explicit clean-transcription handler with the fixed
+The service has one explicit transcription handler with the fixed
 contract below. Adding another supported operation later requires its own
 validation, metering and live tests; the identity/session/ledger contract stays
 unchanged. Do not build a catalog endpoint, descriptors or plugin interfaces.
 
 | Rule | Initial contract |
 | --- | --- |
-| Transport | One WebSocket to `/v1/dictations/stream`: a `start` text message with `languages` and `vocabulary`, binary PCM16 frames, a `finish` text message; the service answers with one `result` or `error` message and closes. `start` may ask for speaker separation ([Only my voice](only-my-voice.md#service)). Older installs POST a multipart upload to `/vendors/azure-speech/speechtotext/transcriptions:transcribe` |
-| Model/options | `api-version=2025-10-15`, enhanced `MAI-Transcribe-2`, clean style, diarization and word timestamps only when `start` asks for speakers; accept omitted timestamps or `"none"` and forward explicit `"none"` |
-| Audio | PCM16 little-endian, mono, 16,000 Hz: non-empty, even-length binary frames on the stream, or exactly one canonical WAV on the HTTP route, which also accepts SpeechKit's streaming-header sentinel |
-| Other input | The stream's `start` message carries the language hints and the dictionary's leading terms, which clients cap at 128 KiB of the 256 KiB frame limit; the service builds the definition with SpeechKit's Azure rules: one hint becomes the locale, several leave detection to the provider, and the first 50 trimmed terms of at most 50 characters become phrase hints. The HTTP route takes one bounded definition before audio. No audio URLs, extra files or arbitrary prompts |
-| Limit | At most 1,800 seconds of audio per attempt (120 on the HTTP route) and a request lifetime of the grant's audio plus 70 seconds from grant issuance |
+| Transport | One WebSocket to `/v1/dictations/stream`: a `start` text message with `languages`, `vocabulary` and an optional `style`, binary PCM16 frames, a `finish` text message; the service answers with one `result` or `error` message and closes. `start` may ask for speaker separation ([Only my voice](only-my-voice.md#service)) |
+| Model/options | `api-version=2025-10-15`, enhanced `MAI-Transcribe-2.5`, `transcribeStyle` from `start`'s `style` (`clean` when omitted, or `verbatim`, which keeps fillers and repetitions), `profanityFilterMode` `None` so nothing is masked, diarization and word timestamps only when `start` asks for speakers; accept omitted timestamps or `"none"` and forward explicit `"none"` |
+| Audio | PCM16 little-endian, mono, 16,000 Hz: non-empty, even-length binary frames after `start` and before `finish` |
+| Other input | The stream's `start` message carries the language hints and the dictionary's leading terms, which clients cap at 128 KiB of the 256 KiB frame limit; the service builds the definition: one hint becomes the locale, several leave detection to the provider, and the first 10,000 trimmed terms of at most 50 characters, the model's phrase-list limits, become phrase hints. No audio URLs, extra files or arbitrary prompts |
+| Limit | At most 1,800 seconds of audio per attempt and a request lifetime of the grant's audio plus 70 seconds from grant issuance |
 | Output | One synchronous transcription result; a bounded response, no persistent upstream object or polling capability |
 | Recovery | The same operation on a WAV derived from the archived original; a separate, visibly accounted attempt |
 
-Validate header fields and the definition before any audio is forwarded. Do not
-trust filename, Content-Type, RIFF length, client duration or Content-Length as
-proof of audio duration. Meter the actual data samples as they pass the
-validator. Reconstruct the bounded outgoing multipart envelope so a later
-unvalidated field cannot alter provider behavior. Reject malformed or partial
-samples, unsupported chunks/codecs, mismatched batch lengths, high-bit magic
-bytes, duplicate fields, compressed bodies, unexpected query/options and
-trailing payload. Do not run a media decoder or accept arbitrary provider
-formats in this slice. Reject any bytes after the first `\r\n--boundary--`
-recognized by Busboy, requiring exactly `\r\n` then EOF, including across chunk
-boundaries. Compare each preamble byte as it arrives, before dispatch. Bound
-outgoing batch audio to the smaller of its declared length and grant limit, then
-reject excess bytes without forwarding or charging them. A claimed upload must
-provide its definition (the stream's `start` message or the validated WAV header) and first complete PCM sample within three
+Validate the `start` message before any audio is forwarded. Do not trust a
+client's duration as proof of audio length; meter the actual samples as they
+arrive. Build the outgoing multipart request only from validated values, so
+client input cannot alter provider behavior. Reject unknown, duplicate or
+invalid `start` fields, a second `start`, audio before `start` or after
+`finish`, empty or odd-length frames, and audio beyond the grant limit, which
+is never forwarded or charged. Do not run a media decoder or accept arbitrary
+provider formats. A claimed stream must
+provide its `start` message and first complete PCM sample within three
 seconds; its whole attempt remains bounded by the grant deadline.
 Incomplete uploads must sustain a cumulative floor of 8,000 parser-received PCM
 samples per second spent waiting for client input, after a ten-second grace.
-Busboy's byte counter measures arrival independently of upstream consumption.
+The received-byte counter measures arrival independently of upstream consumption.
 Upstream backpressure pauses that clock; only waiting on client input can become
 a charged client timeout. Check progress periodically with a monotonic clock;
 silence or trickling cannot reset the budget. Failure aborts both sides, charges
@@ -305,8 +295,8 @@ becomes TCP backpressure instead of memory.
 The edge is part of this deploy contract. Cloudflare's 125-second Proxy Read
 Timeout counts from when the service receives an HTTP request, even while its
 body is still streaming, and only Enterprise zones can raise it. A paced upload
-lasts as long as the recording, so the HTTP route capped dictations at 110
-seconds. Proxied WebSockets on every plan have no such read timeout, only an
+lasts as long as the recording, so the former HTTP route capped dictations at
+110 seconds. Proxied WebSockets on every plan have no such read timeout, only an
 idle timeout, and live capture sends audio continuously; that is why the
 stream exists (decided 2026-11-04). Cloudflare can still end a WebSocket when it
 restarts its edge; that attempt fails like any lost connection and keeps the
@@ -319,8 +309,7 @@ the button. The service's own Azure leg stays one
 streamed HTTP request over loopback through the router, without Cloudflare;
 a 200-second paced upload and a 30-minute recording both finalized in about 3.4
 seconds there (observed 2026-11-04). Azure's streaming model was rejected: it is
-a preview without phrase lists or the clean style. The HTTP route keeps its
-`request_body_buffering: none` rule for older installs.
+a preview without phrase lists or the clean style.
 
 The authoritative unit is integer PCM samples. At 16,000 samples/second, the
 free month contains 57,600,000 samples. Report human-readable seconds in the

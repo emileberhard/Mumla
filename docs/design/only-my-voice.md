@@ -30,7 +30,7 @@ ordinary transcript arrives, as it can be for a saved recording, gets the same
 delivery budget as a labelled reply; if it is still checking at the deadline,
 everyone's text is delivered.
 
-MAI-Transcribe-2 breaks the plain transcript's line where it hears another
+MAI-Transcribe-2.5 breaks the plain transcript's line where it hears another
 speaker, so Mumla tells the package that its lines are speaker turns. A second
 line with words requests labels even when the watcher heard nothing, which
 catches a remark too short for the watcher.

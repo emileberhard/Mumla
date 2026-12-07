@@ -5,8 +5,17 @@ in `Mumla.xcodeproj/project.xcproj`; API availability and limits must still be c
 
 ## Implemented path
 
-Mumla uses the **Azure Speech provider** with **MAI-Transcribe-2** and native
-`clean` formatting. A recording-lifetime HTTP upload overlaps transfer with
+Since 2026-12-07 the access service requests **MAI-Transcribe-2.5** with native
+`clean` formatting, or `verbatim` when the user turns on Transcribe Word for
+Word, and `profanityFilterMode: None`. 2.5 accepts phrase lists of up to
+10,000 terms of at most 50 characters (MAI-Transcribe-2 accepted 50). On the
+synthetic corpus, two runs of 36 fixtures per language, mean WER without
+fillers went from 7.95% to 7.16% in Swedish and 6.58% to 5.90% in English, and
+the median request time from 0.94 s to about 0.35 s; diarization split three
+voices at the same points. The evidence below was gathered on
+MAI-Transcribe-2.
+
+Mumla uses the **Azure Speech provider** with native formatting. A recording-lifetime HTTP upload overlaps transfer with
 speaking; the completed-file adapter remains available for recovery.
 
 The request starts when dictation begins, sends audio continuously, and closes
