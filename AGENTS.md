@@ -96,10 +96,11 @@ wizard's style rules.
 
 ### Providers and credentials
 
-- Both apps transcribe only with Azure MAI-Transcribe-2
+- Both apps transcribe only with Azure MAI-Transcribe-2.5
   (`TranscriptionProviderType.dictation`). The access service builds the
-  provider request; the apps stream audio to it through `AccessStream`. The shared profile's model and cleanup fields stay readable
-  for other apps, but Mumla's plans pin the model and disable cleanup. Older
+  provider request; the apps stream audio and the synced `style` to it
+  through `AccessStream`. Mumla's plans pin the model and disable cleanup;
+  the shared profile keeps those fields for other apps. Older
   model IDs remain data in history and results. Mumla shows no model, provider
   or key anywhere; no provider key exists in the apps, recipes or configuration.
 - The apps reach the model, and learn their [plan](docs/design/mumla-pro.md),

@@ -129,6 +129,22 @@ struct VoiceSessionTests {
         await session.disconnect()
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [TranscriptStyle.clean, .verbatim])
+    func theStartMessageCarriesTheTranscriptStyle(style: TranscriptStyle) async throws {
+        let service = try await ScriptedAccessService(voicesReply: nil, replyAfter: .finish)
+        defer { service.stop() }
+        let failures = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = try await Self.session(origin: service.origin, directory: directory, failures: failures, trusted: false, style: style)
+        let events = try await Self.dictate(["en-teen-note"], into: session)
+        for try await event in events {
+            if case .finalizationCompleted = event { break }
+        }
+        #expect(service.received.withLock { $0 }.filter { $0.type == "start" }.map(\.style) == [style.rawValue])
+        await session.disconnect()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aTrustedProfileHearingOneVoiceDeliversThePlainResultWithoutAVoicesRequest() async throws {
         let service = try await ScriptedAccessService(voicesReply: nil, replyAfter: .finish)
@@ -149,7 +165,8 @@ struct VoiceSessionTests {
         await session.disconnect()
     }
 
-    private static func session(origin: URL, directory: URL, failures: OSAllocatedUnfairLock<[String]>, trusted: Bool) async throws -> GrantedRealtimeTranscriptionSession {
+    private static func session(origin: URL, directory: URL, failures: OSAllocatedUnfairLock<[String]>, trusted: Bool,
+                                style: TranscriptStyle = .clean) async throws -> GrantedRealtimeTranscriptionSession {
         let store = VoiceProfileStore(accountDirectory: directory)
         let profile: VoiceProfile
         if trusted {
@@ -170,7 +187,7 @@ struct VoiceSessionTests {
             failures.withLock { $0.append("\(stage.rawValue):\(error.kind ?? error.typeName)") }
         }
         let grant = AccessGrant(token: "synthetic", audioLimitSamples: 120 * AccessGrant.sampleRate, origin: origin)
-        return GrantedRealtimeTranscriptionSession(grant: Task { grant }, languageHints: [], customVocabulary: [], voice: voice,
+        return GrantedRealtimeTranscriptionSession(grant: Task { grant }, languageHints: [], customVocabulary: [], style: style, voice: voice,
                                                    onAudioLimitReached: {})
     }
 
@@ -193,6 +210,7 @@ nonisolated private final class ScriptedAccessService: Sendable {
     struct Message: Sendable {
         let type: String
         let namesSpeakers: Bool
+        let style: String?
     }
 
     let origin: URL
@@ -257,7 +275,7 @@ nonisolated private final class ScriptedAccessService: Sendable {
               metadata.opcode == .text,
               let json = try? JSONSerialization.jsonObject(with: content) as? [String: Any],
               let type = json["type"] as? String else { return nil }
-        return Message(type: type, namesSpeakers: json["speakers"] != nil)
+        return Message(type: type, namesSpeakers: json["speakers"] != nil, style: json["style"] as? String)
     }
 
     private static func send(_ text: String, on connection: NWConnection) {

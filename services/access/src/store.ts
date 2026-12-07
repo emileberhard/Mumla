@@ -478,7 +478,6 @@ export class AccessStore {
       pro_limit_seconds: this.policy.proMonthlySeconds,
       used_seconds: used / sampleRate,
       in_flight_seconds: inFlight / sampleRate,
-      reserved_seconds: 0,
       period_start: start,
       resets_at: new Date(period.end).toISOString(),
       observed_at: new Date(now).toISOString(),

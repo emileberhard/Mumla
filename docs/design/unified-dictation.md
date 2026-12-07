@@ -78,8 +78,9 @@ choice to turn sharing off stays. The restoration decision after an intentional
 iCloud deletion appears directly under the toggle.
 
 Connected apps display and edit the shared model preference. Mumla shows no
-model or cleanup controls and always dictates with MAI-Transcribe-2 without
-cleanup. Spoken Languages in Settings is the one place for languages, and it
+model or cleanup controls and always dictates with MAI-Transcribe-2.5 without
+separate cleanup; Transcribe Word for Word, a synced setting, picks the model's
+clean or verbatim style and each plan records it. Spoken Languages in Settings is the one place for languages, and it
 edits exactly what dictation reads: `UnifiedDictationLibrary.dictationProfileSource`
 is the one decision behind both `prepareCapture` and the section's owner.
 Settings applies it to the library's cached profile state and capture to the

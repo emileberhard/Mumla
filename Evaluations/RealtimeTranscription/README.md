@@ -5,7 +5,7 @@ live realtime providers supported by Mumla. It is developer tooling, not
 production app code.
 
 The [Azure Speech integration notes](azure-speech-integration.md) document
-MAI-Transcribe-2, the app live regression, and the progressive-upload probe.
+MAI-Transcribe-2.5, the app live regression, and the progressive-upload probe.
 
 ## Layout
 

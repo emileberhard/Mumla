@@ -25,7 +25,10 @@ const BunWebSocket = WebSocket as unknown as new (
   options: Bun.WebSocketOptions,
 ) => WebSocket;
 
-async function setup(upstream: (request: Request) => Promise<Response>) {
+async function setup(
+  upstream: (request: Request) => Promise<Response>,
+  onFatal: () => void = () => {},
+) {
   const router = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -65,7 +68,7 @@ async function setup(upstream: (request: Request) => Promise<Response>) {
     syntheticVerifier(),
     store,
     { version: "1.2.3", commit: "abc123" },
-    () => {},
+    onFatal,
   );
   await service.check();
   const server = Bun.serve({
@@ -126,7 +129,7 @@ async function setup(upstream: (request: Request) => Promise<Response>) {
     });
     return { socket, opened, closed };
   };
-  return { call, service, store, server, grant, used, open };
+  return { call, service, store, server, router, session, grant, used, open };
 }
 
 function reading(minimumBytes: number) {
@@ -170,6 +173,29 @@ async function multipartAudio(request: Request) {
   };
 }
 
+async function dictate(
+  open: Awaited<ReturnType<typeof setup>>["open"],
+  token: string,
+  start: Record<string, unknown> = {},
+  samples = 16_000,
+) {
+  const { socket, opened, closed } = open(token);
+  await opened;
+  socket.send(
+    JSON.stringify({ type: "start", languages: [], vocabulary: [], ...start }),
+  );
+  socket.send(pcm(samples));
+  socket.send(JSON.stringify({ type: "finish" }));
+  return closed;
+}
+
+async function settled(used: () => Promise<{ in_flight_seconds: number }>) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if ((await used()).in_flight_seconds === 0) return;
+    await Bun.sleep(20);
+  }
+}
+
 test("a dictation streams over one socket and the service builds the provider definition", async () => {
   let received: Awaited<ReturnType<typeof multipartAudio>> | undefined;
   const { grant, used, open } = await setup(async (request) => {
@@ -205,9 +231,10 @@ test("a dictation streams over one socket and the service builds the provider de
   expect(received?.definition).toEqual({
     enhancedMode: {
       enabled: true,
-      model: "MAI-Transcribe-2",
+      model: "MAI-Transcribe-2.5",
       modelOptions: { transcribeStyle: "clean", timestamps: "none" },
     },
+    profanityFilterMode: "None",
     phraseList: { phrases: ["synthetic", "Lund"] },
     locales: ["sv"],
   });
@@ -248,9 +275,10 @@ test("several languages leave detection to the provider", async () => {
   expect(definition).toEqual({
     enhancedMode: {
       enabled: true,
-      model: "MAI-Transcribe-2",
+      model: "MAI-Transcribe-2.5",
       modelOptions: { transcribeStyle: "clean", timestamps: "none" },
     },
+    profanityFilterMode: "None",
   });
 });
 
@@ -399,9 +427,10 @@ test("a settlement failure after dispatch is never reported as retryable", async
 const diarizedDefinition = {
   enhancedMode: {
     enabled: true,
-    model: "MAI-Transcribe-2",
+    model: "MAI-Transcribe-2.5",
     modelOptions: { transcribeStyle: "clean", timestamps: "word" },
   },
+  profanityFilterMode: "None",
   diarization: { enabled: true },
 };
 
@@ -677,4 +706,258 @@ test("kept audio past the shared budget is released and never sent", () => {
   expect(upload.keptAudio).toBeUndefined();
   expect(budget.reserve(100)).toBe(true);
   upload.close();
+});
+
+test("the dictionary keeps at most 10,000 terms of at most 50 characters", async () => {
+  let phrases: unknown;
+  const { grant, open } = await setup(async (request) => {
+    phrases = (await multipartAudio(request)).definition.phraseList?.phrases;
+    return Response.json({ combinedPhrases: [] });
+  });
+  const terms = Array.from({ length: 10_001 }, (_, index) => `T${index}`);
+  await dictate(open, (await grant(10)).token, {
+    vocabulary: ["x".repeat(51), "y".repeat(50), ...terms],
+  });
+  expect(phrases).toEqual(["y".repeat(50), ...terms.slice(0, 9_999)]);
+});
+
+test("a verbatim style applies to the result and the voices pass", async () => {
+  const styles: unknown[] = [];
+  const { grant, open } = await setup(async (request) => {
+    const { definition } = await multipartAudio(request);
+    styles.push(definition.enhancedMode.modelOptions.transcribeStyle);
+    return Response.json(
+      definition.diarization
+        ? diarizedResult
+        : { combinedPhrases: [{ text: "Mine. Theirs." }] },
+    );
+  });
+  const { socket, opened, closed } = open((await grant(10)).token);
+  await opened;
+  socket.send(
+    JSON.stringify({
+      type: "start",
+      languages: [],
+      vocabulary: [],
+      speakers: "onRequest",
+      style: "verbatim",
+    }),
+  );
+  socket.send(pcm(16_000));
+  socket.send(JSON.stringify({ type: "finish" }));
+  socket.send(JSON.stringify({ type: "voices" }));
+  expect(await closed).toEqual([
+    { type: "result", text: "Mine. Theirs.", id: expect.any(String) },
+    voicesReply,
+  ]);
+  expect(styles).toEqual(["verbatim", "verbatim"]);
+});
+
+test.each([1, "literal", null])(
+  "a start with style %p is refused and charges the one-second minimum",
+  async (style) => {
+    const { grant, used, open } = await setup(async () => {
+      throw new Error("unreachable");
+    });
+    const { socket, opened, closed } = open((await grant(10)).token);
+    await opened;
+    socket.send(
+      JSON.stringify({ type: "start", languages: [], vocabulary: [], style }),
+    );
+    expect(await closed).toEqual([
+      {
+        type: "error",
+        status: 400,
+        code: "invalid_message",
+        id: expect.any(String),
+      },
+    ]);
+    await settled(used);
+    expect(await used()).toMatchObject({
+      used_seconds: 1,
+      in_flight_seconds: 0,
+    });
+  },
+);
+
+test.each([401, 402, 403, 404, 408, 413, 429, 500, 503, 200])(
+  "upstream refusal or invalid result %s never spends allowance",
+  async (status) => {
+    let fatal = false;
+    const { call, store, session, grant, open } = await setup(
+      async (request) => {
+        await request.arrayBuffer();
+        return new Response(
+          status === 200
+            ? '{"combinedPhrases":[] ,"combinedPhrases":[]}'
+            : null,
+          { status },
+        );
+      },
+      () => {
+        fatal = true;
+      },
+    );
+    const refused = [401, 403].includes(status);
+    expect(await dictate(open, (await grant(10)).token)).toEqual([
+      {
+        type: "error",
+        status: refused ? 503 : 502,
+        code: refused ? "service_unavailable" : "transcription_failed",
+        id: expect.any(String),
+      },
+    ]);
+    expect(
+      store.access(store.authenticate(session.token, Date.now()), Date.now()),
+    ).toMatchObject({ used_seconds: 0, in_flight_seconds: 0 });
+    expect(fatal).toBe(refused);
+    if (fatal) expect((await call("/healthz")).status).toBe(503);
+  },
+);
+
+test.each([400, 422])(
+  "provider input refusal %s charges the one-second minimum",
+  async (status) => {
+    const { grant, used, open } = await setup(async (request) => {
+      await request.arrayBuffer();
+      return new Response(null, { status });
+    });
+    expect(await dictate(open, (await grant(10)).token, {}, 80_000)).toEqual([
+      {
+        type: "error",
+        status: 502,
+        code: "transcription_failed",
+        id: expect.any(String),
+      },
+    ]);
+    expect(await used()).toMatchObject({
+      used_seconds: 1,
+      in_flight_seconds: 0,
+    });
+  },
+);
+
+test("router connection failure releases the hold without charging", async () => {
+  const { grant, used, open, router } = await setup(async () => new Response());
+  await router.stop(true);
+  expect(await dictate(open, (await grant(10)).token)).toEqual([
+    {
+      type: "error",
+      status: 502,
+      code: "transcription_failed",
+      id: expect.any(String),
+    },
+  ]);
+  expect(await used()).toMatchObject({ used_seconds: 0, in_flight_seconds: 0 });
+});
+
+test("early upstream rejection ends an unfinished stream and releases the hold", async () => {
+  const { grant, used, open } = await setup(
+    async () => new Response(null, { status: 429 }),
+  );
+  const { socket, opened, closed } = open((await grant(10)).token);
+  await opened;
+  socket.send(JSON.stringify({ type: "start", languages: [], vocabulary: [] }));
+  socket.send(pcm(16_000));
+  expect(await closed).toEqual([
+    {
+      type: "error",
+      status: 502,
+      code: "transcription_failed",
+      id: expect.any(String),
+    },
+  ]);
+  expect(await used()).toMatchObject({ used_seconds: 0, in_flight_seconds: 0 });
+});
+
+test("a stream with no audio after start times out, charges the minimum and holds no fence", async () => {
+  let upstreamCalls = 0;
+  const { call, grant, used, open } = await setup(async () => {
+    upstreamCalls++;
+    return new Response();
+  });
+  const { socket, opened, closed } = open((await grant(10)).token);
+  await opened;
+  socket.send(JSON.stringify({ type: "start", languages: [], vocabulary: [] }));
+  expect(await closed).toEqual([
+    {
+      type: "error",
+      status: 408,
+      code: "upload_header_timeout",
+      id: expect.any(String),
+    },
+  ]);
+  expect(upstreamCalls).toBe(0);
+  await settled(used);
+  expect(await used()).toMatchObject({ used_seconds: 1, in_flight_seconds: 0 });
+  expect((await call("/internal/fence", "POST", operatorToken)).status).toBe(
+    200,
+  );
+});
+
+test("a client that leaves before sending audio is charged the one-second minimum", async () => {
+  const { grant, used, open } = await setup(async () => {
+    throw new Error("unreachable");
+  });
+  const { socket, opened, closed } = open((await grant(10)).token);
+  await opened;
+  socket.send(JSON.stringify({ type: "start", languages: [], vocabulary: [] }));
+  socket.close();
+  await closed;
+  await settled(used);
+  expect(await used()).toMatchObject({ used_seconds: 1, in_flight_seconds: 0 });
+});
+
+test("a client that leaves while the provider response is read is charged", async () => {
+  const { grant, used, open, router } = await setup(async () => new Response());
+  const originalFetch = globalThis.fetch;
+  const readingResponse = Promise.withResolvers<void>();
+  let emitted = false;
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      async (
+        input: Parameters<typeof fetch>[0],
+        init?: Parameters<typeof fetch>[1],
+      ) => {
+        if (!String(input).startsWith(router.url.origin))
+          return originalFetch(input, init);
+        await new Response(init?.body).arrayBuffer();
+        return new Response(
+          new ReadableStream(
+            {
+              pull(controller) {
+                if (emitted) return;
+                emitted = true;
+                controller.enqueue(
+                  new TextEncoder().encode('{"combinedPhrases":['),
+                );
+                readingResponse.resolve();
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+        );
+      },
+      { preconnect: originalFetch.preconnect },
+    ),
+  );
+  try {
+    const { socket, opened, closed } = open((await grant(10)).token);
+    await opened;
+    socket.send(
+      JSON.stringify({ type: "start", languages: [], vocabulary: [] }),
+    );
+    socket.send(pcm(16_000));
+    socket.send(JSON.stringify({ type: "finish" }));
+    await readingResponse.promise;
+    socket.close();
+    await closed;
+    await settled(used);
+    expect(await used()).toMatchObject({
+      used_seconds: 1,
+      in_flight_seconds: 0,
+    });
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

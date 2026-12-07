@@ -14,9 +14,9 @@ struct UnifiedDictationArchiveTests {
         _ = try await library.refresh()
         var profile = DictationProfile(languages: ["en", "sv"], dictionary: ["Mumla"])
         profile.archiveEnabled = true
-        let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities())
+        let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: .clean))
         let capture = try await library.beginCapture(plan: plan)
-        let host = UnifiedDictationLibrary(store: library, rootDirectory: directory, background: TestDictationBackgroundExecution(), languages: { [] }, vocabulary: { [] },
+        let host = UnifiedDictationLibrary(store: library, rootDirectory: directory, background: TestDictationBackgroundExecution(), languages: { [] }, vocabulary: { [] }, transcriptStyle: { .clean },
             onAccountChange: { _ in }, onCapturesChanged: {})
         let writer = try OriginalAudioWriter(dictation: .init(id: capture.id, plan: plan, writer: capture, library: host))
         let file = try AVAudioFile(forReading: SyntheticSpeechFixture.url)

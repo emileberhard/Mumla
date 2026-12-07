@@ -1,7 +1,7 @@
 import { AppStoreVerifier } from "./appstore";
 import { CloudKitIdentity } from "./cloudkit";
 import { readConfig } from "./config";
-import { httpUploadAudioSeconds, OperatorIncident } from "./protocol";
+import { appStoreNotificationBodyBytes, OperatorIncident } from "./protocol";
 import { checkRouter } from "./readiness";
 import { AccessService } from "./server";
 import { AccessStore, validateSnapshot } from "./store";
@@ -90,7 +90,7 @@ async function main() {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: config.listenPort,
-    maxRequestBodySize: httpUploadAudioSeconds * 32_000 + 16 * 1024,
+    maxRequestBodySize: appStoreNotificationBodyBytes,
     idleTimeout: 255,
     fetch(request, server) {
       return service.handle(

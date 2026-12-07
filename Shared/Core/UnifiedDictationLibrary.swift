@@ -75,6 +75,7 @@ final class UnifiedDictationLibrary {
     private var reader: DictationArchive?
     private let languages: @MainActor () -> [String]
     private let vocabulary: @MainActor () -> [String]
+    private let transcriptStyle: @MainActor () -> TranscriptStyle
     private let onAccountChange: @MainActor (DictationAccountSession?) -> Void
     private let onCapturesChanged: @MainActor () -> Void
 
@@ -90,6 +91,7 @@ final class UnifiedDictationLibrary {
          background: any DictationBackgroundExecution,
          languages: @escaping @MainActor () -> [String],
          vocabulary: @escaping @MainActor () -> [String],
+         transcriptStyle: @escaping @MainActor () -> TranscriptStyle,
          onAccountChange: @escaping @MainActor (DictationAccountSession?) -> Void,
          onCapturesChanged: @escaping @MainActor () -> Void) {
         self.background = background
@@ -97,6 +99,7 @@ final class UnifiedDictationLibrary {
         self.rootDirectory = rootDirectory
         self.languages = languages
         self.vocabulary = vocabulary
+        self.transcriptStyle = transcriptStyle
         self.onAccountChange = onAccountChange
         self.onCapturesChanged = onCapturesChanged
         accountTask = Task { [weak self] in
@@ -248,11 +251,11 @@ final class UnifiedDictationLibrary {
         }
     }
 
-    static func capabilities() throws -> DictationCapabilities {
+    static func capabilities(style: TranscriptStyle) throws -> DictationCapabilities {
         let model = TranscriptionProviderType.dictation.libraryModelID
         return try DictationCapabilities(
             models: [model], fallbackModel: model, supportsCleanup: false,
-            modelOptions: [model: ["transcribeStyle": "clean"]]
+            modelOptions: [model: ["transcribeStyle": style.rawValue]]
         )
     }
 
@@ -265,7 +268,7 @@ final class UnifiedDictationLibrary {
 
     func prepareCapture(context: DictationContext) async throws -> PreparedCapture? {
         let frozenSession = accountSession
-        let capabilities = try Self.capabilities()
+        let capabilities = try Self.capabilities(style: transcriptStyle())
         let state = await store.profileState()
         let plan: DictationPlan
         var account: String?
@@ -288,7 +291,7 @@ final class UnifiedDictationLibrary {
     }
 
     private func currentPlan(context: DictationContext) async throws -> DictationPlan {
-        try await store.makePlan(context: context, capabilities: try Self.capabilities(), dictionary: vocabulary())
+        try await store.makePlan(context: context, capabilities: try Self.capabilities(style: transcriptStyle()), dictionary: vocabulary())
     }
 
     func receivedEntries(_ entries: [DictationArchiveEntry]) {
@@ -480,7 +483,8 @@ final class UnifiedDictationLibrary {
         let wav = try await OriginalAudio.providerWAV(from: original(for: id), fileType: .caf)
         try store.validateAccountSession(session)
         try Task.checkCancellation()
-        let transcript = try await transcriber.transcribe(wav: wav, languageHints: plan.languages, customVocabulary: plan.dictionary)
+        let transcript = try await transcriber.transcribe(wav: wav, languageHints: plan.languages, customVocabulary: plan.dictionary,
+                                                          style: TranscriptStyle(plan: plan, fallback: transcriptStyle()))
         let result = try await recordProviderResult(destination: destination, captureID: id, text: transcript.text,
                                                     model: TranscriptionProviderType.dictation.batchResultModelID, plan: plan)
         try store.validateAccountSession(session)

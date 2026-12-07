@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AccessConfig } from "../src/config";
-import { transcriptionPath } from "../src/protocol";
 import { AccessStore } from "../src/store";
 import { syntheticPolicy } from "./appstore-fixture";
+import { finish, pcm, start, streamDictation } from "./stream-client";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
 const preload = new URL("fixtures/cloudkit-preload.ts", import.meta.url)
@@ -106,7 +106,7 @@ async function fixture(upstream: (request: Request) => Promise<Response>) {
   };
 }
 
-test("SIGKILL during a real upload releases its durable hold on process restart", async () => {
+test("SIGKILL during a real stream releases its durable hold on process restart", async () => {
   const dispatched = Promise.withResolvers<void>();
   const state = await fixture(async (request) => {
     try {
@@ -129,37 +129,15 @@ test("SIGKILL during a real upload releases its durable hold on process restart"
     const grant = await (
       await state.call("/v1/dictations", "POST", { maximum_audio_seconds: 10 })
     ).json();
-    const fixtureRoot = new URL("fixtures/", import.meta.url);
-    const input = await Bun.file(
-      new URL("speechkit-progressive.bin", fixtureRoot),
-    ).bytes();
-    const abort = new AbortController();
-    const pending = fetch(
-      `http://127.0.0.1:${state.config.listenPort}${transcriptionPath}?api-version=2025-10-15`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${grant.token}`,
-          "CF-Connecting-IP": "192.0.2.1",
-          "Content-Type": (
-            await Bun.file(
-              new URL("speechkit-content-type.txt", fixtureRoot),
-            ).text()
-          ).trim(),
-        },
-        signal: abort.signal,
-        body: new ReadableStream({
-          start(controller) {
-            controller.enqueue(input.subarray(0, input.length - 50));
-          },
-        }),
-      },
-    ).catch(() => undefined);
+    const { closed } = streamDictation(
+      `http://127.0.0.1:${state.config.listenPort}`,
+      grant.token,
+      [start, pcm(16_000)],
+    );
     await dispatched.promise;
     first.child.kill("SIGKILL");
     expect(await first.child.exited).not.toBe(0);
-    abort.abort();
-    await pending;
+    await closed;
     const restarted = await state.start();
     expect((await state.open()).status).toBe(200);
     expect(
@@ -185,7 +163,7 @@ test("SIGKILL during a real upload releases its durable hold on process restart"
   }
 });
 
-test("failed settlement COMMIT fences, exits nonzero and recovers without a stuck active upload", async () => {
+test("failed settlement COMMIT fences, exits nonzero and recovers without a stuck active stream", async () => {
   const state = await fixture(async (request) => {
     await request.arrayBuffer();
     return Response.json({ combinedPhrases: [{ text: "Synthetic result." }] });
@@ -204,27 +182,19 @@ test("failed settlement COMMIT fences, exits nonzero and recovers without a stuc
     const grant = await (
       await state.call("/v1/dictations", "POST", { maximum_audio_seconds: 10 })
     ).json();
-    const fixtureRoot = new URL("fixtures/", import.meta.url);
-    const response = await fetch(
-      `http://127.0.0.1:${state.config.listenPort}${transcriptionPath}?api-version=2025-10-15`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${grant.token}`,
-          "CF-Connecting-IP": "192.0.2.1",
-          "Content-Type": (
-            await Bun.file(
-              new URL("speechkit-content-type.txt", fixtureRoot),
-            ).text()
-          ).trim(),
-        },
-        body: Bun.file(new URL("speechkit-progressive.bin", fixtureRoot)),
-      },
+    const { closed } = streamDictation(
+      `http://127.0.0.1:${state.config.listenPort}`,
+      grant.token,
+      [start, pcm(16_000), finish],
     );
-    expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({
-      error: { code: "transcription_failed" },
-    });
+    expect(await closed).toEqual([
+      {
+        type: "error",
+        status: 502,
+        code: "transcription_failed",
+        id: expect.any(String),
+      },
+    ]);
     expect(await running.child.exited).toBe(1);
     const log = await running.stderr;
     expect(log).toContain('"code":"unexpected_failure"');

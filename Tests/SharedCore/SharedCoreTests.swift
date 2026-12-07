@@ -9,10 +9,19 @@ struct TranscriptionProviderContractTests {
         var profile = DictationProfile(languages: ["sv"], dictionary: ["Mumla"])
         profile.preferredModel = TranscriptionProviderType.elevenLabsScribeV2.libraryModelID
         profile.cleanupEnabled = true
-        let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities())
+        let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: .clean))
         #expect(plan.effectiveModel == TranscriptionProviderType.dictation.libraryModelID)
         #expect(!plan.cleanupEnabled)
         #expect(plan.providerOptions == ["transcribeStyle": "clean"])
+    }
+
+    @Test(arguments: [TranscriptStyle.clean, .verbatim])
+    func aPlanRecordsTheRequestedTranscriptStyle(style: TranscriptStyle) throws {
+        let plan = DictationPlan(unverifiedProfile: DictationProfile(languages: [], dictionary: []), context: .prose,
+                                 capabilities: try UnifiedDictationLibrary.capabilities(style: style))
+        #expect(plan.providerOptions == ["transcribeStyle": style.rawValue])
+        #expect(TranscriptStyle(plan: plan, fallback: style == .clean ? .verbatim : .clean) == style)
+        #expect(TranscriptStyle(plan: nil, fallback: style) == style)
     }
 
     @Test func historicalModelIDsStayReadable() {

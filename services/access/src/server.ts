@@ -6,6 +6,7 @@ import type { IdentityVerifier } from "./cloudkit";
 import type { AccessConfig } from "./config";
 import {
   AccessError,
+  appStoreNotificationBodyBytes,
   boundedBytes,
   exactKeys,
   integer,
@@ -19,7 +20,6 @@ import {
   record,
   sampleRate,
   streamPath,
-  transcriptionPath,
 } from "./protocol";
 import { checkRouter } from "./readiness";
 import type { AccessStore, Grant, Session } from "./store";
@@ -31,27 +31,10 @@ import {
   voicePhrases,
   wavHeader,
 } from "./stream";
-import { TranscriptionUpload } from "./transcription";
 
 export interface ReleaseIdentity {
   version: string;
   commit: string;
-}
-
-interface AudioInput {
-  readonly samples: number;
-  readonly failure: AccessError | undefined;
-  readonly bodyHandedOff: boolean;
-  readonly isComplete: boolean;
-  readonly interruptedWhileWaitingForClient: boolean;
-  readonly audioEndedAt: number | undefined;
-  readonly diarized: boolean;
-  prepare(onDispatch: () => void): Promise<{
-    signal: AbortSignal;
-    contentType: string;
-    body: ReadableStream<Uint8Array>;
-  }>;
-  close(): Promise<void>;
 }
 
 class Phases {
@@ -85,6 +68,8 @@ interface Transcript {
   phrases: VoicePhrase[] | undefined;
 }
 
+const routerTranscriptionPath =
+  "/vendors/azure-speech/speechtotext/transcriptions:transcribe?api-version=2025-10-15";
 const voicesWaitMs = 5000;
 const voicesTimeoutMs = 30_000;
 const diarizedResultBytes = 4 * 1024 * 1024;
@@ -379,10 +364,7 @@ export class AccessService {
         return await this.notification(request);
       }
       let session: Session | undefined;
-      if (
-        streaming ||
-        (url.pathname === transcriptionPath && request.method === "POST")
-      ) {
+      if (streaming) {
         subject = this.store.authenticateGrant(bearer(request), now);
       } else if (
         (url.pathname === "/v1/dictations" && request.method === "POST") ||
@@ -428,29 +410,6 @@ export class AccessService {
         }
         counted = false;
         return undefined;
-      }
-      if (url.pathname === transcriptionPath && request.method === "POST") {
-        const query = [...url.searchParams];
-        if (
-          query.length !== 1 ||
-          query[0]?.[0] !== "api-version" ||
-          query[0]?.[1] !== "2025-10-15"
-        )
-          throw new AccessError(400, "unsupported_transcription");
-        const grant = this.store.claim(bearer(request), now);
-        const transcript = await this.transcribe(
-          grant,
-          request.signal,
-          (signal) =>
-            new TranscriptionUpload(request, grant.limit_samples, signal),
-          now,
-          "upload",
-          randomUUID(),
-          platform(request),
-        );
-        return json({
-          combinedPhrases: transcript.texts.map((text) => ({ text })),
-        });
       }
       if (url.search) throw new AccessError(400, "invalid_request");
       if (url.pathname === "/v1/access" && request.method === "GET" && session)
@@ -551,7 +510,6 @@ export class AccessService {
           return upload;
         },
         state.claimedAt,
-        "stream",
         id,
         state.platform,
       );
@@ -641,7 +599,7 @@ export class AccessService {
         Buffer.from(`\r\n--${boundary}--\r\n`),
       ];
       const response = await fetch(
-        `${this.config.routerOrigin}${transcriptionPath}?api-version=2025-10-15`,
+        `${this.config.routerOrigin}${routerTranscriptionPath}`,
         {
           method: "POST",
           headers: {
@@ -773,7 +731,7 @@ export class AccessService {
     const transaction = await this.verifying(
       this.notifications,
       request,
-      64 * 1024,
+      appStoreNotificationBodyBytes,
       (body) => body.signedPayload,
       (payload) => this.purchases.notification(payload),
     );
@@ -824,14 +782,13 @@ export class AccessService {
   private async transcribe(
     grant: Grant,
     client: AbortSignal,
-    input: (signal: AbortSignal) => AudioInput,
+    input: (signal: AbortSignal) => StreamUpload,
     now: number,
-    route: "stream" | "upload",
     id: string,
     origin: Platform,
   ): Promise<Transcript> {
     const phases = new Phases();
-    let upload: AudioInput | undefined;
+    let upload: StreamUpload | undefined;
     let result: { status: number; code: string } = { status: 200, code: "ok" };
     try {
       return await this.forward(
@@ -865,7 +822,7 @@ export class AccessService {
         JSON.stringify({
           event: "dictation",
           id,
-          route,
+          route: "stream",
           ...result,
           audio_ms: Math.round(((upload?.samples ?? 0) * 1000) / sampleRate),
           ...phases.marks,
@@ -877,7 +834,7 @@ export class AccessService {
   private async forward(
     grant: Grant,
     client: AbortSignal,
-    input: (signal: AbortSignal) => AudioInput,
+    input: (signal: AbortSignal) => StreamUpload,
     now: number,
     phases: Phases,
     origin: Platform,
@@ -886,7 +843,7 @@ export class AccessService {
     this.pendingUploads.set(grant.hash, abort);
     const deadline = AbortSignal.timeout(Math.max(1, grant.deadline - now));
     const signal = AbortSignal.any([client, abort.signal, deadline]);
-    let upload: AudioInput | undefined;
+    let upload: StreamUpload | undefined;
     let charge = false;
     let upstreamRefused = false;
     let inputRejected = false;
@@ -904,7 +861,7 @@ export class AccessService {
       });
       const uploadSignal = AbortSignal.any([signal, prepared.signal]);
       const response = await fetch(
-        `${this.config.routerOrigin}${transcriptionPath}?api-version=2025-10-15`,
+        `${this.config.routerOrigin}${routerTranscriptionPath}`,
         {
           method: "POST",
           headers: {

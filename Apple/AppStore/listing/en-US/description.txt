@@ -1,6 +1,6 @@
 Mumla turns your voice into text in any app. Start a session in Mumla, switch to the Mumla keyboard in any text field, tap to talk, and the text appears where you were typing.
 
-Mumla transcribes with Microsoft's MAI-Transcribe-2, guided by your own dictionary of names and terms, so the words you use most come out right.
+Mumla transcribes with Microsoft's MAI-Transcribe-2.5, guided by your own dictionary of names and terms, so the words you use most come out right.
 
 • Dictate anywhere: the Mumla keyboard starts, stops and inserts dictation in any text field, with special characters at hand. Switch back to your usual keyboard for letters.
 • Your dictionary: add names, brands and jargon once, and every dictation knows them.

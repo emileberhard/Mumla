@@ -84,7 +84,7 @@ global pool. Health and operator routes remain available outside that cap.
 Enrollment has eight separate slots and never blocks the idle fence. Both
 enrollment and grant bodies have two-second deadlines; grant requests
 authenticate before body reads. Claimed attempts must provide their definition
-(the stream's `start` message or the validated WAV header) and first complete
+(the stream's `start` message) and first complete
 PCM sample within three seconds. Dispatch starts when Bun fetch pulls the
 rebuilt request body's first bytes. A claimed attempt the client fails, dispatched or not,
 including a header-only stall or invalid upload, costs at least one second; a
@@ -179,7 +179,7 @@ admission and exit nonzero after current requests finish or fail. Startup
 recovery releases dangling holds; a failed settlement cannot block process exit.
 The private poller applies the reopening policy above once readiness succeeds.
 
-A transcription may use at most 1,800 seconds (120 on the HTTP route) or the
+A transcription may use at most 1,800 seconds or the
 account's remaining minutes, shared with its other running attempt, expires
 unclaimed after 30 seconds and must finish within its audio length plus 70
 seconds of the grant. Meter actual 16 kHz samples. Charge a
@@ -188,13 +188,13 @@ up to whole seconds with a one-second minimum; a provider 400 or 422 input
 refusal costs exactly one second. Connection failures, router refusals, other
 provider 4xx and 5xx, invalid 200 responses, pre-dispatch fences and service
 crashes release the attempt without charge. Never forward or meter
-beyond a batch WAV's declared length or the grant limit. Incomplete uploads have
+beyond the grant limit. Incomplete uploads have
 a cumulative floor of 8,000 parser-received PCM samples per second of
 client-input waiting, after a ten-second grace. Waiting on upstream consumption
 pauses this clock and is never classified as a client timeout. The periodic
 check defeats silence and trickling, aborts as a client failure and settles
 measured input, with the one-second minimum. Normal real-time capture
-supplies 16,000 samples/second; batch uploads are faster. A completed upload
+supplies 16,000 samples/second; recovery streams are faster. A completed upload
 waiting for its result has no progress timer. Response-read cancellation retains
 client-failure charging. Recovery transcription is a new admitted attempt.
 Periods are UTC calendar months; clients render the returned reset instant
@@ -204,10 +204,10 @@ locally. Pro raises the same month's limit; it never resets used samples.
 
 Each transcription logs one JSON line to the journal: `event` `dictation`, a
 random `id` that the client also receives in its `result`, `voices` or `error` reply, the
-`route` (`stream` or `upload`), `status` and `code` (the operator's code, which
+`route` (`stream`), `status` and `code` (the operator's code, which
 can be more specific than the client's, or `499` `client_closed` when the client
 left first, such as a canceled dictation), `audio_ms`, and milliseconds from the
-stream opening or the upload request for `dispatch` (the router pulled the first
+stream opening for `dispatch` (the router pulled the first
 body bytes), `audio_end` (the client's last audio), `upstream` (the router
 answered) and `settled`. `upstream - audio_end` is the provider's finalization
 plus the router hop. The router's vendor rows add `request_body_ms` and
