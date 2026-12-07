@@ -45,8 +45,8 @@ to SpeechKit or llm-router.
   by `voices` or `voices_unavailable`, and closes 5 seconds after `result` when
   no `voices` came. Kept audio never leaves memory and is released when the
   socket closes. Streams waiting for or running that request count as live for
-  the drain. Older services reject `speakers`, so this version is the rollback
-  floor for apps that send it.
+  the drain. Older services reject `speakers` and `style`, so this version is
+  the rollback floor for apps that send them.
 
 - Start fenced on every boot. The private deploy owner waits for live idle with
   admission open, takes a consistent backup, fences only when idle, replaces and

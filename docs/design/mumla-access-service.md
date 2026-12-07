@@ -521,9 +521,8 @@ that now sees inference traffic, identity/session metadata and retention.
 ## Hosting, release and rollback
 
 Use a small Bun/TypeScript program under `services/access/`, reusing the
-existing Bun services' SQLite approach. Use a maintained streaming multipart
-parser for the narrow upload contract and Bun's `fetch` to stream the rebuilt,
-validated multipart body to the local router. This is a protocol adapter, not a
+existing Bun services' SQLite approach. Use Bun's `fetch` to stream a
+multipart body built from the validated stream to the local router. This is a protocol adapter, not a
 transparent proxy; accept only the stream's upgrade. A focused streaming/abort/early-rejection
 probe on the pinned runtime is a prerequisite.
 
