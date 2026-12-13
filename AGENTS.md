@@ -123,7 +123,7 @@ wizard's style rules.
 - The keyboard reads `KeyboardAccessState` from the App Group and holds no
   credential. Provider-specific request rules belong to the access service.
 - Only Mine defaults on; profiles stay on-device and doubt or failure keeps
-  everyone's text. SpeechKit owns recognition and model versions. Mumla owns
+  everyone's text. SpeechKit owns the rolling voice majority and model. Mumla owns
   account fencing, decoding, diagnostics and the wait budget. Retire profiles
   before account changes; the [design](docs/design/only-my-voice.md) owns the detail.
 

@@ -173,7 +173,7 @@ struct VoiceSessionTests {
             let window = try #require(try await store.beginHistory())
             let pcm = SpeakerFixtures.pcm16(try SpeakerFixtures.speech("en-teen-note"))
             let fixture = SpeakerFixtures.repository.appending(path: "Evaluations/RealtimeTranscription/fixtures/en-teen-note.wav")
-            let recordings = (0..<15).map { index in
+            let recordings = (0..<5).map { index in
                 let start = window.end.addingTimeInterval(Double(index - 30) * 60)
                 return VoiceHistoryRecording(url: fixture, startedAt: start, finishedAt: start.addingTimeInterval(30))
             }

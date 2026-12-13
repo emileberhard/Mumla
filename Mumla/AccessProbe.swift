@@ -223,7 +223,7 @@ enum AccessProbe {
         let pcm = try await providerPCM(of: fixture)
         let store = VoiceProfileStore(accountDirectory: directory)
         guard let window = try await store.beginHistory() else { throw UntrustedSyntheticVoice() }
-        let recordings = (0..<15).map { index in
+        let recordings = (0..<5).map { index in
             let startedAt = window.end.addingTimeInterval(Double(index - 30) * 60)
             return VoiceHistoryRecording(url: fixture, startedAt: startedAt, finishedAt: startedAt.addingTimeInterval(30))
         }

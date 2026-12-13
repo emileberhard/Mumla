@@ -3,7 +3,7 @@
 Mumla defaults to Only Mine and learns its voice profile on the device. The
 engine, its model, rules, calibration and profile persistence are owned by
 SpeechKit's optional `SpeakerRecognition` product; see the
-[speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/0.11.0/docs/speaker-recognition.md).
+[speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/0.14.0/docs/speaker-recognition.md).
 Mumla owns the setting, access protocol, account partition, synced forget date,
 status wording, diagnostics and where everyone's text is retained.
 
@@ -45,15 +45,13 @@ label can anchor only at 0.50 against the profile and can be dropped only below
 reply or no dropped label keeps the caller's original transcript.
 
 Learning requires a transcript with words that marks no other speaker and at
-least 5 seconds of speech. A silent recording once counted as a trust miss and
-switched filtering off. Learning also always passes the standalone
-coherence gate: the existing piece rule, or two supported windows below 0.05
-against each other, identifies mixed voices. Each supported window must match
-another window at 0.50. A labelled reply can only withhold learning: more than
-one attributed speaker or any dropped label teaches neither exemplars nor trust
-observations. A single-speaker reply cannot override mixed-voice evidence.
-Profile mismatch alone never vetoes learning, so coherent misses can still
-reset a wrong profile. Batch replay does not learn the recording again.
+least 5 seconds of speech. The standalone coherence check rejects mixed voices.
+A labelled reply with multiple speakers or a dropped label also prevents
+learning. Each qualifying recording contributes one sample to the newest
+24, including coherent mismatches. SpeechKit requires at least five
+supporting samples and a clear majority. A tie keeps everyone. Older
+profiles seed the window with their saved embeddings and discard the old
+streak. Batch replay does not learn the recording again.
 
 Recognition admits at most 600 seconds of audio. Beyond that bound it discards
 its recognition audio, does not request labels, filter a prefix or learn; normal

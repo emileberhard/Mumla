@@ -1,5 +1,5 @@
 {
-  "originHash" : "ca9659d6457e72a1154743eab806a1a65fdf9e7e8e97c155604ed4abeafb8d9d",
+  "originHash" : "d800fa6efc236b1b7400ac0064c91116e1ab1d4fd2eab75cfafc82ca3aee19cb",
   "pins" : [
     {
       "identity" : "sentry-cocoa",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/emileberhard/SpeechKit.git",
       "state" : {
-        "revision" : "633289f2c0c0a425c3b7f8a444fae2bfec8b8f7b",
-        "version" : "0.12.0"
+        "revision" : "eb0d9647db4369d415132e2c8f723308eb963fdf",
+        "version" : "0.14.0"
       }
     }
   ],
