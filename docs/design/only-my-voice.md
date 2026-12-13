@@ -50,7 +50,8 @@ A labelled reply with multiple speakers or a dropped label also prevents
 learning. Each qualifying recording contributes one sample to the newest
 24, including coherent mismatches. SpeechKit requires at least five
 supporting samples and a clear majority. A tie keeps everyone. Older
-profiles seed the window with their saved embeddings and discard the old
+profiles seed the window unless the old match history disputed the voice.
+The rolling majority replaces the perfect
 streak. Batch replay does not learn the recording again.
 
 Recognition admits at most 600 seconds of audio. Beyond that bound it discards
