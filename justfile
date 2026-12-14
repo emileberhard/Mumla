@@ -28,6 +28,10 @@ install-iphone:
 build-iphone:
     scripts/iphone-iteration --build-only
 
+# Signed checkpoint pinned to Development CloudKit and recent dictations, for isolated handoff tests; replace it with an ordinary build afterwards.
+install-iphone-isolated:
+    scripts/iphone-iteration --isolated --delivery direct --device "{{ device }}"
+
 deliver-iphone $app_path:
     scripts/iphone-iteration --app-path "$app_path" --delivery "{{ delivery }}" --device "{{ device }}"
 

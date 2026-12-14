@@ -12,6 +12,7 @@ struct TranscriptsView: View {
             TranscriptList(entries: entries, loadMore: loadMore, open: open)
         }
         .navigationTitle("Transcripts")
+        .navigationSubtitle(coordinator.dataStore.activity.status?.text ?? Text(verbatim: ""))
         .toolbarTitleDisplayMode(.inlineLarge)
         .task(id: RemoteChangePolling(scenePhase: scenePhase, partitionID: coordinator.dataStore.partitionID)) {
             guard RemoteChangePollingPolicy.shouldPoll(in: scenePhase) else { return }
@@ -67,7 +68,12 @@ private struct TranscriptList: View {
                                                  transcribe: transcribe, listen: listen)
                             }
                         }
-                        .onAppear { if prefetch.contains(item.id) { loadMore?() } }
+                        .onAppear {
+#if DEBUG
+                            RecentHandoffProbe.presented(item.id)
+#endif
+                            if prefetch.contains(item.id) { loadMore?() }
+                        }
                     }
                 } header: {
                     Text(day.title)
@@ -288,6 +294,10 @@ struct TranscriptView: View {
                 HStack {
                     if let recordingID {
                         ListenButton(recordingID: recordingID, dataStore: coordinator.dataStore)
+                    } else if entry.isShared, entry.audioRecordingID != nil {
+                        Label("Waiting for Audio", systemImage: "waveform")
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.updatesFrequently)
                     }
                     if isTranscribing {
                         ProgressView()

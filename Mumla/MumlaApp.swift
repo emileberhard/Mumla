@@ -192,7 +192,6 @@ struct SettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: coordinator.dataStore.partitionID) { await coordinator.dataStore.refreshRemoteChangesWhileVisible() }
     }
 }
 

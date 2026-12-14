@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-plist="${1:?Usage: scripts/check-access-configuration <Info.plist>}"
+plist="${1:?Usage: scripts/check-access-configuration <Info.plist> [--isolated]}"
+expected_environment=Production
+[[ "${2-}" != --isolated ]] || expected_environment=Development
 origin=$(plutil -extract MumlaAccessOrigin raw "$plist")
 [[ $origin =~ ^https://[a-z0-9.-]+$ ]] || { echo "error: MumlaAccessOrigin is not an HTTPS origin" >&2; exit 1; }
 token=$(plutil -extract MumlaCloudKitAPIToken raw "$plist" 2>/dev/null || true)
 [[ $token =~ ^[0-9a-f]{64}$ ]] || { echo "error: MumlaCloudKitAPIToken is missing; set MUMLA_CLOUDKIT_API_TOKEN" >&2; exit 1; }
+environment=$(plutil -extract MumlaCloudKitEnvironment raw "$plist" 2>/dev/null || echo Production)
+[[ $environment == "$expected_environment" ]] || { echo "error: MumlaCloudKitEnvironment is '$environment', expected $expected_environment" >&2; exit 1; }
+if group=$(plutil -extract DictationRecentAppGroup raw "$plist" 2>/dev/null); then
+    [[ $group == group.emileberhard.dictations ]] || { echo "error: DictationRecentAppGroup is not the dictations App Group" >&2; exit 1; }
+    echo "Recent dictations: $group in $environment"
+fi
 echo "Access configuration: $origin with a CloudKit API token"

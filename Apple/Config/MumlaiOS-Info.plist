@@ -29,12 +29,16 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>DictationRecentAppGroup</key>
+	<string>group.emileberhard.dictations</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MumlaAccessOrigin</key>
 	<string>https://mumla-access.esmadil.se</string>
+	<key>MumlaCloudKitEnvironment</key>
+	<string>$(MUMLA_CLOUDKIT_ENVIRONMENT)</string>
 	<key>MumlaCloudKitAPIToken</key>
 	<string>$(MUMLA_CLOUDKIT_API_TOKEN)</string>
 	<key>NSMicrophoneUsageDescription</key>

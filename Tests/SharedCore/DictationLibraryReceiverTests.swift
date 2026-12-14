@@ -5,89 +5,84 @@ import Testing
 
 @MainActor
 @Suite struct DictationLibraryReceiverTests {
-    @Test func receivesOnlyDeltasAndReprojectsEverythingAfterACompleteResponse() async throws {
+    @Test func receivesRemoteAndPendingLocalCapturesAndReportsProgress() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
         let first = try await SyntheticCapture.publish("First", from: fixture.remote)
         let history = MumlaDataStore(directoryURL: fixture.root.appending(path: "history-a"), cloudSyncEnabled: false)
-        let projection = SharedHistoryProjection(container: history.container)
-        let receiver = try fixture.receiver(projection: projection, account: "account-a")
-        try await receiver.receive()
-        #expect(fixture.delivered.latest == [first])
+        let receiver = try fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a")
+        #expect(try await receiver.receive())
         #expect(try texts(in: history.container) == ["First"])
+        #expect(fixture.events.values.first == .checking)
+        #expect(fixture.events.values.contains(.received(captures: 1)))
+        #expect(fixture.events.values.last == .completed(changed: true))
+
+        _ = try await SyntheticCapture.record("Pending", in: fixture.local)
+        receiver.localCapturesChanged()
+        try await receiver.receiveLocal()
+        #expect(try texts(in: history.container) == ["First", "Pending"])
 
         try deleteRows(of: first, in: history.container)
-        let second = try await SyntheticCapture.publish("Second", from: fixture.remote)
-        try await receiver.receive()
-        #expect(fixture.delivered.latest == [first, second])
-        #expect(try texts(in: history.container) == ["Second"])
-
-        try await receiver.receive()
-        #expect(fixture.delivered.batches.count == 2)
-
-        try FileManager.default.removeItem(at: fixture.catalogURL(account: "account-a"))
-        try await fixture.receiver(projection: projection, account: "account-a").receive()
-        #expect(fixture.delivered.latest == [first, second])
-        #expect(try texts(in: history.container) == ["First", "Second"])
+        #expect(try await !receiver.receive())
+        #expect(try texts(in: history.container) == ["Pending"])
     }
 
-    @Test func theCursorResumesAfterRelaunchAndBelongsToItsPartitionsStore() async throws {
+    @Test func theCursorResumesInItsStoreAndANewStoreRebuilds() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
         let first = try await SyntheticCapture.publish("First", from: fixture.remote)
-        let own = try await SyntheticCapture.publish("Own", from: fixture.local)
         let partitionA = fixture.root.appending(path: "history-a")
-        let cursorA = partitionA.appending(path: "dictation-library-cursor.json")
         var history = MumlaDataStore(directoryURL: partitionA, cloudSyncEnabled: false)
         try await fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a").receive()
-        #expect(FileManager.default.fileExists(atPath: cursorA.path))
-        #expect(try texts(in: history.container) == ["First", "Own"])
+        #expect(try await SharedHistoryProjection(container: history.container).cursor() != nil)
 
         try deleteRows(of: first, in: history.container)
-        try deleteRows(of: own, in: history.container)
-        let pending = try await SyntheticCapture.record("Pending", in: fixture.local)
+        let second = try await SyntheticCapture.publish("Second", from: fixture.remote)
         try await fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a").receive()
-        #expect(fixture.delivered.latest == [first, own, pending])
-        #expect(try texts(in: history.container) == ["Pending"])
+        #expect(try texts(in: history.container) == ["Second"])
+        #expect(second != first)
 
         for suffix in ["", "-shm", "-wal"] {
             try? FileManager.default.removeItem(at: partitionA.appending(path: "TranscriptionHistory.store" + suffix))
         }
         history = MumlaDataStore(directoryURL: partitionA, cloudSyncEnabled: false)
         try await fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a").receive()
-        #expect(try texts(in: history.container) == ["First", "Own", "Pending"])
-        let savedA = try Data(contentsOf: cursorA)
+        #expect(try texts(in: history.container) == ["First", "Second"])
 
         try await SyntheticCapture.switchAccount(of: [fixture.local, fixture.remote], in: fixture.cloud, to: "account-b")
-        let other = try await SyntheticCapture.publish("Other", from: fixture.remote)
-        let partitionB = fixture.root.appending(path: "history-b")
-        let historyB = MumlaDataStore(directoryURL: partitionB, cloudSyncEnabled: false)
+        _ = try await SyntheticCapture.publish("Other", from: fixture.remote)
+        let historyB = MumlaDataStore(directoryURL: fixture.root.appending(path: "history-b"), cloudSyncEnabled: false)
         try await fixture.receiver(projection: SharedHistoryProjection(container: historyB.container), account: "account-b").receive()
-        #expect(fixture.delivered.latest == [other])
         #expect(try texts(in: historyB.container) == ["Other"])
-        #expect(FileManager.default.fileExists(atPath: partitionB.appending(path: "dictation-library-cursor.json").path))
-        #expect(try Data(contentsOf: cursorA) == savedA)
-        #expect(try texts(in: history.container) == ["First", "Own", "Pending"])
+        #expect(try texts(in: history.container) == ["First", "Second"])
+    }
+
+    @Test func aStaleLeaseNeverProjects() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        _ = try await SyntheticCapture.publish("First", from: fixture.remote)
+        let history = MumlaDataStore(directoryURL: fixture.root.appending(path: "history-a"), cloudSyncEnabled: false)
+        let receiver = try fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-b")
+        await #expect(throws: LibraryAgentError.self) { try await receiver.receive() }
+        #expect(try texts(in: history.container).isEmpty)
     }
 
     @Test func requestsDuringAPassShareOneFollowUpPass() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
-        let first = try await SyntheticCapture.publish("First", from: fixture.remote)
+        _ = try await SyntheticCapture.publish("First", from: fixture.remote)
         let history = MumlaDataStore(directoryURL: fixture.root.appending(path: "history-a"), cloudSyncEnabled: false)
         let receiver = try fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a")
         let before = await fixture.cloud.changesCalls
         await fixture.cloud.holdChanges()
-        let leading = await receiver.request()
+        let leading = Task { try await receiver.receive() }
         await fixture.cloud.waitUntilChangesHeld()
-        var following: [Task<Void, any Error>] = []
-        for _ in 0..<10 { following.append(await receiver.request()) }
-        let late = try await SyntheticCapture.publish("Late", from: fixture.remote)
+        let following = (0..<10).map { _ in Task { try await receiver.receive() } }
+        _ = try await SyntheticCapture.publish("Late", from: fixture.remote)
         await fixture.cloud.releaseChanges()
-        try await leading.value
-        for request in following { try await request.value }
+        _ = try await leading.value
+        for request in following { _ = try await request.value }
         #expect(await fixture.cloud.changesCalls == before + 2)
-        #expect(fixture.delivered.latest == [first, late])
         #expect(try texts(in: history.container) == ["First", "Late"])
     }
 
@@ -104,9 +99,8 @@ import Testing
 }
 
 @MainActor
-private final class DeliveredEntries {
-    var batches: [[DictationArchiveEntry]] = []
-    var latest: Set<UUID> { Set(batches.last?.map(\.id) ?? []) }
+private final class ReceivedEvents {
+    var values: [LibraryReceiveEvent] = []
 }
 
 @MainActor
@@ -115,7 +109,7 @@ private struct Fixture {
     let cloud = SyntheticLibraryCloud(account: "account-a", profile: SyntheticCapture.profile())
     let local: DictationLibraryStore
     let remote: DictationLibraryStore
-    let delivered = DeliveredEntries()
+    let events = ReceivedEvents()
 
     init() async throws {
         local = try DictationLibraryStore(directory: root.appending(path: "local"), source: "local", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
@@ -125,14 +119,10 @@ private struct Fixture {
     }
 
     func receiver(projection: SharedHistoryProjection, account: String) throws -> DictationLibraryReceiver {
-        let delivered = delivered
+        let events = events
         let archive = try DictationArchive(directory: root.appending(path: "archive"), capacityBytes: 64 * 1_024 * 1_024, cloud: cloud)
         return DictationLibraryReceiver(archive: archive, store: local, projection: projection, lease: AccountPartitionLease(ownerID: account),
-            onEntries: { delivered.batches.append($0) }, onFailure: { _ in })
-    }
-
-    func catalogURL(account: String) -> URL {
-        root.appending(path: "archive").appending(path: LibraryFiles.hash(Data(account.utf8))).appending(path: ArchiveCatalog.file)
+            onEvent: { events.values.append($0) }, onFailure: { _ in })
     }
 
     func remove() { try? FileManager.default.removeItem(at: root) }

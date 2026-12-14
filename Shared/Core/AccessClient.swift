@@ -132,7 +132,7 @@ actor AccessClient {
     }
 
     nonisolated static func live(store: any AccessSessionStore = KeychainAccessSessionStore()) -> AccessClient? {
-        guard let configuration = AccessConfiguration.main() else { return nil }
+        guard !CloudKitEnvironment.isIsolated, let configuration = AccessConfiguration.main() else { return nil }
         return AccessClient(origin: configuration.origin, identity: CloudKitAccessIdentity(configuration), store: store)
     }
 

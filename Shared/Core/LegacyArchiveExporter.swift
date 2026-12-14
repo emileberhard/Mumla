@@ -84,7 +84,7 @@ enum LegacyArchiveExporter {
     static func export(dataStore: MumlaDataStore, to parent: URL, expectedAccount: String) async throws -> URL {
         guard dataStore.confirmedAccountID == expectedAccount else { throw LegacyArchiveExportError.accountChanged }
         let context = dataStore.container.mainContext
-        let history = try context.fetch(FetchDescriptor<HistoryEntry>()).map {
+        let history = try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isShared })).map {
             History(id: $0.id, text: $0.text, createdAt: $0.createdAt, providerDisplayName: $0.providerDisplayName, deviceName: $0.deviceName, audioRecordingID: $0.audioRecordingID)
         }
         let vocabulary = try context.fetch(FetchDescriptor<VocabularyEntry>()).map {

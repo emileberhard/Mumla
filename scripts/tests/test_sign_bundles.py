@@ -57,3 +57,30 @@ def test_developer_id_export_requires_the_hardened_runtime(tmp_path, monkeypatch
     monkeypatch.setattr(signing.subprocess, "run", codesign)
     with pytest.raises(SystemExit, match="hardened runtime"):
         signing.main("check", app, "developer-id")
+
+
+@pytest.mark.parametrize("case", ["valid", "keyboard", "plist"])
+def test_ios_export_gives_only_the_app_the_dictations_group(tmp_path, monkeypatch, case):
+    app = tmp_path / "MumlaiOS.app"
+    (app / "PlugIns/MumlaKeyboard.appex").mkdir(parents=True)
+    group = "group.emileberhard.other" if case == "plist" else "group.emileberhard.dictations"
+    (app / "Info.plist").write_bytes(plistlib.dumps({"DictationRecentAppGroup": group}))
+    monkeypatch.setenv("APP_BUNDLE_ID", "emileberhard.WisprClone.ios")
+    monkeypatch.setenv("DEVELOPMENT_TEAM", "NNP2B278S6")
+
+    def codesign(args, **kwargs):
+        if args[1] == "-dvv":
+            return subprocess.CompletedProcess(args, 0, b"", b"Authority=Apple Distribution: Example (NNP2B278S6)")
+        keyboard = Path(args[-1]).suffix == ".appex"
+        source = signing.ROOT / ("ios/MumlaKeyboard/MumlaKeyboard.entitlements" if keyboard else "ios/MumlaiOS/MumlaiOS.entitlements")
+        value = plistlib.loads(source.read_text().replace("$(TeamIdentifierPrefix)", "NNP2B278S6.").encode())
+        if keyboard and case == "keyboard":
+            value["com.apple.security.application-groups"] = [*value["com.apple.security.application-groups"], "group.emileberhard.dictations"]
+        return subprocess.CompletedProcess(args, 0, plistlib.dumps(value), b"")
+
+    monkeypatch.setattr(signing.subprocess, "run", codesign)
+    if case == "valid":
+        signing.main("check", app, "ios")
+    else:
+        with pytest.raises(SystemExit, match="MumlaKeyboard.appex lost" if case == "keyboard" else "lacks the group.emileberhard.other"):
+            signing.main("check", app, "ios")

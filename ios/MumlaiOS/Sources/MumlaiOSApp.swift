@@ -23,8 +23,8 @@ struct MumlaiOSApp: App {
         let coordinator = DictationCoordinator(showSwipeBackHint: launchedFromKeyboard)
         _coordinator = State(initialValue: coordinator)
         _pro = State(initialValue: ProStore(access: coordinator.access))
-        _isOnboarding = State(initialValue: !coordinator.setupComplete
-            || UserDefaults.standard.bool(forKey: OnboardingView.tryItPendingKey))
+        _isOnboarding = State(initialValue: !CloudKitEnvironment.isIsolated && (!coordinator.setupComplete
+            || UserDefaults.standard.bool(forKey: OnboardingView.tryItPendingKey)))
     }
 
     var body: some Scene {
@@ -43,7 +43,7 @@ struct MumlaiOSApp: App {
             switch newPhase {
             case .active:
                 coordinator.applicationDidBecomeActive()
-                Task { await pro.reconcile() }
+                if !CloudKitEnvironment.isIsolated { Task { await pro.reconcile() } }
             case .background:
                 coordinator.applicationDidEnterBackground()
             case .inactive:
@@ -139,6 +139,9 @@ struct MumlaiOSApp: App {
             // keyboard stamps the App Group again on its next appearance.
             coordinator.resetKeyboardAccessForOnboarding()
             isOnboarding = true
+            return true
+        case "/recent-handoff":
+            RecentHandoffProbe.run(url: url, coordinator: coordinator)
             return true
         case "/access":
             let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?

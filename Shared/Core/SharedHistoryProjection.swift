@@ -2,7 +2,14 @@ import DictationLibrary
 import Foundation
 import SwiftData
 
+nonisolated struct SharedProjectionReport: Equatable, Sendable {
+    var appliedCaptures = 0
+    var insertedRows = 0
+    var conflicts: [UUID] = []
+}
+
 actor SharedHistoryProjection {
+    static let batchLimit = 200
     nonisolated let storeURL: URL?
     private let container: ModelContainer
     private lazy var context: ModelContext = {
@@ -16,105 +23,229 @@ actor SharedHistoryProjection {
         storeURL = container.configurations.first.flatMap { $0.isStoredInMemoryOnly ? nil : $0.url }
     }
 
-    func insert(_ result: DictationResultVersion, deviceName: String, unfilteredText: String?, lease: AccountPartitionLease) throws {
+    func cursor() throws -> DictationCatalogCursor? {
+        guard let stored = try storedCursor() else { return nil }
+        return try JSONDecoder().decode(DictationCatalogCursor.self, from: stored.cursor)
+    }
+
+    func insertLocal(_ result: SharedResult, source: String, unfilteredText: String?, lease: AccountPartitionLease) throws {
         try Task.checkCancellation()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
         let id = result.id
         do {
             if let existing = try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.id == id })).first {
                 guard existing.text == result.text, existing.audioRecordingID == result.captureID else { throw AudioArchiveError.conflictingRecording }
-                guard existing.unfilteredText == nil, let unfilteredText else { return }
-                existing.unfilteredText = unfilteredText
-                guard lease.isActive else { throw LibraryAgentError.accountChanged }
-                try context.save()
-                return
+                if !existing.isShared { existing.isShared = true }
+                if existing.unfilteredText == nil, let unfilteredText { existing.unfilteredText = unfilteredText }
+            } else {
+                let entry = HistoryEntry(id: result.id, text: result.text, createdAt: result.createdAt,
+                    providerDisplayName: TranscriptionProviderType.displayName(libraryModelID: result.model),
+                    deviceName: source, audioRecordingID: result.captureID)
+                entry.isShared = true
+                entry.unfilteredText = unfilteredText
+                context.insert(entry)
             }
-            let entry = HistoryEntry(id: result.id, text: result.text, createdAt: result.createdAt,
-                providerDisplayName: TranscriptionProviderType.displayName(libraryModelID: result.model),
-                deviceName: deviceName, audioRecordingID: result.captureID)
-            entry.unfilteredText = unfilteredText
-            context.insert(entry)
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
-            try context.save()
+            if context.hasChanges { try context.save() }
         } catch {
             context.rollback()
             throw error
         }
     }
 
-    func apply(_ changed: [DictationArchiveEntry], lease: AccountPartitionLease) throws {
+    @discardableResult
+    func apply(_ updates: [SharedCaptureUpdate], cursor: DictationCatalogCursor? = nil, lease: AccountPartitionLease) throws -> SharedProjectionReport {
         try Task.checkCancellation()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
-        guard !changed.isEmpty else { return }
-        let history = try context.fetch(FetchDescriptor<HistoryEntry>())
-        var byID = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })
-        let byCapture = Dictionary(grouping: history.compactMap { entry in entry.audioRecordingID.map { ($0, entry) } }, by: { $0.0 })
-        var recordings = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<AudioRecording>()).map { ($0.id, $0) })
+        var report = SharedProjectionReport()
+        guard !updates.isEmpty || cursor != nil else { return report }
+        let captureIDs = Set(updates.map(\.captureID))
+        let resultIDs = Set(updates.flatMap { $0.results.map(\.id) })
         do {
-            for entry in changed {
-                let capture = entry.capture
-                if let sha = capture.originalSHA256, let byteCount = capture.originalByteCount {
-                    guard byteCount > 0, byteCount <= Int64(Int.max) else { throw AudioArchiveError.invalidRecording }
-                    if let existing = recordings[capture.id] {
-                        guard let info = existing.info, info.source.hasPrefix("unified/"),
-                              info.sha256 == sha, Int64(info.byteCount) == byteCount else { throw AudioArchiveError.conflictingRecording }
-                        if existing.uploaded != entry.published { existing.uploaded = entry.published }
-                    } else {
-                        let model = entry.results.first(where: { $0.kind == .providerOutput })?.model ?? capture.plan.effectiveModel
-                        let info = AudioRecordingInfo(id: capture.id, createdAt: capture.startedAt,
-                            providerRawValue: TranscriptionProviderType(libraryModelID: model)?.rawValue ?? model,
-                            providerDisplayName: TranscriptionProviderType.displayName(libraryModelID: model),
-                            deviceName: capture.source, source: "unified/" + capture.source, durationMilliseconds: nil,
-                            byteCount: Int(byteCount), sha256: sha, fileType: .caf)
-                        let recording = try AudioRecording(info: info, uploaded: entry.published)
-                        context.insert(recording)
-                        recordings[capture.id] = recording
-                    }
-                }
-                let results = entry.results.filter { $0.kind != .failure && !$0.text.isEmpty }
-                if results.isEmpty, entry.results.contains(where: { $0.kind != .failure }),
-                   let recording = recordings[capture.id], !recording.isHidden {
-                    recording.isHidden = true
-                }
-                let resultIDs = Set(results.map(\.id))
-                let texts = Set(results.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
-                var hiddenTexts = Set<String>()
-                var unfilteredTexts: [String: String] = [:]
-                for (_, existing) in byCapture[capture.id] ?? [] where !resultIDs.contains(existing.id) {
-                    let text = existing.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard texts.contains(text) else { continue }
-                    if existing.isHidden { hiddenTexts.insert(text) }
-                    if let unfiltered = existing.unfilteredText { unfilteredTexts[text] = unfiltered }
-                    context.delete(existing)
-                    byID.removeValue(forKey: existing.id)
-                }
-                for result in results {
-                    let trimmed = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let hidden = hiddenTexts.contains(trimmed)
-                    let unfiltered = unfilteredTexts[trimmed]
-                    if let existing = byID[result.id] {
-                        guard existing.text.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed,
-                              existing.audioRecordingID == capture.id else { throw AudioArchiveError.conflictingRecording }
-                        if hidden { existing.isHidden = true }
-                        if let unfiltered, existing.unfilteredText == nil { existing.unfilteredText = unfiltered }
-                        if existing.text != result.text { existing.text = result.text }
-                        continue
-                    }
-                    let row = HistoryEntry(id: result.id, text: result.text, createdAt: result.createdAt,
-                        providerDisplayName: TranscriptionProviderType.displayName(libraryModelID: result.model),
-                        deviceName: capture.source, audioRecordingID: capture.id)
-                    row.isHidden = hidden
-                    row.unfilteredText = unfiltered
-                    context.insert(row)
-                    byID[row.id] = row
+            var rowsByCapture: [UUID: [HistoryEntry]] = [:]
+            var rowsByID: [UUID: HistoryEntry] = [:]
+            for row in try rows(linkedTo: captureIDs) + rows(withIDs: resultIDs) where rowsByID[row.id] == nil {
+                rowsByID[row.id] = row
+                if let capture = row.audioRecordingID { rowsByCapture[capture, default: []].append(row) }
+            }
+            var recordings = Dictionary(try self.recordings(withIDs: captureIDs).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for update in updates {
+                do {
+                    try project(update, rows: rowsByCapture[update.captureID] ?? [], rowsByID: &rowsByID,
+                                recordings: &recordings, report: &report)
+                    report.appliedCaptures += 1
+                } catch AudioArchiveError.conflictingRecording {
+                    report.conflicts.append(update.captureID)
                 }
             }
+            if let cursor { try store(cursor) }
             try Task.checkCancellation()
+            guard lease.isActive else { throw LibraryAgentError.accountChanged }
+            if context.hasChanges { try context.save() }
+            return report
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private func project(_ update: SharedCaptureUpdate, rows existing: [HistoryEntry], rowsByID: inout [UUID: HistoryEntry],
+                         recordings: inout [UUID: AudioRecording], report: inout SharedProjectionReport) throws {
+        let captureID = update.captureID
+        let recording = recordings[captureID]
+        let recordedSource = recording?.info.map { $0.source.hasPrefix("unified/") ? String($0.source.dropFirst(8)) : $0.source }
+        let source = update.capture?.source ?? recordedSource
+        let selection = SharedDictation.select(update.results, source: source)
+        let audio = update.capture?.audio
+        try Self.validate(update, selection: selection, recording: recording, rowsByID: rowsByID)
+        let captureHidden = recording?.isHidden == true || (!existing.isEmpty && existing.allSatisfy(\.isHidden))
+        if let capture = update.capture, let audio {
+            if let recording {
+                if audio.confirmed, !recording.uploaded { recording.uploaded = true }
+            } else {
+                let info = AudioRecordingInfo(id: captureID, createdAt: capture.startedAt,
+                    providerRawValue: TranscriptionProviderType(libraryModelID: capture.model)?.rawValue ?? capture.model,
+                    providerDisplayName: TranscriptionProviderType.displayName(libraryModelID: capture.model),
+                    deviceName: capture.source, source: "unified/" + capture.source, durationMilliseconds: nil,
+                    byteCount: Int(audio.byteCount), sha256: audio.sha256, fileType: .caf)
+                let created = try AudioRecording(info: info, uploaded: audio.confirmed)
+                created.isHidden = captureHidden
+                context.insert(created)
+                recordings[captureID] = created
+            }
+        }
+        let speech = update.results.filter { !$0.failed }
+        if update.complete, !speech.isEmpty, speech.allSatisfy({ $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+           let recording = recordings[captureID], !recording.isHidden {
+            recording.isHidden = true
+        }
+        let selected = Set(selection.rows.map(\.id))
+        let known = Set(update.results.map(\.id))
+        for row in existing where known.contains(row.id) && !selected.contains(row.id) && !selection.withheld.contains(row.id) {
+            context.delete(row)
+            rowsByID.removeValue(forKey: row.id)
+        }
+        var placeholders: [String: HistoryEntry] = [:]
+        for row in existing where !row.isShared && !known.contains(row.id) {
+            placeholders[row.text.trimmingCharacters(in: .whitespacesAndNewlines)] = row
+        }
+        for result in selection.rows {
+            let unfiltered = selection.unfilteredText[result.id]
+            if let row = rowsByID[result.id] {
+                if row.text != result.text { row.text = result.text }
+                if !row.isShared { row.isShared = true }
+                if row.unfilteredText == nil, let unfiltered { row.unfilteredText = unfiltered }
+                if row.deviceName.isEmpty, let source { row.deviceName = source }
+                continue
+            }
+            let placeholder = placeholders.removeValue(forKey: result.text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let row = HistoryEntry(id: result.id, text: result.text, createdAt: result.createdAt,
+                providerDisplayName: TranscriptionProviderType.displayName(libraryModelID: result.model),
+                deviceName: source ?? "", audioRecordingID: captureID)
+            row.isShared = true
+            row.isHidden = placeholder?.isHidden ?? (captureHidden && result.role != .retranscription)
+            row.unfilteredText = unfiltered ?? placeholder?.unfilteredText
+            if let placeholder {
+                context.delete(placeholder)
+                rowsByID.removeValue(forKey: placeholder.id)
+            }
+            context.insert(row)
+            rowsByID[row.id] = row
+            report.insertedRows += 1
+        }
+    }
+
+    private static func validate(_ update: SharedCaptureUpdate, selection: SharedDictation.Selection, recording: AudioRecording?,
+                                 rowsByID: [UUID: HistoryEntry]) throws {
+        for result in update.results {
+            guard result.captureID == update.captureID else { throw AudioArchiveError.conflictingRecording }
+            if let row = rowsByID[result.id], row.audioRecordingID != update.captureID { throw AudioArchiveError.conflictingRecording }
+        }
+        for result in selection.rows {
+            guard let row = rowsByID[result.id] else { continue }
+            guard row.text.trimmingCharacters(in: .whitespacesAndNewlines) == result.text.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                throw AudioArchiveError.conflictingRecording
+            }
+        }
+        guard let audio = update.capture?.audio else { return }
+        guard audio.byteCount > 0, audio.byteCount <= Int64(Int.max), audio.sha256.count == 64 else { throw AudioArchiveError.conflictingRecording }
+        if let recording {
+            guard let info = recording.info, info.source.hasPrefix("unified/"),
+                  info.sha256 == audio.sha256, Int64(info.byteCount) == audio.byteCount else { throw AudioArchiveError.conflictingRecording }
+        }
+    }
+
+    func hide(captureIDs: Set<UUID>, entryIDs: Set<UUID>, lease: AccountPartitionLease) throws {
+        try Task.checkCancellation()
+        guard lease.isActive else { throw LibraryAgentError.accountChanged }
+        do {
+            for row in try rows(linkedTo: captureIDs) + rows(withIDs: entryIDs) where !row.isHidden { row.isHidden = true }
+            for recording in try recordings(withIDs: captureIDs) where !recording.isHidden { recording.isHidden = true }
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             if context.hasChanges { try context.save() }
         } catch {
             context.rollback()
             throw error
+        }
+    }
+
+    func hideAll(lease: AccountPartitionLease) throws {
+        try Task.checkCancellation()
+        guard lease.isActive else { throw LibraryAgentError.accountChanged }
+        do {
+            let unified = Set(try context.fetch(FetchDescriptor<AudioRecording>()).filter(\.isUnified).map { recording in
+                if !recording.isHidden { recording.isHidden = true }
+                return recording.id
+            })
+            for row in try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden }))
+            where row.isShared || row.audioRecordingID.map(unified.contains) == true {
+                row.isHidden = true
+            }
+            guard lease.isActive else { throw LibraryAgentError.accountChanged }
+            if context.hasChanges { try context.save() }
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private func rows(linkedTo ids: Set<UUID>) throws -> [HistoryEntry] {
+        try Self.chunks(ids).flatMap { chunk in
+            try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { entry in
+                entry.audioRecordingID.flatMap { chunk.contains($0) } ?? false
+            }))
+        }
+    }
+
+    private func rows(withIDs ids: Set<UUID>) throws -> [HistoryEntry] {
+        try Self.chunks(ids).flatMap { chunk in
+            try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { chunk.contains($0.id) }))
+        }
+    }
+
+    private func recordings(withIDs ids: Set<UUID>) throws -> [AudioRecording] {
+        try Self.chunks(ids).flatMap { chunk in
+            try context.fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { chunk.contains($0.id) }))
+        }
+    }
+
+    private nonisolated static func chunks(_ ids: Set<UUID>) -> [[UUID]] {
+        let sorted = Array(ids)
+        return stride(from: 0, to: sorted.count, by: 256).map { Array(sorted[$0..<min($0 + 256, sorted.count)]) }
+    }
+
+    private func storedCursor() throws -> LibraryProjectionCursor? {
+        var query = FetchDescriptor<LibraryProjectionCursor>()
+        query.fetchLimit = 1
+        return try context.fetch(query).first
+    }
+
+    private func store(_ cursor: DictationCatalogCursor) throws {
+        let data = try JSONEncoder().encode(cursor)
+        if let stored = try storedCursor() {
+            if stored.cursor != data { stored.cursor = data }
+        } else {
+            context.insert(LibraryProjectionCursor(cursor: data))
         }
     }
 }

@@ -123,42 +123,66 @@ account-bound SwiftData read models, with audio fetched only on request. See
 
 ## Receiving
 
-`DictationLibraryReceiver` is the one receive path. `MumlaDataStore` creates one
-per account partition with its lease. A pass refreshes the archive replica,
-publishes archive-side results, asks `DictationArchive.changes(since:)` for the
-captures changed after its cursor and applies only those to
-`SharedHistoryProjection`. The receiver keeps the merged catalog (replica plus
-this device's producer entries) in memory and hands the main actor a new sorted
-list only when it changed, so an empty delta costs a replica fetch and no main-
-actor work. Producer entries are re-read only after a local change signal or a
-complete response.
+`SharedHistoryProjection` is the only writer of shared rows. It takes
+`SharedCaptureUpdate` values built by `SharedDictation` from archive entries,
+unpaired results, this device's unpublished entries or recent App Group
+copies, and upserts them in keyed batches of 200 captures: chunked ID
+predicates, every update validated before any change, and a conflicting capture
+isolated from the rest of its batch. Rows it owns carry `HistoryEntry.isShared`;
+that flag, or a link to a `unified/` recording, is the one classification the
+legacy outboxes, seeding, export and reconciliation skip. It never creates a
+recording without the capture's original metadata, and a recording becomes
+`uploaded` only from a published entry.
 
-Passes run off the main actor one at a time; requests during a pass share one
-follow-up pass. CKSyncEngine's `didFetchChanges`, app activation, each
-publication outcome that published something and Transcribe Again request a
-pass. While Transcripts is visible,
-the existing one-second fallback cadence requests one too. Agent requests and
-combined exports await a pass before reading.
+Selection is explicit: a result's `delivery` is `selected`, `unfiltered` or
+`retranscription`. An `unfiltered` parent folds into its child's
+`unfilteredText`, in either arrival order; results with the same text stay
+separate rows. Unmarked results show as before, except that an unmarked pair
+from RemoteCoder is read as a voice pair and unmarked results whose capture
+source is still unknown wait for the capture. A capture is hidden when its
+recording is, or when all its rows are; later results inherit that, except
+Transcribe Again.
 
-The cursor is a catalog generation and revision, stored as
-`dictation-library-cursor.json` beside the partition's
-`TranscriptionHistory.store` and bound to that store's creation date. A launch
-therefore projects only what changed since the last pass, plus this device's
-captures that are not yet fully published. A recreated or
-in-memory store ignores the cursor and projects everything. A rebuilt replica
-catalog has a new generation and answers `isComplete`, which replaces the
-receiver's catalog and re-projects every capture. The cursor holds no user
-content and is rebuildable; the projection's per-row checks keep a repeated
-application harmless.
+`DictationLibraryReceiver` runs one pass at a time per account partition, and
+requests during a pass share one follow-up. A local pass projects the archive
+catalog's changes since the cursor plus, after a local change signal, the
+producer's unpublished entries. A full pass adds `DictationArchive.refresh`,
+projecting each fetched page as it lands, then publishes archive-side results.
+The cursor is a `LibraryProjectionCursor` row inside the partition's own
+store, so a recreated store rebuilds everything and a launch costs only what
+changed. Nothing is mirrored in memory and no pass scans the whole catalog;
+agent requests and exports read the catalog on demand.
 
-Decision summary: the goal is automatic, near-instant receipt that stays cheap
-while idle and keeps catalog work off the main actor. Re-reading and diffing the
-whole replica on every refresh, as before, made each tick proportional to
-library size on the main actor. SpeechKit has no change notification, so the
-CKSyncEngine fetch signal and the visible cadence remain the triggers. The
-first pass after each launch still reads the complete catalog to rebuild the
-in-memory merge; that cost grows with the library and is the first thing to
-revisit if launches slow down.
+While Transcripts is visible the receiver polls on `VisibleRefreshSchedule`,
+1 s after a change and backing off to 60 s, beside the legacy zone fetch every
+60 s. `LibraryActivity` turns receiver events into the navigation subtitle only
+when someone is waiting for at least a second or captures are arriving:
+progress with a running capture count, the failure's own message with the
+last success and automatic retry, then "Up to date" for two seconds.
+
+## Recent dictations on iPhone
+
+SpeechKit's recent cache in App Group `group.emileberhard.dictations` lets
+RemoteCoder hand its latest dictations to Mumla on the same iPhone before
+CloudKit has them. `RecentDictationFeed` reads it on each `recentEvents()`
+signal for the confirmed account and applies it through the projection, so the
+text appears at once and its row gains audio when the capture's copy lands. Listen
+and Export copy an original into a private temporary folder that keeps at most
+eight copies for an hour. The cache is empty while dictation sharing is off,
+and `setSharesDictations(false)` purges it. The App Group and its environment
+come from the Info.plist (`DictationRecentAppGroup`, `MumlaCloudKitEnvironment`);
+`sign-bundles check` verifies the signed app holds that group.
+
+`scripts/iphone-iteration --isolated` (`just install-iphone-isolated`) builds a
+Debug app pinned to Development CloudKit. That build keeps its data in
+`WisprClone-IsolatedDevelopment` folders and a separate defaults suite, uses no
+iCloud key-value store or access service, skips onboarding and ignores keyboard
+IPC, so it never reads, migrates or uploads the installed app's data. Its
+`mumla://debug/recent-handoff?capture=<id>` hook waits for that capture's row,
+records when it was projected and shown (from the hook and from process
+launch), copies it, saves a screenshot, verifies the audio's digest and writes
+a receipt under `Documents/RecentHandoff`. Replace the build with an ordinary
+one afterwards.
 
 ## Publication lifetime and diagnostics
 
@@ -188,7 +212,9 @@ that capture pending while a healthy capture publishes. These checks run inside
 the probe's existing signature, absent-profile and temporary-directory isolation;
 cleanup targets only its synthetic Development records. The probe also
 receives through a fresh partition, deletes the projected recording and proves
-a second receiver resumes from the persisted cursor without re-projecting it.
+a second receiver resumes from the persisted cursor without re-projecting it,
+and publishes a result before its capture is sealed to prove it shows as text
+first and pairs with its audio once the capture arrives.
 Signed `--dictation-library list|search|audio` commands run before normal app
 initialization and return JSON with account, freshness and errors. They read
 through a separate temporary archive reader and never open a producer spool.

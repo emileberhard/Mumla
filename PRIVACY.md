@@ -142,7 +142,12 @@ iCloud library, such as RemoteCoder and AgenTTY, can save their dictations to
 it and use your shared dictation settings and dictionary; their own privacy
 policies describe them. **Sync Dictations Between Apps**, on by default, also
 saves Mumla's dictations and their recordings to that shared library, where
-those apps can read them; turn it off to keep new dictations out of it. To delete everything, delete Mumla's transcripts in
+those apps can read them; turn it off to keep new dictations out of it.
+On iPhone, while it is on, RemoteCoder also leaves the text and recordings of
+its latest dictations in a container shared only with Mumla on that iPhone, so
+they appear in Mumla before iCloud delivers them; turning it off empties that
+container. When you play or export one of them, Mumla copies the recording to
+a private temporary folder, keeping at most eight copies for an hour. To delete everything, delete Mumla's transcripts in
 Transcripts, remove its data from iCloud in your device's iCloud storage settings
 and delete the app.
 

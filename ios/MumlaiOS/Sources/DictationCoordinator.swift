@@ -445,7 +445,7 @@ final class DictationCoordinator {
             presentedSheet = nil
             return
         }
-        guard DictationBridge.isStartSessionURL(url) else { return }
+        guard !CloudKitEnvironment.isIsolated, DictationBridge.isStartSessionURL(url) else { return }
         CrashReporting.breadcrumb(
             "Keyboard launch URL handled",
             category: "lifecycle",
@@ -890,7 +890,7 @@ final class DictationCoordinator {
     // MARK: - Transcription
 
     private func transcribe(wavData: Data, recordingID: UUID) async throws -> AccessTranscript {
-        let plan = dataStore.library?.plan(for: recordingID)
+        let plan = await dataStore.library?.plan(for: recordingID)
         if plan != nil { try await dataStore.library?.validateProviderCapture(recordingID) }
         let transcript = try await transcriber.transcribe(
             wav: wavData,
@@ -1099,7 +1099,7 @@ final class DictationCoordinator {
                 var voices = result?.voices
                 var unfilteredText = result?.unfilteredText
                 if let realtimeText = result?.text, !realtimeText.isEmpty {
-                    if let library = dataStore.library, library.plan(for: recordingID) != nil {
+                    if let library = dataStore.library, await library.plan(for: recordingID) != nil {
                         try await library.recordProviderOutput(realtimeText, captureID: recordingID, model: TranscriptionProviderType.dictation.libraryModelID)
                     }
                     text = realtimeText

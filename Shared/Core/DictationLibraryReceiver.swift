@@ -1,90 +1,143 @@
 import DictationLibrary
 import Foundation
 
+nonisolated enum LibraryReceiveEvent: Equatable, Sendable {
+    case checking
+    case received(captures: Int)
+    case completed(changed: Bool)
+    case failed(LibraryFailure)
+}
+
+nonisolated struct LibraryFailure: Equatable, Sendable {
+    let message: String
+    let metadata: [String: String]
+
+    init(_ error: any Error) {
+        message = error.localizedDescription
+        metadata = DiagnosticError(error).metadata
+    }
+}
+
 actor DictationLibraryReceiver {
-    private struct SavedCursor: Codable {
-        let cursor: DictationCatalogCursor
-        let storeCreatedAt: Date
+    private enum Pass: Int, Comparable {
+        case local, full
+        static func < (lhs: Pass, rhs: Pass) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
+    private struct Waiter {
+        let pass: Pass
+        let continuation: AsyncThrowingStream<Void, any Error>.Continuation
     }
 
     private let archive: DictationArchive
     private let store: DictationLibraryStore
     private let projection: SharedHistoryProjection
     private let lease: AccountPartitionLease
-    private let onEntries: @MainActor @Sendable ([DictationArchiveEntry]) -> Void
+    private let onEvent: @MainActor @Sendable (LibraryReceiveEvent) -> Void
     private let onFailure: @Sendable (any Error) -> Void
-    private var mirror: [UUID: DictationArchiveEntry] = [:]
-    private var cursor: DictationCatalogCursor?
-    private var savedCursor: DictationCatalogCursor?
     private var localChanges = 1
     private var localChangesRead = 0
-    private var receiving = false
-    private var receiveAgain = false
-    private var waiters: [AsyncThrowingStream<Void, any Error>.Continuation] = []
+    private var running: Pass?
+    private var pending: Pass?
+    private var waiters: [Waiter] = []
     private var reportedFailure: [String: String]?
+    private var received = Set<UUID>()
+    private var lastPassChanged = false
 
     init(archive: DictationArchive, store: DictationLibraryStore, projection: SharedHistoryProjection, lease: AccountPartitionLease,
-         onEntries: @escaping @MainActor @Sendable ([DictationArchiveEntry]) -> Void,
+         onEvent: @escaping @MainActor @Sendable (LibraryReceiveEvent) -> Void = { _ in },
          onFailure: @escaping @Sendable (any Error) -> Void) {
         self.archive = archive
         self.store = store
         self.projection = projection
         self.lease = lease
-        self.onEntries = onEntries
+        self.onEvent = onEvent
         self.onFailure = onFailure
     }
 
     nonisolated func scheduleReceive() {
-        Task { _ = await request() }
+        Task { _ = await request(.full) }
+    }
+
+    nonisolated func scheduleLocal() {
+        Task { _ = await request(.local) }
     }
 
     nonisolated func localCapturesChanged() {
-        Task { _ = await requestIncludingLocalCaptures() }
+        Task {
+            await markLocalChanges()
+            _ = await request(.local)
+        }
     }
 
-    func receive() async throws {
-        try await request().value
+    @discardableResult
+    func receive() async throws -> Bool {
+        try await request(.full).value
+        return lastPassChanged
     }
 
-    func requestIncludingLocalCaptures() -> Task<Void, any Error> {
-        localChanges += 1
-        return request()
+    func receiveLocal() async throws {
+        try await request(.local).value
     }
 
-    func request() -> Task<Void, any Error> {
-        let (completion, waiter) = AsyncThrowingStream<Void, any Error>.makeStream()
-        waiters.append(waiter)
-        if receiving {
-            receiveAgain = true
+    private func markLocalChanges() { localChanges += 1 }
+
+    private func request(_ pass: Pass) -> Task<Void, any Error> {
+        let (completion, continuation) = AsyncThrowingStream<Void, any Error>.makeStream()
+        waiters.append(Waiter(pass: pass, continuation: continuation))
+        if running != nil {
+            pending = max(pending ?? pass, pass)
         } else {
-            receiving = true
-            Task { await drain() }
+            running = pass
+            Task { await drain(pass) }
         }
         return Task { for try await _ in completion {} }
     }
 
-    private func drain() async {
-        repeat {
-            receiveAgain = false
-            let served = waiters
-            waiters = []
+    private func drain(_ first: Pass) async {
+        var pass = first
+        while true {
+            running = pass
+            let served = waiters.filter { $0.pass <= pass }
+            waiters.removeAll { $0.pass <= pass }
             do {
-                try await pass()
-                for waiter in served { waiter.finish() }
+                try await perform(pass)
+                for waiter in served { waiter.continuation.finish() }
             } catch {
-                for waiter in served { waiter.finish(throwing: error) }
+                for waiter in served { waiter.continuation.finish(throwing: error) }
             }
-        } while receiveAgain
-        receiving = false
+            if let next = pending ?? waiters.map(\.pass).max() {
+                pending = nil
+                pass = next
+            } else {
+                running = nil
+                return
+            }
+        }
     }
 
-    private func pass() async throws {
+    private func perform(_ pass: Pass) async throws {
         do {
-            try await receiveChanges()
+            let session = try activeSession()
+            var changed = try await projectDisk(session: session)
+            if pass == .full {
+                await onEvent(.checking)
+                received = []
+                let report = try await archive.refresh { [weak self] ids in
+                    try await self?.pageReceived(ids, session: session)
+                }
+                try activeSession(session)
+                changed = try await projectDisk(session: session) || changed || !received.isEmpty
+                if !report.problems.isEmpty { onFailure(LibraryReceiveProblems(count: report.problems.count)) }
+                try await archive.publishPendingResults(session: session)
+                lastPassChanged = changed
+                await onEvent(.completed(changed: changed))
+            }
             reportedFailure = nil
         } catch {
             guard lease.isActive, !(error is CancellationError), (error as? LibraryAgentError) != .accountChanged,
                   (error as? DictationLibraryError) != .accountChanged else { throw error }
+            if pass == .full { await onEvent(.failed(LibraryFailure(error))) }
             let failure = DiagnosticError(error).metadata
             if failure != reportedFailure {
                 reportedFailure = failure
@@ -94,52 +147,46 @@ actor DictationLibraryReceiver {
         }
     }
 
-    private func receiveChanges() async throws {
-        let session = try activeSession()
-        try await archive.refresh()
-        try await archive.publishPendingResults(session: session)
-        let loaded = cursor != nil
-        let remote: DictationCatalogChanges
-        let projected: [DictationArchiveEntry]
-        let resumed: Bool
-        if let cursor {
-            remote = try await archive.changes(since: cursor)
-            projected = remote.entries
-            resumed = false
-        } else {
-            remote = try await archive.changes(since: nil)
-            savedCursor = loadSavedCursor()
-            projected = if let savedCursor { try await archive.changes(since: savedCursor).entries } else { remote.entries }
-            resumed = savedCursor != nil
-        }
+    private func pageReceived(_ ids: Set<UUID>, session: DictationAccountSession) async throws {
+        try activeSession(session)
+        received.formUnion(ids)
+        _ = try await projectCatalog(session: session)
+        await onEvent(.received(captures: received.count))
+    }
+
+    private func projectDisk(session: DictationAccountSession) async throws -> Bool {
+        var changed = try await projectCatalog(session: session)
         let localSeen = localChanges
-        let readsLocal = remote.isComplete || localSeen != localChangesRead
-        guard readsLocal || !remote.entries.isEmpty else { return }
-        let local = readsLocal ? try await store.entries() : []
+        if localSeen != localChangesRead {
+            let unpublished = try await store.unpublishedEntries()
+            try activeSession(session)
+            for start in stride(from: 0, to: unpublished.count, by: SharedHistoryProjection.batchLimit) {
+                let batch = unpublished[start..<min(start + SharedHistoryProjection.batchLimit, unpublished.count)]
+                let report = try await projection.apply(batch.map(SharedDictation.update), lease: lease)
+                changed = changed || report.insertedRows > 0
+                try activeSession(session)
+            }
+            localChangesRead = localSeen
+        }
+        return changed
+    }
+
+    private func projectCatalog(session: DictationAccountSession) async throws -> Bool {
+        let cursor = try await projection.cursor()
+        let projection = projection
+        let lease = lease
+        let inserted = Counter()
+        let next = try await archive.projectChanges(since: cursor, session: session) { entries, unpaired in
+            guard lease.isActive else { throw LibraryAgentError.accountChanged }
+            let updates = SharedDictation.updates(entries: entries, unpaired: unpaired)
+            for start in stride(from: 0, to: updates.count, by: SharedHistoryProjection.batchLimit) {
+                let report = try await projection.apply(Array(updates[start..<min(start + SharedHistoryProjection.batchLimit, updates.count)]), lease: lease)
+                await inserted.add(report.insertedRows + report.appliedCaptures)
+            }
+        }
         try activeSession(session)
-        var next = remote.isComplete ? [:] : mirror
-        for entry in remote.entries {
-            next[entry.id] = try next[entry.id].map { try Self.merge(local: $0, remote: entry) } ?? entry
-        }
-        for entry in local {
-            next[entry.id] = try next[entry.id].map { try Self.merge(local: entry, remote: $0) } ?? entry
-        }
-        let localChanged = local.filter { resumed ? !$0.published : next[$0.id] != mirror[$0.id] }.map(\.id)
-        let changedIDs = Set(projected.map(\.id)).union(localChanged)
-        let changed = changedIDs.compactMap { next[$0] }
-        if !changed.isEmpty { try await projection.apply(changed, lease: lease) }
-        if remote.cursor != savedCursor {
-            saveCursor(remote.cursor)
-            savedCursor = remote.cursor
-        }
-        let mirrorChanged = !loaded || remote.isComplete || changedIDs.contains { next[$0] != mirror[$0] }
-        mirror = next
-        cursor = remote.cursor
-        localChangesRead = localSeen
-        guard mirrorChanged else { return }
-        let entries = next.values.sorted { $0.capture.startedAt > $1.capture.startedAt }
-        try activeSession(session)
-        await onEntries(entries)
+        if next != cursor { try await projection.apply([], cursor: next, lease: lease) }
+        return await inserted.value > 0
     }
 
     private func activeSession() throws -> DictationAccountSession {
@@ -153,28 +200,6 @@ actor DictationLibraryReceiver {
         guard try activeSession() == expected else { throw DictationLibraryError.accountChanged }
     }
 
-    private var cursorURL: URL? {
-        projection.storeURL?.deletingLastPathComponent().appending(path: "dictation-library-cursor.json")
-    }
-
-    private var storeCreatedAt: Date? {
-        guard let url = projection.storeURL else { return nil }
-        return (try? FileManager.default.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
-    }
-
-    private func loadSavedCursor() -> DictationCatalogCursor? {
-        guard let cursorURL, let storeCreatedAt, let data = try? Data(contentsOf: cursorURL),
-              let saved = try? JSONDecoder().decode(SavedCursor.self, from: data),
-              saved.storeCreatedAt == storeCreatedAt else { return nil }
-        return saved.cursor
-    }
-
-    private func saveCursor(_ cursor: DictationCatalogCursor) {
-        guard let cursorURL, let storeCreatedAt else { return }
-        do { try JSONEncoder().encode(SavedCursor(cursor: cursor, storeCreatedAt: storeCreatedAt)).write(to: cursorURL, options: .atomic) }
-        catch { onFailure(error) }
-    }
-
     nonisolated static func merge(local: DictationArchiveEntry, remote: DictationArchiveEntry) throws -> DictationArchiveEntry {
         guard local.id == remote.id else { throw DictationLibraryError.contentConflict(local.id.uuidString) }
         var results = Dictionary(uniqueKeysWithValues: remote.results.map { ($0.id, $0) })
@@ -185,4 +210,13 @@ actor DictationLibraryReceiver {
         return DictationArchiveEntry(capture: local.capture, results: results.values.sorted { $0.createdAt < $1.createdAt },
             originalURL: local.originalURL ?? remote.originalURL, published: local.published || remote.published)
     }
+}
+
+nonisolated struct LibraryReceiveProblems: Error, Equatable, Sendable {
+    let count: Int
+}
+
+private actor Counter {
+    private(set) var value = 0
+    func add(_ amount: Int) { value += amount }
 }

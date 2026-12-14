@@ -211,11 +211,12 @@ container `iCloud.emileberhard.WisprClone`.
   time, each changing only its own field of the latest profile.
 - SpeechKit owns publication retries and recovery, and only
   `DictationLibraryReceiver` receives. The iOS library holds background time
-  through sealing, results and publication ([design](docs/design/unified-dictation.md)).
-- `SharedHistoryProjection` materializes shared result IDs and original
-  metadata into the account's SwiftData read models with no cloud outboxes and
-  no audio downloads. `HistoryEntry.isHidden` keeps this device's Delete or
-  Clear intent while the central archive and originals stay intact.
+  through sealing, results and publication.
+- Only `SharedHistoryProjection` writes shared rows (`isShared`): no outboxes,
+  audio downloads or invented recordings; its cursor is in the same store.
+  `isHidden` keeps this device's Delete or Clear intent. iOS projects
+  RemoteCoder's App Group copies first. `--isolated` builds touch no
+  Production data or keyboard IPC.
 - The verified CloudKit identity selects the whole `Accounts/<SHA256>`
   partition of SwiftData, audio, outboxes and sync tokens. Account transitions
   invalidate its lease and replace the scene container. Unconfirmed and older

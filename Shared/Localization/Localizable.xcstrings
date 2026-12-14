@@ -34,6 +34,26 @@
         }
       }
     },
+    "%@ · Retrying automatically" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Försöker igen automatiskt"
+          }
+        }
+      }
+    },
+    "%@ · Updated %@ · Retrying automatically" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Uppdaterat %@ · Försöker igen automatiskt"
+          }
+        }
+      }
+    },
     "%@%@" : {
       "localizations" : {
         "en" : {
@@ -619,6 +639,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kontrollera full åtkomst"
+          }
+        }
+      }
+    },
+    "Checking account" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontrollerar kontot"
+          }
+        }
+      }
+    },
+    "Checking iCloud" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontrollerar iCloud"
           }
         }
       }
@@ -1884,6 +1924,56 @@
         }
       }
     },
+    "Receiving from iCloud" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tar emot från iCloud"
+          }
+        }
+      }
+    },
+    "Receiving from iCloud · %lld so far" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Receiving from iCloud · %lld so far"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Receiving from iCloud · %lld so far"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Tar emot från iCloud · %lld hittills"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Tar emot från iCloud · %lld hittills"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Recording" : {
       "localizations" : {
         "sv" : {
@@ -2037,6 +2127,46 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "Återställningen är ofullständig: %lld originalinspelningar är inte tillgängliga."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Restoration is incomplete: %lld transcripts are still waiting for their recordings." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Restoration is incomplete: %lld transcript is still waiting for its recording."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Restoration is incomplete: %lld transcripts are still waiting for their recordings."
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Återställningen är ofullständig: %lld transkription väntar fortfarande på sin inspelning."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Återställningen är ofullständig: %lld transkriptioner väntar fortfarande på sina inspelningar."
                 }
               }
             }
@@ -2534,6 +2664,46 @@
         }
       }
     },
+    "The archive is incomplete: %lld transcripts are still waiting for their recordings. The last complete backup is kept." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The archive is incomplete: %lld transcript is still waiting for its recording. The last complete backup is kept."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The archive is incomplete: %lld transcripts are still waiting for their recordings. The last complete backup is kept."
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Arkivet är ofullständigt: %lld transkription väntar fortfarande på sin inspelning. Den senaste fullständiga säkerhetskopian behålls."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Arkivet är ofullständigt: %lld transkriptioner väntar fortfarande på sina inspelningar. Den senaste fullständiga säkerhetskopian behålls."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "The built-in microphone is not available for recording." : {
       "localizations" : {
         "sv" : {
@@ -2854,6 +3024,16 @@
         }
       }
     },
+    "Up to date" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uppdaterat"
+          }
+        }
+      }
+    },
     "Version" : {
       "localizations" : {
         "sv" : {
@@ -2870,6 +3050,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Röster"
+          }
+        }
+      }
+    },
+    "Waiting for Audio" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Väntar på ljud"
           }
         }
       }
@@ -3020,6 +3210,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iCloud är inte tillgängligt"
+          }
+        }
+      }
+    },
+    "iCloud check failed" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontrollen av iCloud misslyckades"
           }
         }
       }

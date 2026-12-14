@@ -18,8 +18,13 @@ final class CloudPreferenceStore {
     private var observer: (any NSObjectProtocol)?
 
     init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        self.cloudStore = Self.makeCloudStoreIfAvailable()
+        if CloudKitEnvironment.isIsolated {
+            self.defaults = UserDefaults(suiteName: CloudKitEnvironment.directoryName("SharedPreferences")) ?? defaults
+            self.cloudStore = nil
+        } else {
+            self.defaults = defaults
+            self.cloudStore = Self.makeCloudStoreIfAvailable()
+        }
     }
 
     isolated deinit {

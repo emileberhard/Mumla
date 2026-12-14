@@ -6,134 +6,208 @@ import Testing
 @Suite("Shared dictations in normal History")
 @MainActor
 struct SharedHistoryProjectionTests {
-    @Test func remoteResultAppearsInHistoryWithAudioWithoutCloudOutboxAndSurvivesRestart() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
-        let entry = try fixture()
-        let result = try #require(entry.results.first)
-        let local = HistoryEntry(text: result.text + " ", providerDisplayName: "Provider", deviceName: "Device", audioRecordingID: entry.id)
-        local.unfilteredText = "Synthetic everyone"
-        store.container.mainContext.insert(local)
-        try store.container.mainContext.save()
-        let projection = SharedHistoryProjection(container: store.container)
-        let lease = AccountPartitionLease(ownerID: "synthetic")
-        try await projection.apply([entry], lease: lease)
-        try await projection.insert(result, deviceName: "Device", unfilteredText: nil, lease: lease)
-        try await projection.apply([entry], lease: lease)
-        let reader = ModelContext(store.container)
+    private let lease = AccountPartitionLease(ownerID: "synthetic")
+
+    @Test func remoteResultAppearsWithAudioWithoutCloudOutboxAndSurvivesRestart() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let capture = UUID()
+        let selected = Self.result(capture, "Synthetic shared history", role: .selected)
+        let update = Self.update(capture, results: [selected], audio: Self.audio(confirmed: true))
+        try await fixture.projection.apply([update], lease: lease)
+        try await SharedHistoryProjection(container: fixture.store.container).apply([update], lease: lease)
+        let reader = ModelContext(fixture.store.container)
         let history = try reader.fetch(FetchDescriptor<HistoryEntry>())
-        #expect(history.map(\.id) == [result.id])
-        #expect(try store.container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).map(\.id) == [result.id])
-        #expect(history.first?.text == result.text)
-        #expect(history.first?.audioRecordingID == entry.id)
-        #expect(history.first?.unfilteredText == "Synthetic everyone")
+        #expect(history.map(\.id) == [selected.id])
+        #expect(history.first?.isShared == true)
+        #expect(history.first?.deviceName == "RemoteCoder")
         let audio = try #require(reader.fetch(FetchDescriptor<AudioRecording>()).first)
+        #expect(audio.id == capture)
         #expect(audio.info?.source == "unified/RemoteCoder")
-        #expect(audio.info?.sha256 == entry.capture.originalSHA256)
         #expect(audio.info?.fileType == .caf)
+        #expect(audio.uploaded)
         #expect(try reader.fetchCount(FetchDescriptor<HistorySyncChange>()) == 0)
         #expect(try reader.fetchCount(FetchDescriptor<AudioSyncChange>()) == 0)
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("AudioArchive/" + entry.id.uuidString + ".caf").path))
-        let restarted = SharedHistoryProjection(container: store.container)
-        try await restarted.apply([entry], lease: lease)
-        #expect(try ModelContext(store.container).fetchCount(FetchDescriptor<HistoryEntry>()) == 1)
     }
 
-    @Test func everyonesWordsReachARowTheRefreshProjectedFirst() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
-        let entry = try fixture()
-        let result = try #require(entry.results.first)
-        let lease = AccountPartitionLease(ownerID: "synthetic")
-        let projection = SharedHistoryProjection(container: store.container)
-        try await projection.apply([entry], lease: lease)
-        try await projection.insert(result, deviceName: entry.capture.source, unfilteredText: "Synthetic everyone", lease: lease)
-        #expect(try ModelContext(store.container).fetch(FetchDescriptor<HistoryEntry>()).map(\.unfilteredText) == ["Synthetic everyone"])
+    @Test(arguments: [false, true])
+    func voicePairShowsTheChildWithEveryonesWordsInEitherOrder(childFirst: Bool) throws {
+        let capture = UUID()
+        let parent = Self.result(capture, "Everyone talking", role: .unfiltered)
+        let child = Self.result(capture, "Only me", role: .selected, parent: parent.id)
+        let selection = SharedDictation.select(childFirst ? [child, parent] : [parent, child], source: "Mumla")
+        #expect(selection.rows == [child])
+        #expect(selection.unfilteredText == [child.id: "Everyone talking"])
     }
 
-    @Test func localCanonicalWriteAndRefreshShareOneOwner() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
-        let entry = try fixture()
-        let result = try #require(entry.results.first)
-        let projection = SharedHistoryProjection(container: store.container)
-        let lease = AccountPartitionLease(ownerID: "synthetic")
-        async let local: Void = projection.insert(result, deviceName: "Device", unfilteredText: nil, lease: lease)
-        async let remote: Void = projection.apply([entry], lease: lease)
-        try await local
-        try await remote
-        #expect(try store.container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).map(\.id) == [result.id])
+    @Test func equalTimestampsAndSameTextSiblingsStayDistinctRows() throws {
+        let capture = UUID()
+        let at = Date(timeIntervalSince1970: 2_000)
+        let first = Self.result(capture, "Same words", role: .selected, at: at)
+        let second = Self.result(capture, "Same words", role: .retranscription, at: at)
+        #expect(Set(SharedDictation.select([first, second], source: "Mumla").rows.map(\.id)) == [first.id, second.id])
     }
 
-    @Test func deletedSharedResultStaysHiddenAfterRestartAndNewResult() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
-        let entry = try fixture()
-        let result = try #require(entry.results.first)
-        let lease = AccountPartitionLease(ownerID: "synthetic")
-        try await SharedHistoryProjection(container: store.container).apply([entry], lease: lease)
-        let visible = try #require(store.container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first)
-        store.delete(visible)
-        #expect(try store.container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden })) == 0)
-        let cleanup = DictationResultVersion(id: UUID(), captureID: entry.id, createdAt: result.createdAt.addingTimeInterval(1), kind: .cleanup,
-            text: "A separately saved cleanup result", model: "synthetic-cleanup", contextWasUsed: false, parentResultID: result.id, plan: result.plan)
-        let updated = DictationArchiveEntry(capture: entry.capture, results: [result, cleanup], originalURL: nil, published: true)
-        try await SharedHistoryProjection(container: store.container).apply([updated], lease: lease)
-        let reader = ModelContext(store.container)
-        #expect(try reader.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden })).map(\.id) == [cleanup.id])
-        #expect(try reader.fetchCount(FetchDescriptor<AudioRecording>()) == 1)
+    @Test func unfilteredParentWithoutItsChildShowsNothingYet() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let capture = UUID()
+        let parent = Self.result(capture, "Everyone talking", role: .unfiltered)
+        try await fixture.projection.apply([Self.update(capture, results: [parent], audio: nil)], lease: lease)
+        #expect(try fixture.visibleTexts() == [])
+        let child = Self.result(capture, "Only me", role: .selected, parent: parent.id)
+        try await fixture.projection.apply([Self.update(capture, results: [parent, child], audio: nil)], lease: lease)
+        let rows = try ModelContext(fixture.store.container).fetch(FetchDescriptor<HistoryEntry>())
+        #expect(rows.map(\.text) == ["Only me"])
+        #expect(rows.first?.unfilteredText == "Everyone talking")
+    }
+
+    @Test func legacyVoicePairsAreRecognizedOnlyFromTheVoiceSource() {
+        let capture = UUID()
+        let parent = Self.result(capture, "Everyone talking", role: .unmarked)
+        let child = Self.result(capture, "Only me", role: .unmarked, parent: parent.id)
+        #expect(SharedDictation.select([parent, child], source: "RemoteCoder").rows == [child])
+        #expect(Set(SharedDictation.select([parent, child], source: "Mumla").rows.map(\.id)) == [parent.id, child.id])
+        let unknown = SharedDictation.select([parent, child], source: nil)
+        #expect(unknown.rows.isEmpty)
+        #expect(unknown.withheld == [parent.id, child.id])
+    }
+
+    @Test func textArrivesBeforeAudioAndTheRecentCopyUpgradesWithoutDuplicates() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let capture = UUID()
+        let selected = Self.result(capture, "Fast words", role: .selected)
+        try await fixture.projection.apply([Self.update(capture, results: [selected], audio: nil, complete: false)], lease: lease)
+        #expect(try fixture.visibleTexts() == ["Fast words"])
+        #expect(try ModelContext(fixture.store.container).fetchCount(FetchDescriptor<AudioRecording>()) == 0)
+        try await fixture.projection.apply([Self.update(capture, results: [selected], audio: Self.audio(confirmed: false), complete: false)], lease: lease)
+        try await fixture.projection.apply([Self.update(capture, results: [selected], audio: Self.audio(confirmed: true))], lease: lease)
+        let reader = ModelContext(fixture.store.container)
+        #expect(try reader.fetchCount(FetchDescriptor<HistoryEntry>()) == 1)
+        let recordings = try reader.fetch(FetchDescriptor<AudioRecording>())
+        #expect(recordings.map(\.id) == [capture])
+        #expect(recordings.first?.uploaded == true)
+        try await fixture.projection.apply([Self.update(capture, results: [selected], audio: Self.audio(confirmed: false), complete: false)], lease: lease)
+        #expect(try ModelContext(fixture.store.container).fetch(FetchDescriptor<AudioRecording>()).first?.uploaded == true)
+    }
+
+    @Test func deletingBeforeAudioStaysHiddenThroughLateAudioAndVoicePairButNotRetranscription() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let capture = UUID()
+        let unfiltered = Self.result(capture, "Everyone talking", role: .unfiltered)
+        let selected = Self.result(capture, "Fast words", role: .selected, parent: unfiltered.id)
+        try await fixture.projection.apply([Self.update(capture, results: [selected], audio: nil, complete: false)], lease: lease)
+        try await fixture.projection.hide(captureIDs: [capture], entryIDs: [selected.id], lease: lease)
+        try await fixture.projection.apply([Self.update(capture, results: [unfiltered, selected], audio: Self.audio(confirmed: true))], lease: lease)
+        #expect(try fixture.visibleTexts() == [])
+        #expect(try ModelContext(fixture.store.container).fetch(FetchDescriptor<AudioRecording>()).map(\.isHidden) == [true])
+        let again = Self.result(capture, "Transcribed again", role: .retranscription)
+        try await fixture.projection.apply([Self.update(capture, results: [unfiltered, selected, again], audio: Self.audio(confirmed: true))], lease: lease)
+        #expect(try fixture.visibleTexts() == ["Transcribed again"])
+    }
+
+    @Test func clearingKeepsSharedRowsOutOfTheLegacyOutbox() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let capture = UUID()
+        try await fixture.projection.apply([Self.update(capture, results: [Self.result(capture, "Shared", role: .selected)], audio: nil)], lease: lease)
+        fixture.store.clear()
+        try await fixture.projection.hideAll(lease: lease)
+        let reader = ModelContext(fixture.store.container)
         #expect(try reader.fetchCount(FetchDescriptor<HistorySyncChange>()) == 0)
-        store.clear()
-        try await SharedHistoryProjection(container: store.container).apply([updated], lease: lease)
-        #expect(try ModelContext(store.container).fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden })) == 0)
+        #expect(try reader.fetch(FetchDescriptor<HistoryEntry>()).map(\.isHidden) == [true])
+        let entry = try #require(reader.fetch(FetchDescriptor<HistoryEntry>()).first)
+        #expect(MumlaDataStore.isShared(entry, unifiedRecordingIDs: []))
     }
 
-    @Test func invalidatedAccountCannotProjectAnotherAccountHistory() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
-        let lease = AccountPartitionLease(ownerID: "synthetic")
-        lease.invalidate()
-        await #expect(throws: LibraryAgentError.self) {
-            try await SharedHistoryProjection(container: store.container).apply([fixture()], lease: lease)
-        }
-        #expect(try store.container.mainContext.fetchCount(FetchDescriptor<HistoryEntry>()) == 0)
+    @Test func aConflictingCaptureIsIsolatedFromTheRestOfTheBatch() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let conflicting = UUID()
+        let result = Self.result(conflicting, "Original", role: .selected)
+        try await fixture.projection.apply([Self.update(conflicting, results: [result], audio: nil)], lease: lease)
+        let changed = SharedResult(id: result.id, captureID: conflicting, createdAt: result.createdAt, text: "Rewritten",
+                                   model: result.model, parentResultID: nil, role: .selected, failed: false)
+        let other = UUID()
+        let report = try await fixture.projection.apply([
+            Self.update(conflicting, results: [changed], audio: nil),
+            Self.update(other, results: [Self.result(other, "Other", role: .selected)], audio: nil),
+        ], lease: lease)
+        #expect(report.conflicts == [conflicting])
+        #expect(try fixture.visibleTexts() == ["Original", "Other"])
+    }
+
+    @Test func theCursorLivesInTheStoreSoANewStoreRebuilds() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let cursor = try JSONDecoder().decode(DictationCatalogCursor.self,
+            from: Data(#"{"generation":"\#(UUID().uuidString)","revision":7}"#.utf8))
+        try await fixture.projection.apply([], cursor: cursor, lease: lease)
+        #expect(try await SharedHistoryProjection(container: fixture.store.container).cursor() == cursor)
+        let other = Fixture()
+        defer { other.remove() }
+        #expect(try await other.projection.cursor() == nil)
     }
 
     @Test func silentCaptureHidesItsRecordingButAFailedOneStays() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
-        let silent = try fixture(text: "")
-        let failed = try fixture()
-        let unanswered = DictationArchiveEntry(capture: failed.capture, results: [], originalURL: nil, published: true)
-        try await SharedHistoryProjection(container: store.container).apply([silent, unanswered], lease: AccountPartitionLease(ownerID: "synthetic"))
-        let reader = ModelContext(store.container)
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let silent = UUID()
+        let failed = UUID()
+        try await fixture.projection.apply([
+            Self.update(silent, results: [Self.result(silent, " ", role: .selected)], audio: Self.audio(confirmed: true)),
+            Self.update(failed, results: [], audio: Self.audio(confirmed: true)),
+        ], lease: lease)
+        let reader = ModelContext(fixture.store.container)
         #expect(try reader.fetchCount(FetchDescriptor<HistoryEntry>()) == 0)
         let hidden = Dictionary(uniqueKeysWithValues: try reader.fetch(FetchDescriptor<AudioRecording>()).map { ($0.id, $0.isHidden) })
-        #expect(hidden == [silent.id: true, unanswered.id: false])
+        #expect(hidden == [silent: true, failed: false])
     }
 
-    private func fixture(text: String = "Synthetic shared history") throws -> DictationArchiveEntry {
-        let model = TranscriptionProviderType.azureMAITranscribe2.libraryModelID
-        let profile = DictationProfile(archiveEnabled: true, preferredModel: model, languages: ["en", "sv"], dictionary: [], cleanupEnabled: false, outputLanguage: nil, thinkingLevel: "low")
-        let capabilities = try DictationCapabilities(models: [model], fallbackModel: model, supportsCleanup: true)
-        let plan = DictationPlan(unverifiedProfile: profile, context: .chat, capabilities: capabilities)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .secondsSince1970
-        let id = UUID()
-        let object: [String: Any] = ["formatVersion": 1, "id": id.uuidString, "source": "RemoteCoder", "startedAt": 1_000, "finishedAt": 1_001,
-            "sampleRate": 48_000, "interrupted": false, "originalSHA256": String(repeating: "a", count: 64), "originalByteCount": 100,
-            "plan": try JSONSerialization.jsonObject(with: encoder.encode(plan))]
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        let capture = try decoder.decode(DictationCapture.self, from: JSONSerialization.data(withJSONObject: object))
-        let result = DictationResultVersion(id: UUID(), captureID: id, createdAt: Date(timeIntervalSince1970: 1_001), kind: .providerOutput,
-            text: text, model: model, contextWasUsed: false, parentResultID: nil, plan: plan)
-        return DictationArchiveEntry(capture: capture, results: [result], originalURL: nil, published: true)
+    @Test func invalidatedAccountCannotProject() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let lease = AccountPartitionLease(ownerID: "synthetic")
+        lease.invalidate()
+        let capture = UUID()
+        await #expect(throws: LibraryAgentError.self) {
+            try await fixture.projection.apply([Self.update(capture, results: [Self.result(capture, "Late", role: .selected)], audio: nil)], lease: lease)
+        }
+        #expect(try fixture.visibleTexts() == [])
     }
+
+    private static func result(_ capture: UUID, _ text: String, role: SharedResult.Role, parent: UUID? = nil,
+                               at: Date = Date(timeIntervalSince1970: 1_001)) -> SharedResult {
+        SharedResult(id: UUID(), captureID: capture, createdAt: at, text: text, model: "synthetic", parentResultID: parent, role: role, failed: false)
+    }
+
+    private static func audio(confirmed: Bool) -> SharedAudio {
+        SharedAudio(byteCount: 100, sha256: String(repeating: "a", count: 64), confirmed: confirmed)
+    }
+
+    private static func update(_ capture: UUID, source: String = "RemoteCoder", results: [SharedResult], audio: SharedAudio?,
+                               complete: Bool = true) -> SharedCaptureUpdate {
+        SharedCaptureUpdate(capture: SharedCapture(id: capture, source: source, startedAt: Date(timeIntervalSince1970: 1_000), model: "synthetic", audio: audio),
+                            captureID: capture, results: results, complete: complete)
+    }
+}
+
+@MainActor
+private struct Fixture {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let store: MumlaDataStore
+    let projection: SharedHistoryProjection
+
+    init() {
+        store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
+        projection = SharedHistoryProjection(container: store.container)
+    }
+
+    func visibleTexts() throws -> Set<String> {
+        Set(try ModelContext(store.container).fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden })).map(\.text))
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
 }

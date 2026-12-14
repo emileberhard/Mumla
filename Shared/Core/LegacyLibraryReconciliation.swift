@@ -51,7 +51,7 @@ struct LegacyLibraryReconciliation {
         }
         let sharedIDs = Set(sourceRecordings.filter { $0.source.hasPrefix("unified/") }.map(\.id))
         let sourceHistory = try source.fetch(FetchDescriptor<HistoryEntry>()).filter {
-            !($0.audioRecordingID.map(sharedIDs.contains) ?? false)
+            !MumlaDataStore.isShared($0, unifiedRecordingIDs: sharedIDs)
                 && ownership.needsReconciliation("history-" + $0.id.uuidString, currentOwner: ownerID)
         }
         let sourceVocabulary = try source.fetch(FetchDescriptor<VocabularyEntry>()).filter {

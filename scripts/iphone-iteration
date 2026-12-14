@@ -6,6 +6,7 @@ app_path=""
 device=""
 delivery=auto
 replace_version=()
+isolated=()
 while (($#)); do
     case "$1" in
         --build-only) build_only=true; shift ;;
@@ -13,8 +14,9 @@ while (($#)); do
         --device) device="${2-}"; shift 2 ;;
         --delivery) delivery="${2:?delivery required}"; shift 2 ;;
         --replace-version) replace_version=(--replace-version); shift ;;
+        --isolated) isolated=(--isolated); shift ;;
         -h|--help)
-            echo 'Usage: iphone-iteration [--build-only | --app-path APP] [--device UDID] [--delivery auto|direct|mdm] [--replace-version]'
+            echo 'Usage: iphone-iteration [--build-only | --app-path APP] [--device UDID] [--delivery auto|direct|mdm] [--replace-version] [--isolated]'
             exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -37,7 +39,8 @@ if [[ -z "$app_path" ]]; then
     build_json="$("$HOME/configs/skills/swift-development/scripts/ios-install-device" \
         --project Mumla.xcodeproj --scheme MumlaiOS --build-only --json \
         --artifact-output "$output" \
-        -- MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build_number" DEBUG_INFORMATION_FORMAT=dwarf-with-dsym)"
+        -- MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build_number" DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
+        MUMLA_CLOUDKIT_ENVIRONMENT="$([[ ${#isolated[@]} -gt 0 ]] && echo Development || echo Production)")"
     app_path="$(python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["status"] == "built"; print(v["appPath"])' <<< "$build_json")"
     python3 - "$app_path" "$version" "$build_number" "$build_json" <<'PY'
 import json, pathlib, plistlib, subprocess, sys
@@ -51,7 +54,7 @@ receipt = json.loads(sys.argv[4]) | {'schemaVersion': 1, 'sourceCommit': subproc
 print(json.dumps(receipt))
 PY
 fi
-scripts/check-access-configuration "$app_path/Info.plist" >&2
+scripts/check-access-configuration "$app_path/Info.plist" "${isolated[@]}" >&2
 if [[ "$build_only" = false ]]; then
     mkdir -p "$common_root/.local/iphone-deliveries"
     receipt="$common_root/.local/iphone-deliveries/$(uuidgen).json"

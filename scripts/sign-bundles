@@ -29,6 +29,8 @@ def main(mode, app, channel):
             signature = subprocess.run(["codesign", "-dvv", str(framework)], capture_output=True, check=True).stderr.decode()
             if f"Authority={authority}" not in signature:
                 raise SystemExit(f"Exported {framework.relative_to(app)} is not signed with {authority}:\n{signature}")
+    info = app / "Info.plist"
+    recent_group = plistlib.loads(info.read_bytes()).get("DictationRecentAppGroup") if info.is_file() else None
     for bundle, source in sorted(bundles.items(), key=lambda item: len(Path(item[0]).parts), reverse=True):
         path = app / bundle
         wanted = {}
@@ -53,6 +55,8 @@ def main(mode, app, channel):
             missing = {key: value for key, value in wanted.items() if actual.get(key) != value}
             if missing:
                 raise SystemExit(f"Exported {bundle} lost required entitlements: {missing}")
+            if bundle == "." and recent_group is not None and recent_group not in actual.get("com.apple.security.application-groups", []):
+                raise SystemExit(f"Exported app lacks the {recent_group} App Group named by DictationRecentAppGroup")
 
 
 if __name__ == "__main__":

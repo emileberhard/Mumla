@@ -38,6 +38,7 @@ def make_export(root: Path, account: str, sid: str, files: dict[str, bytes], com
             "resultCount": 1,
             "audioPresentCount": 1 if complete else 0,
             "missingAudioCaptureIDs": [] if complete else ["00000000-0000-0000-0000-000000000001"],
+            "unpairedResultCaptureIDs": [] if complete else ["00000000-0000-0000-0000-000000000002"],
             "problems": [],
         },
         "files": [
@@ -193,6 +194,7 @@ def test_incomplete_export_is_reported_distinctly_and_keeps_last_good(capsys, en
     code, out = backup(capsys, env, bad)
     assert code == bk.EXIT["incomplete"]
     assert out["results"][0]["error"]["source"]["completeness"]["missingAudioCaptureIDs"] == 1
+    assert out["results"][0]["error"]["source"]["completeness"]["unpairedResultCaptureIDs"] == 1
 
     code, out = run(capsys, "status", "--dest", str(env["dest"]))
     assert out["accounts"][0]["latest"]["snapshot"] == "20261021T100000Z-aaa"

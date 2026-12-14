@@ -166,6 +166,8 @@ nonisolated struct LibraryAgentHistory: Encodable, Sendable {
     let providerDisplayName: String?
     let model: String?
     let kind: String?
+    let delivery: String?
+    let parentResultID: UUID?
 
     init(_ entry: HistoryEntry) {
         id = entry.id
@@ -176,16 +178,35 @@ nonisolated struct LibraryAgentHistory: Encodable, Sendable {
         providerDisplayName = entry.providerDisplayName
         model = nil
         kind = nil
+        delivery = nil
+        parentResultID = nil
     }
 
-    init(capture: DictationCapture, result: DictationResultVersion) {
+    init(source: String, result: DictationResultVersion) {
         id = result.id
         text = result.text
         createdAt = result.createdAt
-        audioRecordingID = capture.id
-        source = capture.source
+        audioRecordingID = result.captureID
+        self.source = source
         providerDisplayName = nil
         model = result.model
         kind = result.kind.rawValue
+        delivery = result.delivery?.rawValue
+        parentResultID = result.parentResultID
+    }
+
+    static func shared(entries: [DictationArchiveEntry], unpaired: [DictationResultVersion],
+                       hiddenResultIDs: Set<UUID>, hiddenCaptureIDs: Set<UUID>) -> [LibraryAgentHistory] {
+        let groups: [(source: String?, results: [DictationResultVersion])] = entries.map { ($0.capture.source as String?, $0.results) }
+            + Dictionary(grouping: unpaired, by: \.captureID).values.map { (nil as String?, $0) }
+        return groups.flatMap { source, results -> [LibraryAgentHistory] in
+            let byID = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return SharedDictation.select(results.map(SharedDictation.result), source: source).rows.compactMap { row -> LibraryAgentHistory? in
+                guard !hiddenResultIDs.contains(row.id),
+                      !hiddenCaptureIDs.contains(row.captureID) || row.role == .retranscription,
+                      let result = byID[row.id] else { return nil }
+                return LibraryAgentHistory(source: source ?? "", result: result)
+            }
+        }
     }
 }

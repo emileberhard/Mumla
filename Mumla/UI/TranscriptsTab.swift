@@ -4,6 +4,7 @@ import SwiftUI
 
 struct TranscriptsTab: View {
     @Bindable var coordinator: FlowCoordinator
+    @Environment(\.appearsActive) private var appearsActive
     @State private var searchText = ""
     @State private var query = ""
     @State private var limit = HistoryPaging.pageSize
@@ -29,6 +30,11 @@ struct TranscriptsTab: View {
             }
             TranscriptPage(coordinator: coordinator, query: query, limit: limit) { [limit] in self.limit = limit + HistoryPaging.pageSize }
         }
+        .navigationSubtitle(coordinator.dataStore.activity.status?.text ?? Text(verbatim: ""))
+        .task(id: RemoteChangePolling(appearsActive: appearsActive, partitionID: coordinator.dataStore.partitionID)) {
+            guard appearsActive else { return }
+            await coordinator.dataStore.refreshRemoteChangesWhileVisible()
+        }
         .task(id: searchText) {
             guard searchText != query else { return }
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
@@ -36,6 +42,11 @@ struct TranscriptsTab: View {
             limit = HistoryPaging.pageSize
         }
     }
+}
+
+private struct RemoteChangePolling: Hashable {
+    let appearsActive: Bool
+    let partitionID: UUID
 }
 
 private struct TranscriptPage: View {
@@ -67,6 +78,7 @@ private struct TranscriptList: View {
     let visible: [HistoryEntry]
     let query: String
     let loadMore: (() -> Void)?
+    let windowStart: Date
     @Query private var recordings: [AudioRecording]
     @Query private var hidden: [HistoryEntry]
     @State private var previewURL: URL?
@@ -77,12 +89,13 @@ private struct TranscriptList: View {
         self.visible = visible
         self.query = query
         self.loadMore = loadMore
-        _recordings = Query(HistoryPaging.recordings(since: windowStart))
+        self.windowStart = windowStart
+        _recordings = Query(HistoryPaging.recordings(since: windowStart.addingTimeInterval(-HistoryPaging.captureLead)))
         _hidden = Query(HistoryPaging.hiddenTranscripts(since: windowStart))
     }
 
     var body: some View {
-        let items = TranscriptTimeline.items(visible: visible, hidden: hidden, recordings: recordings)
+        let items = TranscriptTimeline.items(visible: visible, hidden: hidden, recordings: recordings.filter { $0.createdAt >= windowStart })
         let recordingsByID = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let prefetch = HistoryPaging.prefetchIDs(items)
         List {
@@ -179,7 +192,7 @@ private struct TranscriptRow: View {
             if entry.unfilteredText != nil {
                 Toggle("Show Everyone", systemImage: "person.2", isOn: $showsEveryone)
             }
-            if let recordingID = entry.audioRecordingID {
+            if let recordingID = entry.audioRecordingID, recording != nil || !entry.isShared {
                 Divider()
                 Button("Listen", systemImage: "play.circle") { listen(recordingID) }
                 ExportAudioLink(recordingID: recordingID, dataStore: coordinator.dataStore)
@@ -187,6 +200,10 @@ private struct TranscriptRow: View {
                     coordinator.transcribeAgain(recordingID)
                 }
                 .disabled(isRetranscribing)
+            } else if entry.audioRecordingID != nil {
+                Divider()
+                Button("Waiting for Audio", systemImage: "waveform") {}
+                    .disabled(true)
             }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) {

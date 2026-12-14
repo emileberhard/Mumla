@@ -185,11 +185,11 @@ struct MumlaDataStoreTests {
         Set(try ModelContext(store.container).fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.isHidden })).map(\.id))
     }
 
-    @Test func deletingTranscriptsHidesTheirRecordingsButKeepsThem() throws {
+    @Test func deletingTranscriptsHidesTheirRecordingsButKeepsThemAndLeavesSharedOnesToTheProjection() throws {
         let directory = try makeTemporaryDirectory()
         let store = makeStore(in: directory)
         let deleted = try insertRecording(in: store)
-        let cleared = try insertRecording(in: store, source: "unified/Test")
+        _ = try insertRecording(in: store, source: "unified/Test")
         let untouched = try insertRecording(in: store)
         store.record(text: "delete me", audioRecordingID: deleted)
         store.deleteAllVersions(of: try #require(try entries(in: store).first))
@@ -198,7 +198,7 @@ struct MumlaDataStoreTests {
         store.hideRecording(untouched)
         store.clear()
 
-        #expect(try hiddenRecordingIDs(in: makeStore(in: directory)) == [deleted, cleared, untouched])
+        #expect(try hiddenRecordingIDs(in: makeStore(in: directory)) == [deleted, untouched])
         #expect(try store.container.mainContext.fetchCount(FetchDescriptor<AudioRecording>()) == 3)
     }
 

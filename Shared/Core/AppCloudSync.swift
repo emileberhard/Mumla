@@ -851,7 +851,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         let existingChanges = try context.fetch(FetchDescriptor<HistorySyncChange>())
         let queuedIDs = Set(existingChanges.map(\.entryID))
         let sharedIDs = try sharedCaptureIDs()
-        for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) where !queuedIDs.contains(entry.id) && !(entry.audioRecordingID.map(sharedIDs.contains) ?? false) {
+        for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) where !queuedIDs.contains(entry.id) && !MumlaDataStore.isShared(entry, unifiedRecordingIDs: sharedIDs) {
             context.insert(HistorySyncChange(entryID: entry.id, kind: .save))
         }
         if context.hasChanges {
@@ -1089,7 +1089,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         let pendingHistory = try context.fetch(FetchDescriptor<HistorySyncChange>())
         let pendingIDs = Set(pendingHistory.map(\.entryID))
         let sharedIDs = try sharedCaptureIDs()
-        for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) where !pendingIDs.contains(entry.id) && !(entry.audioRecordingID.map(sharedIDs.contains) ?? false) {
+        for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) where !pendingIDs.contains(entry.id) && !MumlaDataStore.isShared(entry, unifiedRecordingIDs: sharedIDs) {
             context.insert(HistorySyncChange(entryID: entry.id, kind: .save))
         }
         let pendingTerms = Set(try context.fetch(FetchDescriptor<VocabularySyncChange>()).map(\.entryID))

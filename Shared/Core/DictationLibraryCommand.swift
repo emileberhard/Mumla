@@ -23,6 +23,7 @@ nonisolated enum DictationLibraryCommand {
         let offset: Int
         let hasMore: Bool
         let entries: [DictationArchiveEntry]
+        let unpairedResults: [DictationResultVersion]
     }
 
     private struct Original: Encodable {
@@ -65,13 +66,19 @@ nonisolated enum DictationLibraryCommand {
         encoder.dateEncodingStrategy = .secondsSince1970
         switch command {
         case .list(let limit, let offset), .search(_, let limit, let offset):
-            var entries = try await archive.entries()
+            let catalog = try await archive.changes(since: nil)
+            var entries = catalog.entries
+            var unpaired = catalog.unpairedResults
             if case .search(let query, _, _) = command {
-                entries = entries.filter { entry in entry.results.contains { $0.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil } }
+                let matches = { (result: DictationResultVersion) in result.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+                entries = entries.filter { $0.results.contains(where: matches) }
+                unpaired = unpaired.filter(matches)
             }
             let page = Array(entries.dropFirst(offset).prefix(limit))
             let hash = SHA256.hash(data: Data(owner.recordName.utf8)).map { String(format: "%02x", $0) }.joined()
-            output = try encoder.encode(Catalog(accountHash: hash, refreshedAt: .now, complete: report.problems.isEmpty, problemCount: report.problems.count, totalCount: entries.count, offset: offset, hasMore: offset + page.count < entries.count, entries: page))
+            output = try encoder.encode(Catalog(accountHash: hash, refreshedAt: .now, complete: report.problems.isEmpty, problemCount: report.problems.count,
+                                                totalCount: entries.count, offset: offset, hasMore: offset + page.count < entries.count, entries: page,
+                                                unpairedResults: offset == 0 ? unpaired : []))
         case .audio(let id, let destination):
             let original = try await archive.original(for: id)
             let bytes = try Data(contentsOf: original)

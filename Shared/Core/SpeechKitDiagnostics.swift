@@ -72,6 +72,7 @@ extension DictationLibraryError: StructuredDiagnosticError {
         case .cloudFailure: "cloud_failure"
         case .storageFailure: "storage_failure"
         case .heldCapture: "held_capture"
+        case .recentSharingUnavailable: "recent_sharing_unavailable"
         }
     }
 }

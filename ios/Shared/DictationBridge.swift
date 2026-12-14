@@ -107,8 +107,11 @@ nonisolated enum DictationBridge {
     /// it reappears and the session is ready.
     static let keyboardLaunchIntentFreshnessWindow: TimeInterval = 10
 
+    private static let isIsolatedHost = Bundle.main.object(forInfoDictionaryKey: "MumlaCloudKitEnvironment") as? String == "Development"
+
     static var sharedDefaults: UserDefaults? {
-        UserDefaults(suiteName: appGroupID)
+        guard !isIsolatedHost else { return nil }
+        return UserDefaults(suiteName: appGroupID)
     }
 
     static var appIsBackgrounded: Bool {

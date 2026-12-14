@@ -3,6 +3,7 @@ import SwiftData
 
 enum HistoryPaging {
     static let pageSize = 60
+    static let captureLead: TimeInterval = 3_600
 
     static func prefetchIDs<Row: Identifiable>(_ rows: [Row]) -> Set<Row.ID> {
         Set(rows.suffix(pageSize / 2).map(\.id))

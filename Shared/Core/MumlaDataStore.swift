@@ -21,8 +21,9 @@ nonisolated final class HistoryEntry {
     var audioRecordingID: UUID?
     var isHidden: Bool = false
     var unfilteredText: String?
+    var isShared: Bool = false
 
-    #Index<HistoryEntry>([\.createdAt], [\.id])
+    #Index<HistoryEntry>([\.createdAt], [\.id], [\.audioRecordingID])
 
     init(
         id: UUID = UUID(),
@@ -38,6 +39,15 @@ nonisolated final class HistoryEntry {
         self.providerDisplayName = providerDisplayName
         self.deviceName = deviceName
         self.audioRecordingID = audioRecordingID
+    }
+}
+
+@Model
+nonisolated final class LibraryProjectionCursor {
+    var cursor: Data = Data()
+
+    init(cursor: Data) {
+        self.cursor = cursor
     }
 }
 
@@ -152,7 +162,9 @@ final class MumlaDataStore {
     private var audioPersistence: AudioRecordingPersistence
     private var sharedHistoryProjection: SharedHistoryProjection
     private var libraryReceiver: DictationLibraryReceiver?
+    private var recentFeed: RecentDictationFeed?
     private var sharedProjectionWrites: [UUID: Task<Void, Never>] = [:]
+    let activity = LibraryActivity()
     private var cloudSync: AppCloudSyncCoordinator?
     private(set) var partitionID = UUID()
     private(set) var confirmedAccountID: String?
@@ -225,7 +237,8 @@ final class MumlaDataStore {
         initialContainer.mainContext.autosaveEnabled = false
         if accountPartitioningEnabled {
             do {
-                library = UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root), rootDirectory: root, background: AppDictationBackgroundExecution(),
+                library = UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root, recent: UnifiedDictationLibrary.hostRecentSharing),
+                    rootDirectory: root, background: AppDictationBackgroundExecution(),
                     languages: { DictationLanguages.stored(in: CloudPreferenceStore()) },
                     vocabulary: { [weak self] in self?.vocabularyTerms ?? [] },
                     transcriptStyle: { TranscriptStyle.stored(in: CloudPreferenceStore()) },
@@ -280,13 +293,16 @@ final class MumlaDataStore {
             output["legacy"] = try JSONSerialization.jsonObject(with: encoder.encode(inspectLegacyData(lease: lease)))
         case "list", "search":
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
+            let catalog = try await library.fullCatalog()
+            guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
-            let sharedIDs = Set(recordings.filter { $0.info?.source.hasPrefix("unified/") == true }.map(\.id))
-            var entries = try context.fetch(FetchDescriptor<HistoryEntry>()).filter {
-                !($0.audioRecordingID.map(sharedIDs.contains) ?? false)
-            }.map(LibraryAgentHistory.init)
-            let hidden = Set(try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.isHidden })).map(\.id))
-            entries += library.entries.flatMap { entry in entry.results.filter { !hidden.contains($0.id) }.map { LibraryAgentHistory(capture: entry.capture, result: $0) } }
+            let sharedIDs = Set(recordings.filter(\.isUnified).map(\.id))
+            let hiddenCaptures = Set(recordings.filter { $0.isUnified && $0.isHidden }.map(\.id))
+            let history = try context.fetch(FetchDescriptor<HistoryEntry>())
+            var entries = history.filter { !Self.isShared($0, unifiedRecordingIDs: sharedIDs) }.map(LibraryAgentHistory.init)
+            let hidden = Set(history.filter(\.isHidden).map(\.id))
+            entries += LibraryAgentHistory.shared(entries: catalog.entries, unpaired: catalog.unpaired,
+                                                  hiddenResultIDs: hidden, hiddenCaptureIDs: hiddenCaptures)
             if let text = request.text {
                 entries = entries.filter { $0.text.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
             }
@@ -313,7 +329,7 @@ final class MumlaDataStore {
                 expectedHash = info.sha256
                 expectedBytes = Int64(info.byteCount)
             } else {
-                    guard let entry = library.entries.first(where: { $0.id == id }),
+                guard let entry = try await library.entry(for: id),
                       let sha = entry.capture.originalSHA256, let bytes = entry.capture.originalByteCount else { throw AudioArchiveError.invalidRecording }
                 original = try await library.original(for: id)
                 expectedHash = sha
@@ -356,8 +372,10 @@ final class MumlaDataStore {
         guard accountPartitioningEnabled else { return }
         accountTask?.cancel()
         let library = library
-        accountTask = Task {
+        if confirmedAccountID == nil { activity.checkingAccount() }
+        accountTask = Task { [activity] in
             await library?.refresh()
+            activity.accountSettled()
         }
     }
 
@@ -391,9 +409,24 @@ final class MumlaDataStore {
         sharedHistoryProjection = SharedHistoryProjection(container: container)
         partitionID = UUID()
         accountLease = ownerID.map(AccountPartitionLease.init)
+        activity.accountSettled()
+        recentFeed?.cancel()
+        recentFeed = nil
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("dictation-library-cursor.json"))
         libraryReceiver = accountLease.flatMap(makeLibraryReceiver)
         if let lease = accountLease {
             let receiver = libraryReceiver
+            #if os(iOS)
+            if let library {
+                recentFeed = RecentDictationFeed(store: library.store, projection: sharedHistoryProjection, lease: lease,
+                    onProjected: { inserted, duration in
+                        CrashReporting.breadcrumb("Recent dictations projected", category: "dictation_library", metadata: [
+                            "row_count": String(inserted), "duration_ms": String(duration.components.seconds * 1_000 + duration.components.attoseconds / 1_000_000_000_000_000),
+                        ])
+                    },
+                    onFailure: { [onPersistenceError] error in onPersistenceError?(error) })
+            }
+            #endif
             receiver?.scheduleReceive()
             let sync = AppCloudSyncCoordinator(
                 container: container, directoryURL: directory, audioPersistence: audioPersistence,
@@ -426,9 +459,9 @@ final class MumlaDataStore {
         guard let library else { return nil }
         do {
             return DictationLibraryReceiver(archive: try library.archive(), store: library.store, projection: sharedHistoryProjection, lease: lease,
-                onEntries: { [weak library] entries in
+                onEvent: { [weak activity] event in
                     guard lease.isActive else { return }
-                    library?.receivedEntries(entries)
+                    activity?.handle(event)
                 },
                 onFailure: { [onPersistenceError] error in Task { @MainActor in onPersistenceError?(error) } })
         } catch {
@@ -633,8 +666,8 @@ final class MumlaDataStore {
         try await receiveLibrary()
         let retranscribed = try await library.retranscribe(id, using: transcriber)
         guard !retranscribed.result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AudioArchiveError.noSpeech }
-        try await sharedHistoryProjection.insert(retranscribed.result, deviceName: retranscribed.source,
-                                                 unfilteredText: retranscribed.unfilteredText, lease: lease)
+        try await sharedHistoryProjection.insertLocal(SharedDictation.result(retranscribed.result), source: retranscribed.source,
+                                                      unfilteredText: retranscribed.unfilteredText, lease: lease)
     }
 
     @discardableResult
@@ -652,7 +685,7 @@ final class MumlaDataStore {
             if sharedProjectionWrites[result.id] == nil {
                 sharedProjectionWrites[result.id] = Task {
                     defer { sharedProjectionWrites.removeValue(forKey: result.id) }
-                    do { try await projection.insert(result, deviceName: Self.deviceName, unfilteredText: unfilteredText, lease: lease) }
+                    do { try await projection.insertLocal(SharedDictation.result(result), source: Self.deviceName, unfilteredText: unfilteredText, lease: lease) }
                     catch { onPersistenceError?(error) }
                 }
             }
@@ -829,10 +862,15 @@ final class MumlaDataStore {
     func delete(_ entry: HistoryEntry) {
         guard entry.modelContext === context else { return }
         do {
-            try remove(entry)
+            if try Self.isShared(entry, in: context) {
+                hideShared(captureIDs: [], entryIDs: [entry.id])
+                return
+            }
+            try removeLegacy(entry)
             try saveAndSync()
             logger.info("Queued history change kind=delete id=\(entry.id.uuidString, privacy: .public)")
         } catch {
+            context.rollback()
             onPersistenceError?(error)
         }
     }
@@ -844,25 +882,37 @@ final class MumlaDataStore {
             return
         }
         do {
+            if try Self.isShared(entry, in: context) {
+                hideShared(captureIDs: [recordingID], entryIDs: [entry.id])
+                return
+            }
             let versions = try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.audioRecordingID == recordingID }))
             for version in versions {
-                try remove(version)
+                try removeLegacy(version)
             }
             try saveAndSync()
             logger.info("Queued history change kind=delete versions=\(versions.count, privacy: .public)")
         } catch {
+            context.rollback()
             onPersistenceError?(error)
         }
     }
 
-    private func remove(_ entry: HistoryEntry) throws {
-        let recording = try Self.recording(entry.audioRecordingID, in: context)
-        recording?.isHidden = true
-        if recording?.isUnified == true {
-            entry.isHidden = true
-        } else {
-            try enqueueSyncChange(for: entry.id, kind: .delete)
-            context.delete(entry)
+    private func removeLegacy(_ entry: HistoryEntry) throws {
+        try Self.recording(entry.audioRecordingID, in: context)?.isHidden = true
+        try enqueueSyncChange(for: entry.id, kind: .delete)
+        context.delete(entry)
+    }
+
+    private func hideShared(captureIDs: Set<UUID>, entryIDs: Set<UUID>) {
+        guard let lease = accountLease, lease.isActive else {
+            onPersistenceError?(LibraryAgentError.accountChanged)
+            return
+        }
+        let projection = sharedHistoryProjection
+        Task {
+            do { try await projection.hide(captureIDs: captureIDs, entryIDs: entryIDs, lease: lease) }
+            catch { onPersistenceError?(error) }
         }
     }
 
@@ -880,30 +930,33 @@ final class MumlaDataStore {
     func hideRecording(_ id: UUID) {
         do {
             guard let recording = try Self.recording(id, in: context), !recording.isHidden else { return }
+            if recording.isUnified {
+                hideShared(captureIDs: [id], entryIDs: [])
+                return
+            }
             recording.isHidden = true
             try context.save()
         } catch {
+            context.rollback()
             onPersistenceError?(error)
         }
     }
 
     func clear() {
         do {
-            let entries = try context.fetch(FetchDescriptor<HistoryEntry>())
+            let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
+            let unifiedRecordingIDs = Set(recordings.filter(\.isUnified).map(\.id))
             let pending = try context.fetch(FetchDescriptor<HistorySyncChange>())
             var pendingByID = Dictionary(
                 pending.map { ($0.entryID, $0) },
                 uniquingKeysWith: { _, last in last }
             )
-            var unifiedRecordingIDs = Set<UUID>()
-            for recording in try context.fetch(FetchDescriptor<AudioRecording>()) {
+            for recording in recordings where !recording.isUnified {
                 recording.isHidden = true
-                if recording.isUnified { unifiedRecordingIDs.insert(recording.id) }
             }
-            for entry in entries {
-                if let recordingID = entry.audioRecordingID, unifiedRecordingIDs.contains(recordingID) {
-                    if let pending = pendingByID[entry.id] { context.delete(pending) }
-                    entry.isHidden = true
+            for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) {
+                guard !Self.isShared(entry, unifiedRecordingIDs: unifiedRecordingIDs) else {
+                    if let change = pendingByID.removeValue(forKey: entry.id) { context.delete(change) }
                     continue
                 }
                 if let change = pendingByID[entry.id] {
@@ -917,7 +970,17 @@ final class MumlaDataStore {
             }
             try saveAndSync()
         } catch {
+            context.rollback()
             onPersistenceError?(error)
+        }
+        guard let lease = accountLease, lease.isActive else {
+            onPersistenceError?(LibraryAgentError.accountChanged)
+            return
+        }
+        let projection = sharedHistoryProjection
+        Task {
+            do { try await projection.hideAll(lease: lease) }
+            catch { onPersistenceError?(error) }
         }
     }
 
@@ -1097,27 +1160,43 @@ final class MumlaDataStore {
     /// foreground.
     func fetchRemoteChanges() {
         refreshAccount()
+        activity.userWaiting()
         libraryReceiver?.scheduleReceive()
         let cloudSync = cloudSync
         Task { await cloudSync?.fetchRemoteChanges() }
     }
 
-    /// Keeps a visible cloud-backed view current using a persisted CloudKit zone
-    /// change token. SwiftUI cancels this task when the view disappears, so
-    /// polling never runs app-wide.
+    /// Keeps a visible cloud-backed view current. The shared receiver checks
+    /// first, then backs off while nothing changes; the legacy zone keeps its
+    /// own slower cadence. SwiftUI cancels this task when the view disappears
+    /// or the scene becomes inactive, so polling never runs app-wide.
     func refreshRemoteChangesWhileVisible() async {
         guard let cloudSync else { return }
+        activity.userWaiting()
         await Self.refreshWhileVisible(sync: cloudSync, receiver: libraryReceiver)
     }
 
     @concurrent
     private static func refreshWhileVisible(sync: AppCloudSyncCoordinator, receiver: DictationLibraryReceiver?) async {
-        while !Task.isCancelled {
-            await sync.fetchRemoteChanges()
-            try? await receiver?.receive()
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                while !Task.isCancelled {
+                    await sync.fetchRemoteChanges()
+                    do { try await Task.sleep(for: legacyRefreshInterval) } catch { return }
+                }
+            }
+            guard let receiver else { return }
+            group.addTask {
+                var schedule = VisibleRefreshSchedule()
+                while !Task.isCancelled {
+                    let changed = (try? await receiver.receive()) ?? false
+                    do { try await Task.sleep(for: schedule.next(changed: changed)) } catch { return }
+                }
+            }
         }
     }
+
+    nonisolated static let legacyRefreshInterval: Duration = .seconds(60)
 
     func historyStats() async -> HistoryStats? {
 #if MUMLA_SCREENSHOTS
@@ -1172,6 +1251,14 @@ final class MumlaDataStore {
 
     private static func isUnifiedRecording(_ id: UUID?, in context: ModelContext) throws -> Bool {
         try recording(id, in: context)?.isUnified == true
+    }
+
+    nonisolated static func isShared(_ entry: HistoryEntry, unifiedRecordingIDs: Set<UUID>) -> Bool {
+        entry.isShared || entry.audioRecordingID.map(unifiedRecordingIDs.contains) == true
+    }
+
+    static func isShared(_ entry: HistoryEntry, in context: ModelContext) throws -> Bool {
+        try entry.isShared || isUnifiedRecording(entry.audioRecordingID, in: context)
     }
 
     @concurrent
@@ -1231,7 +1318,7 @@ final class MumlaDataStore {
             // creating an in-memory container for a valid schema cannot fail.
             return try! ModelContainer(
                 for: HistoryEntry.self, HistorySyncChange.self, VocabularyEntry.self, VocabularySyncChange.self,
-                    AudioRecording.self, AudioSyncChange.self,
+                    AudioRecording.self, AudioSyncChange.self, LibraryProjectionCursor.self,
                 configurations: ModelConfiguration(isStoredInMemoryOnly: true)
             )
         }
@@ -1241,7 +1328,7 @@ final class MumlaDataStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try ModelContainer(
             for: HistoryEntry.self, HistorySyncChange.self, VocabularyEntry.self, VocabularySyncChange.self,
-                AudioRecording.self, AudioSyncChange.self,
+                AudioRecording.self, AudioSyncChange.self, LibraryProjectionCursor.self,
             configurations: ModelConfiguration(url: directory.appendingPathComponent("TranscriptionHistory.store"), cloudKitDatabase: .none)
         )
     }
@@ -1309,12 +1396,12 @@ final class MumlaDataStore {
         let supportFolder = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return supportFolder.appendingPathComponent("WisprClone", isDirectory: true)
+        return supportFolder.appendingPathComponent(CloudKitEnvironment.directoryName("WisprClone"), isDirectory: true)
     }
 
     private static func defaultOffloadDirectoryURL() -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("WisprClone", isDirectory: true)
+            .appendingPathComponent(CloudKitEnvironment.directoryName("WisprClone"), isDirectory: true)
     }
 }
 

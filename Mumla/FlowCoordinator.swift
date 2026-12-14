@@ -658,7 +658,8 @@ final class FlowCoordinator {
         wavData: Data,
         recordingID: UUID?
     ) async throws -> AccessTranscript {
-        let plan = recordingID.flatMap { dataStore.library?.plan(for: $0) }
+        var plan: DictationPlan?
+        if let recordingID { plan = await dataStore.library?.plan(for: recordingID) }
         if let recordingID, plan != nil { try await dataStore.library?.validateProviderCapture(recordingID) }
         let transcript = try await transcriber.transcribe(
             wav: wavData,
@@ -951,7 +952,7 @@ final class FlowCoordinator {
             }
 
             if let recordingID = recoverableRecording?.id, let library = self.dataStore.library,
-               library.plan(for: recordingID) != nil {
+               await library.plan(for: recordingID) != nil {
                 do { try await library.recordProviderOutput(text, captureID: recordingID, model: TranscriptionProviderType.dictation.libraryModelID) }
                 catch {
                     self.recoveryError = error.localizedDescription
