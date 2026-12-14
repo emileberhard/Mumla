@@ -46,6 +46,7 @@ jobs:
       - run: uv run --with pytest python -m pytest -q scripts/tests
 
   app:
+    name: app (${{ matrix.lane }})
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
