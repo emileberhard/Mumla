@@ -63,6 +63,7 @@ final class LibraryActivity {
 
     func userWaiting() {
         awaited = true
+        if revealed { publish() }
     }
 
     func checkingAccount() {
@@ -72,7 +73,10 @@ final class LibraryActivity {
 
     func accountSettled() {
         guard phase == .checkingAccount else { return }
-        end()
+        timer?.cancel()
+        phase = .idle
+        revealed = false
+        status = nil
     }
 
     func handle(_ event: LibraryReceiveEvent) {

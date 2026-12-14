@@ -227,7 +227,7 @@ container `iCloud.emileberhard.WisprClone`.
   downloads audio assets. `ProjectedCloudTransportProbe` and the synthetic
   library probe run only Development-signed and isolated.
 - The Mac archival role (a maintainer `defaults` key, no UI) retains originals
-  outside purgeable caches and seals combined exports within a 64 GiB budget, keeping the latest two snapshots.
+  outside purgeable caches and seals combined exports within a 64 GiB budget, keeping the latest export and the previous complete snapshot when available.
   An exhausted budget stops catch-up and never prunes originals.
   Independent recovery points follow the [backup contract](docs/design/dictation-library-backup.md).
 - `mumla` requests run through the app's account lease; bounded private request

@@ -67,18 +67,25 @@ nonisolated enum DictationLibraryCommand {
         switch command {
         case .list(let limit, let offset), .search(_, let limit, let offset):
             let catalog = try await archive.changes(since: nil)
-            var entries = catalog.entries
-            var unpaired = catalog.unpairedResults
+            var entries = catalog.entries.map { entry in
+                let visible = Set(SharedDictation.select(entry.results.map(SharedDictation.result), source: entry.capture.source).rows.map(\.id))
+                return DictationArchiveEntry(capture: entry.capture, results: entry.results.filter { visible.contains($0.id) },
+                                              originalURL: entry.originalURL, published: entry.published)
+            }
+            let visible = Set(SharedDictation.select(catalog.unpairedResults.map(SharedDictation.result), source: nil).rows.map(\.id))
+            var unpaired = catalog.unpairedResults.filter { visible.contains($0.id) }.sorted { $0.createdAt > $1.createdAt }
             if case .search(let query, _, _) = command {
                 let matches = { (result: DictationResultVersion) in result.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
                 entries = entries.filter { $0.results.contains(where: matches) }
                 unpaired = unpaired.filter(matches)
             }
-            let page = Array(entries.dropFirst(offset).prefix(limit))
+            let total = entries.count + unpaired.count
+            let early = Array(unpaired.dropFirst(offset).prefix(limit))
+            let page = Array(entries.dropFirst(max(0, offset - unpaired.count)).prefix(limit - early.count))
             let hash = SHA256.hash(data: Data(owner.recordName.utf8)).map { String(format: "%02x", $0) }.joined()
             output = try encoder.encode(Catalog(accountHash: hash, refreshedAt: .now, complete: report.problems.isEmpty, problemCount: report.problems.count,
-                                                totalCount: entries.count, offset: offset, hasMore: offset + page.count < entries.count, entries: page,
-                                                unpairedResults: offset == 0 ? unpaired : []))
+                                                totalCount: total, offset: offset, hasMore: offset + early.count + page.count < total, entries: page,
+                                                unpairedResults: early))
         case .audio(let id, let destination):
             let original = try await archive.original(for: id)
             let bytes = try Data(contentsOf: original)

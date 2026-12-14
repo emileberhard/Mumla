@@ -79,7 +79,7 @@ final class RecentDictationFeed {
                     let signature = RecentFeedSignature(updates)
                     guard signature != last else { continue }
                     let report = try await projection.apply(updates, lease: lease)
-                    last = signature
+                    if report.conflicts.isEmpty { last = signature }
                     if report.insertedRows > 0 { onProjected(report.insertedRows, ContinuousClock.now - started) }
                     if !report.conflicts.isEmpty { onFailure(AudioArchiveError.conflictingRecording) }
                 } catch is CancellationError {

@@ -181,6 +181,16 @@ nonisolated enum DictationLibraryCloudProbe {
                 }
                 backupVerified = true
             }
+            let earlyWriter = try await store.beginCapture(plan: plan)
+            try earlyWriter.configure(format: format)
+            earlyWriter.append(buffer)
+            let earlyResult = DictationResultVersion(id: UUID(), captureID: earlyWriter.id, createdAt: .now, kind: .providerOutput,
+                text: "Synthetic early result \(UUID().uuidString).", model: plan.effectiveModel, contextWasUsed: false,
+                parentResultID: nil, plan: plan, delivery: .selected)
+            created += [CKRecord.ID(recordName: "result-\(earlyResult.id.uuidString)", zoneID: HistoryCloudSchema.zoneID),
+                        CKRecord.ID(recordName: "capture-\(earlyWriter.id.uuidString)", zoneID: HistoryCloudSchema.zoneID),
+                        CKRecord.ID(recordName: "original-\(earlyWriter.id.uuidString)-0", zoneID: HistoryCloudSchema.zoneID)]
+            try await verifyResultBeforeSeal(store: store, session: session, writer: earlyWriter, result: earlyResult, root: root)
             let conflicts = try DictationLibraryStore(directory: root.appendingPathComponent("conflicts"), source: "synthetic-conflict-probe", capacityBytes: 16 * 1_024 * 1_024, containerIdentifier: MumlaDataStore.cloudContainerIdentifier)
             _ = try await conflicts.refresh()
             guard let conflictSession = conflicts.accountSession() else { throw AudioArchiveError.invalidRecording }
@@ -210,16 +220,6 @@ nonisolated enum DictationLibraryCloudProbe {
                   conflictStatus.failures.first?.captureID == conflicting.id,
                   conflictStatus.failures.first?.error == .contentConflict(conflictID.recordName) else { throw AudioArchiveError.invalidRecording }
             _ = try await database.record(for: CKRecord.ID(recordName: "capture-\(healthy.id.uuidString)", zoneID: HistoryCloudSchema.zoneID))
-            let earlyWriter = try await store.beginCapture(plan: plan)
-            try earlyWriter.configure(format: format)
-            earlyWriter.append(buffer)
-            let earlyResult = DictationResultVersion(id: UUID(), captureID: earlyWriter.id, createdAt: .now, kind: .providerOutput,
-                text: "Synthetic early result \(UUID().uuidString).", model: plan.effectiveModel, contextWasUsed: false,
-                parentResultID: nil, plan: plan, delivery: .selected)
-            created += [CKRecord.ID(recordName: "result-\(earlyResult.id.uuidString)", zoneID: HistoryCloudSchema.zoneID),
-                        CKRecord.ID(recordName: "capture-\(earlyWriter.id.uuidString)", zoneID: HistoryCloudSchema.zoneID),
-                        CKRecord.ID(recordName: "original-\(earlyWriter.id.uuidString)-0", zoneID: HistoryCloudSchema.zoneID)]
-            try await verifyResultBeforeSeal(store: store, session: session, writer: earlyWriter, result: earlyResult, root: root)
             let receipt = Receipt(passed: true, publishedCaptures: 1, publishedResults: 1, metadataInitiallyHadAudio: hadAudio, restartedCaptureCount: replay.newCaptureCount, originalByteCount: bytes.count, originalSHA256: sha, exportComplete: export.manifest.complete, nativeSearchVerified: true, nativeOriginalVerified: true, backupRestoreVerified: backupVerified, reclaimedOriginal: true, cloudCaptureAndChunksVerified: true, audioBeforeCaptureVisibilityVerified: true, receiptReplayVerified: true, conflictIsolationVerified: true, receiveCursorVerified: true, resultBeforeSealVerified: true)
             let path = ProcessInfo.processInfo.environment["MUMLA_LIBRARY_PROBE_RECEIPT"] ?? "/tmp/mumla-library-probe.json"
             try JSONEncoder().encode(receipt).write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -249,6 +249,11 @@ nonisolated enum DictationLibraryCloudProbe {
               let recording = try history.container.mainContext.fetch(recordings).first, recording.info?.sha256 == capture.originalSHA256,
               try await projection.cursor() != nil
         else { throw AudioArchiveError.invalidRecording }
+        let bytes = try Data(contentsOf: try await library.original(for: capture.id))
+        guard SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == capture.originalSHA256 else {
+            throw AudioArchiveError.invalidRecording
+        }
+        try await receiver().receive()
         history.container.mainContext.delete(recording)
         try history.container.mainContext.save()
         try await receiver().receive()

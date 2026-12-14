@@ -13,7 +13,7 @@ nonisolated struct LibraryFailure: Equatable, Sendable {
     let metadata: [String: String]
 
     init(_ error: any Error) {
-        message = error.localizedDescription
+        message = String(localized: "iCloud check failed")
         metadata = DiagnosticError(error).metadata
     }
 }
@@ -119,16 +119,18 @@ actor DictationLibraryReceiver {
     private func perform(_ pass: Pass) async throws {
         do {
             let session = try activeSession()
+            if pass == .full {
+                received = []
+                await onEvent(.checking)
+            }
             var changed = try await projectDisk(session: session)
             if pass == .full {
-                await onEvent(.checking)
-                received = []
                 let report = try await archive.refresh { [weak self] ids in
                     try await self?.pageReceived(ids, session: session)
                 }
                 try activeSession(session)
-                changed = try await projectDisk(session: session) || changed || !received.isEmpty
-                if !report.problems.isEmpty { onFailure(LibraryReceiveProblems(count: report.problems.count)) }
+                changed = changed || !received.isEmpty
+                if !report.problems.isEmpty { throw LibraryReceiveProblems(count: report.problems.count) }
                 try await archive.publishPendingResults(session: session)
                 lastPassChanged = changed
                 await onEvent(.completed(changed: changed))
@@ -150,8 +152,8 @@ actor DictationLibraryReceiver {
     private func pageReceived(_ ids: Set<UUID>, session: DictationAccountSession) async throws {
         try activeSession(session)
         received.formUnion(ids)
-        _ = try await projectCatalog(session: session)
         await onEvent(.received(captures: received.count))
+        _ = try await projectCatalog(session: session)
     }
 
     private func projectDisk(session: DictationAccountSession) async throws -> Bool {
@@ -163,6 +165,7 @@ actor DictationLibraryReceiver {
             for start in stride(from: 0, to: unpublished.count, by: SharedHistoryProjection.batchLimit) {
                 let batch = unpublished[start..<min(start + SharedHistoryProjection.batchLimit, unpublished.count)]
                 let report = try await projection.apply(batch.map(SharedDictation.update), lease: lease)
+                guard report.conflicts.isEmpty else { throw AudioArchiveError.conflictingRecording }
                 changed = changed || report.insertedRows > 0
                 try activeSession(session)
             }
@@ -181,10 +184,11 @@ actor DictationLibraryReceiver {
             let updates = SharedDictation.updates(entries: entries, unpaired: unpaired)
             for start in stride(from: 0, to: updates.count, by: SharedHistoryProjection.batchLimit) {
                 let report = try await projection.apply(Array(updates[start..<min(start + SharedHistoryProjection.batchLimit, updates.count)]), lease: lease)
-                await inserted.add(report.insertedRows + report.appliedCaptures)
+                await inserted.add(report.appliedCaptures, conflicts: report.conflicts.count)
             }
         }
         try activeSession(session)
+        guard await inserted.conflicts == 0 else { throw AudioArchiveError.conflictingRecording }
         if next != cursor { try await projection.apply([], cursor: next, lease: lease) }
         return await inserted.value > 0
     }
@@ -218,5 +222,10 @@ nonisolated struct LibraryReceiveProblems: Error, Equatable, Sendable {
 
 private actor Counter {
     private(set) var value = 0
-    func add(_ amount: Int) { value += amount }
+    private(set) var conflicts = 0
+
+    func add(_ count: Int, conflicts: Int) {
+        value += count
+        self.conflicts += conflicts
+    }
 }

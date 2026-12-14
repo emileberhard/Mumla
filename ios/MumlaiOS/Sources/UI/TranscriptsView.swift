@@ -269,8 +269,8 @@ struct TranscriptView: View {
     var body: some View {
         if let opened = matches.first {
             LatestVersion(of: opened) { entry in
-                RecordingAvailability(recordingID: entry.audioRecordingID) { recordingID in
-                    content(entry, recordingID: recordingID)
+                RecordingAvailability(recordingID: entry.audioRecordingID) { recording in
+                    content(entry, recording: recording)
                 }
             }
             .alert(failure ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {}
@@ -279,7 +279,8 @@ struct TranscriptView: View {
         }
     }
 
-    private func content(_ entry: HistoryEntry, recordingID: UUID?) -> some View {
+    private func content(_ entry: HistoryEntry, recording: AudioRecording?) -> some View {
+        let recordingID = recording?.id
         let isCopied = coordinator.copiedTranscript?.id == entry.id
         let shown = showsEveryone ? entry.unfilteredText ?? entry.text : entry.text
         let isTranscribing = recordingID.map { coordinator.retries.transcribing.contains($0) } ?? false
@@ -338,7 +339,7 @@ struct TranscriptView: View {
                         Button("Transcribe Again", systemImage: "arrow.clockwise") {
                             Task { failure = await coordinator.transcribeAgain(recordingID) }
                         }
-                        .disabled(isTranscribing)
+                        .disabled(isTranscribing || (recording?.info?.source == "unified/RemoteCoder" && recording?.uploaded == false))
                     }
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         coordinator.dataStore.deleteAllVersions(of: entry)
@@ -397,9 +398,9 @@ private struct LatestVersion<Content: View>: View {
 
 private struct RecordingAvailability<Content: View>: View {
     @Query private var recordings: [AudioRecording]
-    @ViewBuilder let content: (UUID?) -> Content
+    @ViewBuilder let content: (AudioRecording?) -> Content
 
-    init(recordingID: UUID?, @ViewBuilder content: @escaping (UUID?) -> Content) {
+    init(recordingID: UUID?, @ViewBuilder content: @escaping (AudioRecording?) -> Content) {
         self.content = content
         var query = FetchDescriptor<AudioRecording>(
             predicate: recordingID.map { id in #Predicate<AudioRecording> { $0.id == id } } ?? #Predicate<AudioRecording> { _ in false }
@@ -409,7 +410,7 @@ private struct RecordingAvailability<Content: View>: View {
     }
 
     var body: some View {
-        content(recordings.first?.id)
+        content(recordings.first)
     }
 }
 

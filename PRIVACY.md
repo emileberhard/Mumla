@@ -147,7 +147,7 @@ On iPhone, while it is on, RemoteCoder also leaves the text and recordings of
 its latest dictations in a container shared only with Mumla on that iPhone, so
 they appear in Mumla before iCloud delivers them; turning it off empties that
 container. When you play or export one of them, Mumla copies the recording to
-a private temporary folder, keeping at most eight copies for an hour. To delete everything, delete Mumla's transcripts in
+a private temporary folder. Mumla keeps up to eight copies and removes copies older than an hour on the next access. To delete everything, delete Mumla's transcripts in
 Transcripts, remove its data from iCloud in your device's iCloud storage settings
 and delete the app.
 

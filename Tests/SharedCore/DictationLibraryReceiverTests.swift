@@ -57,6 +57,27 @@ import Testing
         #expect(try texts(in: history.container) == ["First", "Second"])
     }
 
+    @Test func aConflictDoesNotAdvanceTheCursorOrReportSuccess() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let history = MumlaDataStore(directoryURL: fixture.root.appending(path: "history-a"), cloudSyncEnabled: false)
+        let projection = SharedHistoryProjection(container: history.container)
+        let receiver = try fixture.receiver(projection: projection, account: "account-a")
+        _ = try await receiver.receive()
+        let previous = try #require(try await projection.cursor())
+        let id = try await SyntheticCapture.publish("Original", from: fixture.remote)
+        let result = try #require(try await fixture.remote.entry(for: id)?.results.first)
+        let row = HistoryEntry(id: result.id, text: "Conflicting", providerDisplayName: "test", deviceName: "test", audioRecordingID: id)
+        history.container.mainContext.insert(row)
+        try history.container.mainContext.save()
+        await #expect(throws: AudioArchiveError.self) { try await receiver.receive() }
+        #expect(try await projection.cursor() == previous)
+        guard case .failed = fixture.events.values.last else { Issue.record("Missing failure"); return }
+        try deleteRows(of: id, in: history.container)
+        _ = try await receiver.receive()
+        #expect(try texts(in: history.container) == ["Original"])
+    }
+
     @Test func aStaleLeaseNeverProjects() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }

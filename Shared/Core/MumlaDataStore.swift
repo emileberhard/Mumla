@@ -299,7 +299,7 @@ final class MumlaDataStore {
             let sharedIDs = Set(recordings.filter(\.isUnified).map(\.id))
             let hiddenCaptures = Set(recordings.filter { $0.isUnified && $0.isHidden }.map(\.id))
             let history = try context.fetch(FetchDescriptor<HistoryEntry>())
-            var entries = history.filter { !Self.isShared($0, unifiedRecordingIDs: sharedIDs) }.map(LibraryAgentHistory.init)
+            var entries = history.filter { !$0.isHidden && !Self.isShared($0, unifiedRecordingIDs: sharedIDs) }.map(LibraryAgentHistory.init)
             let hidden = Set(history.filter(\.isHidden).map(\.id))
             entries += LibraryAgentHistory.shared(entries: catalog.entries, unpaired: catalog.unpaired,
                                                   hiddenResultIDs: hidden, hiddenCaptureIDs: hiddenCaptures)
@@ -410,6 +410,7 @@ final class MumlaDataStore {
         partitionID = UUID()
         accountLease = ownerID.map(AccountPartitionLease.init)
         activity.accountSettled()
+        if ownerID != nil { activity.userWaiting() }
         recentFeed?.cancel()
         recentFeed = nil
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("dictation-library-cursor.json"))
@@ -943,9 +944,11 @@ final class MumlaDataStore {
     }
 
     func clear() {
+        var hasShared = false
         do {
             let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
             let unifiedRecordingIDs = Set(recordings.filter(\.isUnified).map(\.id))
+            hasShared = !unifiedRecordingIDs.isEmpty
             let pending = try context.fetch(FetchDescriptor<HistorySyncChange>())
             var pendingByID = Dictionary(
                 pending.map { ($0.entryID, $0) },
@@ -956,6 +959,7 @@ final class MumlaDataStore {
             }
             for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) {
                 guard !Self.isShared(entry, unifiedRecordingIDs: unifiedRecordingIDs) else {
+                    hasShared = true
                     if let change = pendingByID.removeValue(forKey: entry.id) { context.delete(change) }
                     continue
                 }
@@ -972,7 +976,9 @@ final class MumlaDataStore {
         } catch {
             context.rollback()
             onPersistenceError?(error)
+            return
         }
+        guard hasShared else { return }
         guard let lease = accountLease, lease.isActive else {
             onPersistenceError?(LibraryAgentError.accountChanged)
             return

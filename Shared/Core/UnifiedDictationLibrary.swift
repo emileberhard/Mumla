@@ -176,13 +176,17 @@ final class UnifiedDictationLibrary {
         guard let accountSession else { return }
         archiveSave = enabled
         let store = store
-        Task {
-            do { try await store.setRecentSharingEnabled(enabled, session: accountSession) }
-            catch { notice("Recent dictation sharing change failed", metadata: DiagnosticError(error).metadata) }
-        }
         let save = profileWriter.submit(.archiveEnabled(enabled), account: accountSession, creatingFrom: newProfile())
         Task {
+            if !enabled {
+                do { try await store.setRecentSharingEnabled(false, session: accountSession) }
+                catch { notice("Recent dictation sharing change failed", metadata: DiagnosticError(error).metadata) }
+            }
             let result = await save.result
+            if enabled, case .success = result, self.accountSession == accountSession, archiveSave == true {
+                do { try await store.setRecentSharingEnabled(true, session: accountSession) }
+                catch { notice("Recent dictation sharing change failed", metadata: DiagnosticError(error).metadata) }
+            }
             guard self.accountSession == accountSession, archiveSave == enabled else { return }
             archiveSave = nil
             if case .failure(let error) = result { notice("Dictation sharing change failed", metadata: DiagnosticError(error).metadata) }
@@ -307,13 +311,30 @@ final class UnifiedDictationLibrary {
     func original(for id: UUID) async throws -> URL {
         guard let session = accountSession else { throw DictationLibraryError.accountUnavailable }
         try store.validateAccountSession(session)
-        if try await store.ownership(ofCapture: id) == .otherAccount { throw DictationLibraryError.accountChanged }
-        if let writer = captures[id], FileManager.default.fileExists(atPath: writer.originalURL.path) { return writer.originalURL }
-        if let entry = try await store.entry(for: id), let url = entry.originalURL,
-           FileManager.default.fileExists(atPath: url.path) { return url }
-        if let copy = try await recentOriginal(for: id, session: session) { return copy }
+        let ownership = try await store.ownership(ofCapture: id)
         try store.validateAccountSession(session)
-        return try await archive().original(for: id)
+        guard ownership != .otherAccount else { throw DictationLibraryError.accountChanged }
+        if let writer = captures[id], FileManager.default.fileExists(atPath: writer.originalURL.path) { return writer.originalURL }
+        if ownership != .unknown, let entry = try await store.entry(for: id), let url = entry.originalURL,
+           FileManager.default.fileExists(atPath: url.path) {
+            try store.validateAccountSession(session)
+            return url
+        }
+        if Self.hostRecentSharing != nil {
+            do {
+                if let copy = try await recentOriginal(for: id, session: session) { return copy }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch DictationLibraryError.accountChanged {
+                throw DictationLibraryError.accountChanged
+            } catch {
+                notice("Recent original unavailable", metadata: DiagnosticError(error).metadata)
+            }
+        }
+        try store.validateAccountSession(session)
+        let url = try await archive().original(for: id)
+        try store.validateAccountSession(session)
+        return url
     }
 
     private func recentOriginal(for id: UUID, session: DictationAccountSession) async throws -> URL? {
@@ -357,8 +378,16 @@ final class UnifiedDictationLibrary {
             merged[entry.id] = try merged[entry.id].map { try DictationLibraryReceiver.merge(local: entry, remote: $0) } ?? entry
         }
         try store.validateAccountSession(session)
-        let paired = Set(merged.keys)
-        return (Array(merged.values), await collected.unpaired.filter { !paired.contains($0.captureID) })
+        let loose = Dictionary(grouping: await collected.unpaired, by: \.captureID)
+        var unpaired: [DictationResultVersion] = []
+        for (id, results) in loose {
+            guard let entry = merged[id] else { unpaired += results; continue }
+            let known = Set(entry.results.map(\.id))
+            merged[id] = DictationArchiveEntry(capture: entry.capture, results: entry.results + results.filter { !known.contains($0.id) },
+                                                originalURL: entry.originalURL, published: entry.published)
+        }
+        try store.validateAccountSession(session)
+        return (Array(merged.values), unpaired)
     }
 
     func localOriginals() async throws -> [VoiceHistoryRecording] {

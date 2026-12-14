@@ -157,7 +157,7 @@ While Transcripts is visible the receiver polls on `VisibleRefreshSchedule`,
 1 s after a change and backing off to 60 s, beside the legacy zone fetch every
 60 s. `LibraryActivity` turns receiver events into the navigation subtitle only
 when someone is waiting for at least a second or captures are arriving:
-progress with a running capture count, the failure's own message with the
+progress with a running capture count, a localized failure notice with the
 last success and automatic retry, then "Up to date" for two seconds.
 
 ## Recent dictations on iPhone
@@ -168,7 +168,7 @@ CloudKit has them. `RecentDictationFeed` reads it on each `recentEvents()`
 signal for the confirmed account and applies it through the projection, so the
 text appears at once and its row gains audio when the capture's copy lands. Listen
 and Export copy an original into a private temporary folder that keeps at most
-eight copies for an hour. The cache is empty while dictation sharing is off,
+eight copies and removes those older than an hour at the next access. The cache is empty while dictation sharing is off,
 and `setSharesDictations(false)` purges it. The App Group and its environment
 come from the Info.plist (`DictationRecentAppGroup`, `MumlaCloudKitEnvironment`);
 `sign-bundles check` verifies the signed app holds that group.
