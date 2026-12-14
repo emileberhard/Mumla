@@ -49,7 +49,16 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: ios
+            bundle: Release-iphoneos/MumlaiOS.app
+          - lane: mac
+            bundle: Release/Mumla.app/Contents/Resources
+          - lane: tests
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,35 +67,32 @@ jobs:
       - run: scripts/prepare-packages
       - name: Fetch the locked packages
         timeout-minutes: 15
-        run: xcodebuild -resolvePackageDependencies -project Mumla.xcodeproj -scheme MumlaiOS -derivedDataPath "${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}" -onlyUsePackageVersionsFromResolvedFile
+        run: xcodebuild -resolvePackageDependencies -project Mumla.xcodeproj -scheme MumlaiOS -derivedDataPath "$RUNNER_TEMP/DerivedData" -onlyUsePackageVersionsFromResolvedFile
       - name: Verify effective build configurations
-        run: python3 scripts/check-build-configurations "${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}/SourcePackages"
+        if: matrix.lane == 'mac'
+        run: python3 scripts/check-build-configurations "$RUNNER_TEMP/DerivedData/SourcePackages"
       - name: Compile the iOS app and keyboard
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+        if: matrix.lane == 'ios'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
       - name: Compile the iOS screenshot capture target
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates ARCHS=arm64 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MUMLA_SCREENSHOTS' MUMLA_CLOUDKIT_API_TOKEN= CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+        if: matrix.lane == 'ios' && needs.changes.outputs.capture != 'true'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates ARCHS=arm64 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MUMLA_SCREENSHOTS' MUMLA_CLOUDKIT_API_TOKEN= CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
       - name: Compile the macOS app
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaMac -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+        if: matrix.lane == 'mac'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaMac -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
       - name: Verify bundled third-party notices
+        if: matrix.bundle
         env:
-          BUILD_ROOT: ${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}/Build/Products
+          BUNDLE: ${{ matrix.bundle }}
         run: |
-          python3 - <<'PYCODE'
-          import os
-          from pathlib import Path
-          root = Path(os.environ["BUILD_ROOT"])
-          for bundle in (root / "Release-iphoneos/MumlaiOS.app", root / "Release/Mumla.app/Contents/Resources"):
-              assert (bundle / "THIRD_PARTY_NOTICES.md").read_bytes() == Path("THIRD_PARTY_NOTICES.md").read_bytes(), bundle
-              for license in Path("LICENSES").iterdir():
-                  assert (bundle / "LICENSES" / license.name).read_bytes() == license.read_bytes(), license.name
-          PYCODE
+          cmp THIRD_PARTY_NOTICES.md "$RUNNER_TEMP/DerivedData/Build/Products/$BUNDLE/THIRD_PARTY_NOTICES.md"
+          diff -r LICENSES "$RUNNER_TEMP/DerivedData/Build/Products/$BUNDLE/LICENSES"
       - name: Test the keyboard
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaKeyboardTests -destination 'platform=macOS' -derivedDataPath "${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
+        if: matrix.lane == 'tests'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaKeyboardTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
       - name: Test the shared core
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaSharedTests -destination 'platform=macOS' -derivedDataPath "${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
-      - name: Remove build output
-        if: always()
-        run: rm -rf "${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}"
+        if: matrix.lane == 'tests'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaSharedTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
 
   capture:
     needs: changes
