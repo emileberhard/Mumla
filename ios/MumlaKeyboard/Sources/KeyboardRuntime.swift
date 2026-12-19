@@ -307,7 +307,7 @@ final class KeyboardRuntime {
         var recovered = false
         for var attempt in inbox.attempts() where KeyboardInbox.isOrphaned(attempt, launch: launch) {
             attempt.state = .ready
-            attempt.disposition = attempt.disposition ?? .neverDispatched
+            attempt.disposition = attempt.disposition ?? .uncertainDispatch
             try? inbox.save(attempt)
             recovered = true
         }

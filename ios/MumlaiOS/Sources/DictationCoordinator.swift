@@ -526,7 +526,7 @@ final class DictationCoordinator {
     }
 
     func requestDictationStart() {
-        audioCommands.yield(.startDictation(LaunchAttempt(id: UUID(), documentIdentifier: nil, createdAt: .now)))
+        audioCommands.yield(.startDictation(nil))
     }
 
     func requestDictationStop() {
@@ -717,11 +717,11 @@ final class DictationCoordinator {
 
     // MARK: - Dictation
 
-    private func startDictation(_ attempt: LaunchAttempt) async {
+    private func startDictation(_ attempt: LaunchAttempt?) async {
         CrashReporting.breadcrumb(
             "Dictation start requested",
             category: "dictation",
-            metadata: diagnosticMetadata(extra: ["attempt": attempt.id.uuidString])
+            metadata: diagnosticMetadata(extra: ["attempt": attempt?.id.uuidString ?? "in_app"])
         )
         guard phase == .idle || phase == .error || phase == .success else {
             CrashReporting.breadcrumb(
@@ -910,8 +910,8 @@ final class DictationCoordinator {
         }
     }
 
-    private func startRealtimeDictation(_ attempt: LaunchAttempt) async throws {
-        let capture = attempt.id
+    private func startRealtimeDictation(_ attempt: LaunchAttempt?) async throws {
+        let capture = attempt?.id ?? UUID()
         let grants = AppGrants(access: access)
         let grant = SimulatedDictation.transcript == nil ? GrantedDictation.requestGrant(from: grants)
             : Task { try await Task.sleep(for: .seconds(86_400)); throw CancellationError() }
@@ -973,7 +973,11 @@ final class DictationCoordinator {
         let duration = dictationStartedAt.map { Date().timeIntervalSince($0) } ?? 0
         dictationStartedAt = nil
 
-        guard let dictation = grantedDictation, let attempt = currentAttempt else { return }
+        let attempt = currentAttempt
+        guard let dictation = grantedDictation else {
+            phase = .idle
+            return
+        }
         grantedDictation = nil
         phase = .processing
         CrashReporting.breadcrumb(
@@ -981,7 +985,7 @@ final class DictationCoordinator {
             category: "audio_capture",
             metadata: diagnosticMetadata(
                 extra: [
-                    "attempt": attempt.id.uuidString,
+                    "attempt": dictation.id.uuidString,
                     "recording_duration_ms": String(Int(duration * 1_000)),
                 ]
             )
@@ -989,7 +993,7 @@ final class DictationCoordinator {
         let captureTailStartedAt = Date()
         let audio = await audioEngine.endRealtimeCapture()
         let captureDetails = [
-            "attempt": attempt.id.uuidString,
+            "attempt": dictation.id.uuidString,
             "capture_tail_ms": String(Int(Date().timeIntervalSince(captureTailStartedAt) * 1_000)),
             "recording_duration_ms": String(Int(duration * 1_000)),
             "wav_bytes": String(audio.providerWAV.count),
@@ -1243,13 +1247,14 @@ final class DictationCoordinator {
         DarwinNotifications.post(DictationBridge.Event.stateChanged)
     }
 
-    private func publishTranscript(_ text: String, entryID: UUID?, attempt: LaunchAttempt) {
+    private func publishTranscript(_ text: String, entryID: UUID?, attempt: LaunchAttempt?) {
         transcript = text
         UIPasteboard.general.setObjects([text], localOnly: false, expirationDate: nil)
         copiedTranscript = entryID.map { CopiedTranscript(id: $0, changeCount: UIPasteboard.general.changeCount) }
 
-        DictationBridge.publishResult(DeliveryResult(attempt: attempt.id, text: text, documentIdentifier: attempt.documentIdentifier, createdAt: .now))
         publishRecentTranscripts()
+        guard let attempt else { return }
+        DictationBridge.publishResult(DeliveryResult(attempt: attempt.id, text: text, documentIdentifier: attempt.documentIdentifier, createdAt: .now))
         if UIApplication.shared.applicationState != .active {
             scheduleKeyboardInsertionReport(for: attempt.id)
         }
@@ -1870,7 +1875,7 @@ private nonisolated enum AudioCommand: Sendable {
     case startSession
     case endSession
     case expireSession(scheduledEnd: Date)
-    case startDictation(LaunchAttempt)
+    case startDictation(LaunchAttempt?)
     case stopDictation
     case stopCapture(UUID)
     case cancelDictation
