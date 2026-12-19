@@ -127,11 +127,14 @@ nonisolated final class GrantedDictation: Sendable {
         let filtering = voice?.profile.isTrusted == true && samples <= VoiceCheck.maximumSamples ? voice : nil
         var attempt = 1
         while true {
+            var uploading = false
             do {
                 let grant = try await grants.grant(maximumAudioSeconds: seconds)
                 guard grant.audioLimitSamples >= samples else { throw AccessTranscriptionError.notEnoughAllowance }
-                let upload = try await Self.upload(url, grant: grant, request: request, speakers: filtering == nil ? nil : .diarize,
-                                                   keepingPCM: filtering != nil, deadline: .seconds(seconds) + serviceMargin)
+                let stream = try await AccessStream.open(grant, languages: request.languages, vocabulary: request.vocabulary,
+                                                         speakers: filtering == nil ? nil : .diarize, style: request.style)
+                uploading = true
+                let upload = try await Self.upload(url, to: stream, keepingPCM: filtering != nil, deadline: .seconds(seconds) + serviceMargin)
                 let transcript = if let filtering, let pcm = upload.pcm {
                     await Self.filter(upload.reply, pcm: pcm, voice: filtering)
                 } else {
@@ -141,15 +144,15 @@ nonisolated final class GrantedDictation: Sendable {
                 return DictationOutcome(disposition: .complete,
                                         transcript: pasteable.map { AccessTranscript(text: $0, voices: transcript.voices, unfilteredText: transcript.unfilteredText) },
                                         model: model, failure: nil, fallbackReason: nil, timing: nil)
-            } catch let failure as BatchUploadFailure {
-                guard attempt < maximumBatchAttempts, TranscriptionRecovery.isUndispatched(failure.cause) else {
-                    let disposition: DictationDisposition = failure.cause is CancellationError ? .canceled
-                        : TranscriptionRecovery.isUndispatched(failure.cause) ? .neverDispatched : .uncertainDispatch
-                    return .failed(disposition, failure.cause, model: model)
-                }
-                attempt += 1
+            } catch is CancellationError {
+                return .failed(.canceled, CancellationError(), model: model)
             } catch {
-                return .failed(error is CancellationError ? .canceled : .neverDispatched, error, model: model)
+                let undispatched = TranscriptionRecovery.isUndispatched(error)
+                if undispatched, attempt < maximumBatchAttempts {
+                    attempt += 1
+                    continue
+                }
+                return .failed(uploading && !undispatched ? .uncertainDispatch : .neverDispatched, error, model: model)
             }
         }
     }
@@ -159,36 +162,26 @@ nonisolated final class GrantedDictation: Sendable {
         let pcm: Data?
     }
 
-    private struct BatchUploadFailure: Error {
-        let cause: any Error
-    }
-
-    @concurrent private static func upload(_ url: URL, grant: AccessGrant, request: DictationRequest, speakers: AccessSpeakers?,
-                                           keepingPCM: Bool, deadline: Duration) async throws -> BatchUpload {
-        let stream = try await AccessStream.open(grant, languages: request.languages, vocabulary: request.vocabulary, speakers: speakers, style: request.style)
+    @concurrent private static func upload(_ url: URL, to stream: AccessStream, keepingPCM: Bool, deadline: Duration) async throws -> BatchUpload {
         defer { stream.cancel() }
-        do {
-            return try await withThrowingTaskGroup(of: BatchUpload.self) { group in
-                group.addTask {
-                    let reader = try OriginalAudioReader(url: url)
-                    var kept = keepingPCM ? Data() : nil
-                    while let chunk = try reader.next() {
-                        guard !chunk.isEmpty else { continue }
-                        kept?.append(chunk)
-                        try await stream.send(chunk)
-                    }
-                    try await stream.finish()
-                    return BatchUpload(reply: try await stream.result, pcm: kept)
+        return try await withThrowingTaskGroup(of: BatchUpload.self) { group in
+            group.addTask {
+                let reader = try OriginalAudioReader(url: url)
+                var kept = keepingPCM ? Data() : nil
+                while let chunk = try reader.next() {
+                    guard !chunk.isEmpty else { continue }
+                    kept?.append(chunk)
+                    try await stream.send(chunk)
                 }
-                group.addTask {
-                    try await Task.sleep(for: deadline)
-                    throw URLError(.timedOut)
-                }
-                defer { group.cancelAll() }
-                return try await group.next()!
+                try await stream.finish()
+                return BatchUpload(reply: try await stream.result, pcm: kept)
             }
-        } catch {
-            throw BatchUploadFailure(cause: error)
+            group.addTask {
+                try await Task.sleep(for: deadline)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            return try await group.next()!
         }
     }
 

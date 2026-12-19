@@ -36,8 +36,10 @@ registerProcessor('capture', CaptureProcessor);
 let context = null;
 let stream = null;
 let node = null;
+let generation = 0;
 let sequence = 0;
 let flushed = null;
+let devices = '';
 
 function post(message) {
   window.webkit.messageHandlers.microphone.postMessage(message);
@@ -57,36 +59,54 @@ async function inputs() {
   return devices.filter((device) => device.kind === 'audioinput').map((device) => ({ id: device.deviceId, label: device.label }));
 }
 
-async function open(deviceId) {
+async function inputIDs() {
+  return (await inputs()).map((input) => input.id).sort().join('|');
+}
+
+navigator.mediaDevices.addEventListener('devicechange', async () => {
+  if (!stream) return;
+  const opened = generation;
+  const current = await inputIDs();
+  if (stream && opened === generation && current !== devices) post({ type: 'ended', generation: opened });
+});
+
+async function open(deviceId, openGeneration) {
   await close();
+  generation = openGeneration;
   sequence = 0;
-  stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      deviceId: deviceId ? { exact: deviceId } : undefined,
-      channelCount: 1,
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: true,
-    },
-  });
-  const track = stream.getAudioTracks()[0];
-  track.onended = () => post({ type: 'ended' });
-  context = new AudioContext();
-  const module = URL.createObjectURL(new Blob([processor], { type: 'application/javascript' }));
-  await context.audioWorklet.addModule(module);
-  URL.revokeObjectURL(module);
-  node = new AudioWorkletNode(context, 'capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-  node.port.onmessage = (event) => {
-    if (event.data.flushed) {
-      if (flushed) flushed();
-      return;
-    }
-    post({ type: 'audio', sequence: sequence++, pcm: base64(event.data.pcm) });
-  };
-  context.createMediaStreamSource(stream).connect(node);
-  node.connect(context.createMediaStreamDestination());
-  await context.resume();
-  return { sampleRate: context.sampleRate, label: track.label };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        deviceId: deviceId ? { exact: deviceId } : undefined,
+        channelCount: 1,
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    });
+    const track = stream.getAudioTracks()[0];
+    track.onended = () => post({ type: 'ended', generation: openGeneration });
+    devices = await inputIDs();
+    context = new AudioContext();
+    const module = URL.createObjectURL(new Blob([processor], { type: 'application/javascript' }));
+    await context.audioWorklet.addModule(module);
+    URL.revokeObjectURL(module);
+    node = new AudioWorkletNode(context, 'capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+    node.port.onmessage = (event) => {
+      if (event.data.flushed) {
+        if (flushed) flushed();
+        return;
+      }
+      post({ type: 'audio', generation: openGeneration, sequence: sequence++, pcm: base64(event.data.pcm) });
+    };
+    context.createMediaStreamSource(stream).connect(node);
+    node.connect(context.createMediaStreamDestination());
+    await context.resume();
+    return { sampleRate: context.sampleRate, label: track.label };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }
 
 async function flush() {

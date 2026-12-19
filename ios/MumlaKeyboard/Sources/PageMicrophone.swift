@@ -8,7 +8,6 @@ final class PageMicrophone: NSObject {
         case pageUnavailable
         case noBuiltInMicrophone
         case openTimedOut
-        case ended
     }
 
     struct Input: Equatable, Sendable {
@@ -19,16 +18,25 @@ final class PageMicrophone: NSObject {
     static let origin = URL(string: "https://keyboard.mumla.esmadil.se/")!
     private static let openTimeout: Duration = .seconds(5)
 
-    var onAudio: ((Int, Data) -> Void)?
-    var onEnded: (() -> Void)?
+    struct Opened: Sendable {
+        let sampleRate: Double
+        let generation: Int
+    }
+
+    var onAudio: ((_ generation: Int, _ sequence: Int, _ pcm: Data) -> Void)?
+    var onEnded: ((_ generation: Int) -> Void)?
 
     private var webView: WKWebView?
     private var loading: CheckedContinuation<Void, any Error>?
     private var isLoaded = false
     private var isOpen = false
+    private var generation = 0
 
     func warm(in host: UIView) {
-        guard webView == nil else { return }
+        if let webView {
+            if webView.superview !== host { host.addSubview(webView) }
+            return
+        }
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -57,12 +65,12 @@ final class PageMicrophone: NSObject {
         isOpen = false
     }
 
-    func open(in host: UIView, excluding unwanted: Set<String>, builtIn: String?) async throws -> Double {
+    func open(in host: UIView, builtIn: String) async throws -> Opened {
         do {
-            return try await openOnce(in: host, excluding: unwanted, builtIn: builtIn)
+            return try await withinOpenTimeout { try await self.openOnce(in: host, builtIn: builtIn) }
         } catch Failure.pageUnavailable {
             discard()
-            return try await openOnce(in: host, excluding: unwanted, builtIn: builtIn)
+            return try await withinOpenTimeout { try await self.openOnce(in: host, builtIn: builtIn) }
         }
     }
 
@@ -77,52 +85,58 @@ final class PageMicrophone: NSObject {
         _ = try? await call("await close(); return 0;")
     }
 
-    private func openOnce(in host: UIView, excluding unwanted: Set<String>, builtIn: String?) async throws -> Double {
+    private func openOnce(in host: UIView, builtIn: String) async throws -> Opened {
         warm(in: host)
         try await loaded()
-        let inputs = try await self.inputs()
-        let chosen = Self.builtInInput(in: inputs, builtIn: builtIn, unwanted: unwanted)
-        guard chosen != nil || inputs.allSatisfy({ $0.label.isEmpty }) else { throw Failure.noBuiltInMicrophone }
+        let chosen = try await inputs().first { $0.label == builtIn }
         var opened = try await openPage(deviceID: chosen?.id)
-        if !Self.isBuiltIn(label: opened.label, builtIn: builtIn, unwanted: unwanted) {
-            guard chosen == nil, let retry = Self.builtInInput(in: try await self.inputs(), builtIn: builtIn, unwanted: unwanted) else {
+        if opened.label != builtIn {
+            guard chosen == nil, let retry = try await inputs().first(where: { $0.label == builtIn }) else {
                 await close()
                 throw Failure.noBuiltInMicrophone
             }
             opened = try await openPage(deviceID: retry.id)
-            guard Self.isBuiltIn(label: opened.label, builtIn: builtIn, unwanted: unwanted) else {
+            guard opened.label == builtIn else {
                 await close()
                 throw Failure.noBuiltInMicrophone
             }
         }
-        return opened.sampleRate
+        return Opened(sampleRate: opened.sampleRate, generation: opened.generation)
     }
 
-    private struct Opened: Sendable {
+    private struct PageOpened: Sendable {
         let sampleRate: Double
         let label: String
+        let generation: Int
     }
 
-    private func openPage(deviceID: String?) async throws -> Opened {
-        let opened = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Opened, any Error>) in
+    private func withinOpenTimeout<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws -> Value {
+        let work = Task { @MainActor in try await operation() }
+        let result = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Value, any Error>) in
             let once = Once(continuation)
-            Task { @MainActor in
-                do { once.resume(with: .success(try await self.openCall(deviceID: deviceID))) }
-                catch { once.resume(with: .failure(error)) }
-            }
+            Task { @MainActor in once.resume(with: await work.result) }
             Task { @MainActor in
                 try? await Task.sleep(for: Self.openTimeout)
-                if once.resume(with: .failure(Failure.openTimedOut)) { self.discard() }
+                if once.resume(with: .failure(Failure.openTimedOut)) {
+                    work.cancel()
+                    self.discard()
+                }
             }
         }
-        isOpen = true
-        return opened
+        return result
     }
 
-    private func openCall(deviceID: String?) async throws -> Opened {
-        let result = try await call("return await open(deviceId);", arguments: ["deviceId": deviceID ?? NSNull()])
+    private func openPage(deviceID: String?) async throws -> PageOpened {
+        generation += 1
+        let opening = generation
+        let result = try await call("return await open(deviceId, generation);", arguments: ["deviceId": deviceID ?? NSNull(), "generation": opening])
         guard let values = result as? [String: Any], let rate = values["sampleRate"] as? Double, rate > 0 else { throw Failure.pageUnavailable }
-        return Opened(sampleRate: rate, label: values["label"] as? String ?? "")
+        isOpen = true
+        if Task.isCancelled {
+            await close()
+            throw CancellationError()
+        }
+        return PageOpened(sampleRate: rate, label: values["label"] as? String ?? "", generation: opening)
     }
 
     private func inputs() async throws -> [Input] {
@@ -131,16 +145,6 @@ final class PageMicrophone: NSObject {
             guard let id = value["id"] as? String else { return nil }
             return Input(id: id, label: value["label"] as? String ?? "")
         }
-    }
-
-    nonisolated static func builtInInput(in inputs: [Input], builtIn: String?, unwanted: Set<String>) -> Input? {
-        inputs.first { isBuiltIn(label: $0.label, builtIn: builtIn, unwanted: unwanted) }
-    }
-
-    nonisolated static func isBuiltIn(label: String, builtIn: String?, unwanted: Set<String>) -> Bool {
-        guard !label.isEmpty else { return false }
-        if let builtIn { return label == builtIn }
-        return !unwanted.contains(label)
     }
 
     private func loaded() async throws {
@@ -165,11 +169,12 @@ final class PageMicrophone: NSObject {
         guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
         switch type {
         case "audio":
-            guard let sequence = message["sequence"] as? Int, let encoded = message["pcm"] as? String,
-                  let pcm = Data(base64Encoded: encoded) else { return }
-            onAudio?(sequence, pcm)
+            guard let generation = message["generation"] as? Int, let sequence = message["sequence"] as? Int,
+                  let encoded = message["pcm"] as? String, let pcm = Data(base64Encoded: encoded) else { return }
+            onAudio?(generation, sequence, pcm)
         case "ended":
-            onEnded?()
+            guard let generation = message["generation"] as? Int else { return }
+            onEnded?(generation)
         default:
             break
         }
@@ -199,7 +204,7 @@ extension PageMicrophone: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         let wasOpen = isOpen
         discard()
-        if wasOpen { onEnded?() }
+        if wasOpen { onEnded?(generation) }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {

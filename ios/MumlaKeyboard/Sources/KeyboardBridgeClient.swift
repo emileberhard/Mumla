@@ -24,6 +24,7 @@ final class KeyboardBridgeClient {
     private(set) var recordingStartDate: Date?
     private(set) var recordingDeadline: Date?
     private(set) var appIsAlive = false
+    private(set) var appInForeground = false
     private(set) var sessionActive = false
     private(set) var audioLevel: Double = 0
     private(set) var errorMessage = ""
@@ -35,14 +36,22 @@ final class KeyboardBridgeClient {
     var needsInputModeSwitchKey = true
     var blocker: DictationRoute.LaunchReason?
     var local = LocalCapture(phase: .idle, recordingStartDate: nil, recordingDeadline: nil, level: 0) {
-        didSet { if local != oldValue { refresh() } }
+        didSet {
+            var levelOnly = local
+            levelOnly.level = oldValue.level
+            if levelOnly == oldValue, isLocal {
+                audioLevel = local.level
+            } else if local != oldValue {
+                refresh()
+            }
+        }
     }
 
     /// Inserts each fresh result at most once while this keyboard owns
     /// delivery; returning false leaves the result for the next keyboard.
     var onTranscript: ((String) -> Bool)?
     var documentIdentifier: (() -> UUID?)?
-    var startLocal: (() -> Void)?
+    var startLocal: ((UUID) -> Void)?
     var stopLocal: (() -> Void)?
     var cancelLocal: (() -> Void)?
 
@@ -62,7 +71,7 @@ final class KeyboardBridgeClient {
     }
 
     var route: DictationRoute {
-        .resolve(blocker: blocker, appIsLive: appIsAlive && sessionActive)
+        .resolve(blocker: blocker, appIsLive: appIsAlive && sessionActive, appInForeground: appInForeground)
     }
 
     var canDictateNow: Bool {
@@ -94,6 +103,7 @@ final class KeyboardBridgeClient {
 #endif
 
     func activate() {
+        launchAttempt = UUID()
         if !isActive {
             isActive = true
             Self.activeClientCount += 1
@@ -154,13 +164,21 @@ final class KeyboardBridgeClient {
     }
 
     func requestStart() {
+        start(attempt: UUID())
+    }
+
+    func resume(_ attempt: UUID) {
+        start(attempt: attempt)
+    }
+
+    private func start(attempt: UUID) {
         claimTranscripts(.startRequested)
         switch route {
         case .keyboard:
-            startLocal?()
+            startLocal?(attempt)
         case .app:
             guard let defaults = sharedDefaults else { return }
-            DictationBridge.writeCommand(.start, documentIdentifier: documentIdentifier?(), defaults: defaults, now: Date())
+            DictationBridge.writeCommand(.start, attempt: attempt, documentIdentifier: documentIdentifier?(), defaults: defaults, now: Date())
             DarwinNotifications.post(DictationBridge.Event.startRequested)
         case .launch:
             break
@@ -174,7 +192,7 @@ final class KeyboardBridgeClient {
             return
         }
         guard let defaults = sharedDefaults else { return }
-        DictationBridge.writeCommand(.stop, documentIdentifier: nil, defaults: defaults, now: Date())
+        DictationBridge.writeCommand(.stop, attempt: UUID(), documentIdentifier: nil, defaults: defaults, now: Date())
         DarwinNotifications.post(DictationBridge.Event.stopRequested)
     }
 
@@ -184,7 +202,7 @@ final class KeyboardBridgeClient {
             return
         }
         guard let defaults = sharedDefaults else { return }
-        DictationBridge.writeCommand(.cancel, documentIdentifier: nil, defaults: defaults, now: Date())
+        DictationBridge.writeCommand(.cancel, attempt: UUID(), documentIdentifier: nil, defaults: defaults, now: Date())
         DarwinNotifications.post(DictationBridge.Event.cancelRequested)
     }
 
@@ -207,10 +225,9 @@ final class KeyboardBridgeClient {
                                   metadata: deliveryMetadata(["attempt": heldResult.attempt.uuidString]))
     }
 
-    func microphoneFailed() {
+    func microphoneFailed(attempt: UUID) {
         blocker = .microphone
-        launchAttempt = UUID()
-        if route == .app { requestStart() }
+        if route == .app { start(attempt: attempt) }
     }
 
     func refresh() {
@@ -218,6 +235,7 @@ final class KeyboardBridgeClient {
         guard isActive else { return }
         guard hasFullAccess, let defaults = sharedDefaults else {
             appIsAlive = false
+            appInForeground = false
             sessionActive = false
             appPhase = .idle
             recordingStartDate = nil
@@ -229,6 +247,7 @@ final class KeyboardBridgeClient {
         }
 
         appIsAlive = DictationBridge.appIsLive(defaults: defaults)
+        appInForeground = DictationBridge.appIsForeground(defaults: defaults)
         sessionActive = defaults.bool(forKey: DictationBridge.DefaultsKey.sessionActive) && appIsAlive
         appPhase = appIsAlive
             ? DictationPhase(rawValue: defaults.string(forKey: DictationBridge.DefaultsKey.phase) ?? "") ?? .idle
@@ -270,7 +289,7 @@ final class KeyboardBridgeClient {
         }
         let owner = defaults.string(forKey: DictationBridge.DefaultsKey.deliveryOwner)
         guard let onTranscript, result.isFresh(), owner == clientID, documentIdentifier?() == result.documentIdentifier else {
-            heldResult = result
+            heldResult = result.isFresh() ? result : nil
             if owner != clientID {
                 reportDeliveryDecisionOnce("left_for_owner", attempt: result.attempt) {
                     CrashReporting.breadcrumb(
@@ -286,7 +305,7 @@ final class KeyboardBridgeClient {
         DictationBridge.writeReceipt(attempt: result.attempt, defaults: defaults)
         guard onTranscript(result.text) else {
             defaults.removeObject(forKey: DictationBridge.DefaultsKey.deliveryReceipt)
-            heldResult = result
+            heldResult = result.isFresh() ? result : nil
             reportDeliveryDecisionOnce("insertion_refused", attempt: result.attempt) {
                 CrashReporting.capture(
                     message: "Owning keyboard could not insert transcript",

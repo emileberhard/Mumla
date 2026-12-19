@@ -128,6 +128,7 @@ nonisolated final class OriginalAudioReader {
         file = try AVAudioFile(forReading: url)
         guard let format = OriginalAudio.pcm16Format(sampleRate: OriginalAudio.batchProviderSampleRate) else { throw OriginalAudioError.conversionFailed }
         converter = StreamingAudioConverter(outputFormat: format)
+        guard converter.supports(file.processingFormat) else { throw OriginalAudioError.conversionFailed }
         sampleCount = Int((Double(file.length) * Double(OriginalAudio.batchProviderSampleRate) / file.processingFormat.sampleRate).rounded(.up))
     }
 

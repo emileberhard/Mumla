@@ -1,6 +1,5 @@
 #import "InputContextBridge.h"
 
-#import <dlfcn.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <stdlib.h>
@@ -112,59 +111,11 @@ static NSString *WCArbiterHostBundleIdentifier(void) {
     }
 }
 
-// iOS 26.4 stopped resolving the host through this XPC route; it is retained
-// only as a fallback for runtimes where the arbiter surface is absent.
-static NSString *WCPlugInKitHostBundleIdentifier(int hostProcessIdentifier) {
-    if (hostProcessIdentifier <= 0) return nil;
-
-    Class serviceClass = NSClassFromString(@"PKService");
-    id service = WCObjectResult(serviceClass, @"defaultService");
-    id personalities = WCObjectResult(service, @"personalities");
-    NSString *extensionIdentifier = NSBundle.mainBundle.bundleIdentifier;
-    if (![personalities isKindOfClass:NSDictionary.class]
-        || extensionIdentifier.length == 0) {
-        return nil;
-    }
-
-    id extensionPersonality = ((NSDictionary *)personalities)[extensionIdentifier];
-    if (![extensionPersonality isKindOfClass:NSDictionary.class]) return nil;
-
-    id hostInfo = ((NSDictionary *)extensionPersonality)[@(hostProcessIdentifier)];
-    id connection = WCObjectResult(hostInfo, @"connection");
-    id transport = WCObjectResult(connection, @"_xpcConnection");
-    if (!transport) return nil;
-
-    void *library = dlopen("/usr/lib/libc.dylib", RTLD_NOW);
-    if (!library) return nil;
-
-    typedef char *(*WCCopyBundleIdentifier)(void *);
-    WCCopyBundleIdentifier copyBundleIdentifier =
-        (WCCopyBundleIdentifier)dlsym(library, "xpc_connection_copy_bundle_id");
-    if (!copyBundleIdentifier) {
-        dlclose(library);
-        return nil;
-    }
-
-    char *copiedIdentifier = copyBundleIdentifier((__bridge void *)transport);
-    NSString *bundleIdentifier = copiedIdentifier
-        ? [NSString stringWithUTF8String:copiedIdentifier]
-        : nil;
-    free(copiedIdentifier);
-    dlclose(library);
-
-    return WCIsUsableBundleIdentifier(bundleIdentifier) ? bundleIdentifier : nil;
-}
-
-// Keyboard extensions have no public host-identity API. Both strategies return
-// nil on any unsupported runtime state, so the manual return flow stays intact
-// whenever the host cannot be identified.
+// Keyboard extensions have no public host-identity API. The arbiter lookup
+// returns nil on any unsupported runtime state, so the manual return flow stays
+// intact whenever the host cannot be identified.
 NSString *WCResolveHostBundleIdentifier(UIInputViewController *controller) {
-    int hostProcessIdentifier = WCHostProcessIdentifier(controller);
-
-    NSString *identifier = WCArbiterHostBundleIdentifier();
-    if (identifier) return identifier;
-
-    return WCPlugInKitHostBundleIdentifier(hostProcessIdentifier);
+    return WCArbiterHostBundleIdentifier();
 }
 
 int WCResolveHostProcessIdentifier(UIInputViewController *controller) {

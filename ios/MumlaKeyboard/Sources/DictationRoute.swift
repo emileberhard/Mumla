@@ -4,6 +4,7 @@ nonisolated enum DictationRoute: Equatable, Sendable {
     enum LaunchReason: String, Sendable {
         case noSession = "no_session"
         case sessionRejected = "session_rejected"
+        case allowanceExhausted = "allowance_exhausted"
         case noSnapshot = "no_snapshot"
         case accountChanged = "account_changed"
         case storage
@@ -14,7 +15,8 @@ nonisolated enum DictationRoute: Equatable, Sendable {
     case app
     case launch(LaunchReason)
 
-    static func resolve(blocker: LaunchReason?, appIsLive: Bool) -> Self {
+    static func resolve(blocker: LaunchReason?, appIsLive: Bool, appInForeground: Bool) -> Self {
+        if appIsLive, appInForeground { return .app }
         guard let blocker else { return .keyboard }
         return appIsLive ? .app : .launch(blocker)
     }

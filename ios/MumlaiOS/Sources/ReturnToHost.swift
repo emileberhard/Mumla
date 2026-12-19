@@ -40,6 +40,7 @@ enum ReturnToHost {
         let sendSelector = NSSelectorFromString("sendResponseForDestination:")
         guard UIApplication.shared.responds(to: actionSelector),
               let action = UIApplication.shared.perform(actionSelector)?.takeUnretainedValue() as? NSObject,
+              action.responds(to: NSSelectorFromString("destinations")),
               let destinations = action.value(forKey: "destinations") as? [NSNumber],
               destinations.contains(0),
               action.responds(to: sendSelector) else { return false }

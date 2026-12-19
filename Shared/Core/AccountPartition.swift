@@ -12,11 +12,12 @@ nonisolated final class AccountPartitionLease: Sendable {
 }
 
 nonisolated enum AccountPartition {
+    static func name(ownerID: String) -> String {
+        SHA256.hash(data: Data(ownerID.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     static func directory(root: URL, ownerID: String?) -> URL {
-        let name = ownerID.map {
-            SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined()
-        } ?? "unconfirmed"
-        return root.appendingPathComponent("Accounts", isDirectory: true)
-            .appendingPathComponent(name, isDirectory: true)
+        root.appendingPathComponent("Accounts", isDirectory: true)
+            .appendingPathComponent(ownerID.map(name(ownerID:)) ?? "unconfirmed", isDirectory: true)
     }
 }

@@ -39,8 +39,8 @@ nonisolated enum DictationBridge {
                              createdAt: Date(timeIntervalSince1970: timestamp))
     }
 
-    static func writeCommand(_ command: Command, documentIdentifier: UUID?, defaults: UserDefaults, now: Date) {
-        var record: [String: Any] = ["id": UUID().uuidString, "timestamp": now.timeIntervalSince1970]
+    static func writeCommand(_ command: Command, attempt: UUID, documentIdentifier: UUID?, defaults: UserDefaults, now: Date) {
+        var record: [String: Any] = ["id": attempt.uuidString, "timestamp": now.timeIntervalSince1970]
         record["document"] = documentIdentifier?.uuidString
         defaults.set(record, forKey: command.recordKey)
         defaults.synchronize()
@@ -118,9 +118,10 @@ nonisolated enum DictationBridge {
         defaults.synchronize()
     }
 
-    static func publishLiveness(defaults: UserDefaults? = sharedDefaults, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        guard let defaults else { return }
-        defaults.set([BootSession.current, String(uptime)], forKey: DefaultsKey.liveness)
+    static func publishLiveness(foreground: Bool, defaults: UserDefaults? = sharedDefaults,
+                                uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let defaults, let boot = BootSession.current else { return }
+        defaults.set([boot, String(uptime), foreground ? "foreground" : "background"], forKey: DefaultsKey.liveness)
     }
 
     static func clearLiveness() {
@@ -131,9 +132,17 @@ nonisolated enum DictationBridge {
     }
 
     static func appIsLive(defaults: UserDefaults, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
-        guard let lease = defaults.stringArray(forKey: DefaultsKey.liveness), lease.count == 2,
-              lease[0] == BootSession.current, let beat = TimeInterval(lease[1]) else { return false }
-        return uptime - beat >= 0 && uptime - beat < livenessStaleAfter
+        liveLease(defaults: defaults, uptime: uptime) != nil
+    }
+
+    static func appIsForeground(defaults: UserDefaults, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        liveLease(defaults: defaults, uptime: uptime)?[2] == "foreground"
+    }
+
+    private static func liveLease(defaults: UserDefaults, uptime: TimeInterval) -> [String]? {
+        guard let lease = defaults.stringArray(forKey: DefaultsKey.liveness), lease.count == 3, let boot = BootSession.current,
+              lease[0] == boot, let beat = TimeInterval(lease[1]), uptime - beat >= 0, uptime - beat < livenessStaleAfter else { return nil }
+        return lease
     }
 
     static func publishResult(_ result: DeliveryResult, defaults: UserDefaults? = sharedDefaults) {
@@ -290,11 +299,11 @@ nonisolated struct DeliveryResult: Codable, Equatable, Sendable {
 }
 
 nonisolated enum BootSession {
-    static let current: String = {
+    static let current: String? = {
         var size = 0
-        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return "unknown" }
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return nil }
         var bytes = [CChar](repeating: 0, count: size)
-        guard sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 else { return "unknown" }
+        guard sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 else { return nil }
         return String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }()
 }

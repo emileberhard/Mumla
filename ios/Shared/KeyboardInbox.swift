@@ -3,6 +3,7 @@ import Foundation
 
 nonisolated struct KeyboardDictationSnapshot: Codable, Equatable, Sendable {
     let account: String
+    let owner: String
     let request: DictationRequest
     let plan: DictationPlan
     let archive: KeyboardCaptureArchive
@@ -17,12 +18,6 @@ nonisolated struct KeyboardAttempt: Codable, Equatable, Sendable {
         case ready
     }
 
-    struct Lease: Codable, Equatable, Sendable {
-        let bootSession: String
-        let launch: UUID
-        var beat: TimeInterval
-    }
-
     struct Result: Codable, Equatable, Sendable {
         let text: String
         let unfilteredText: String?
@@ -32,16 +27,16 @@ nonisolated struct KeyboardAttempt: Codable, Equatable, Sendable {
     let id: UUID
     let startedAt: Date
     let archive: KeyboardCaptureArchive
+    let owner: String
     var state: State
-    var lease: Lease
+    var lease: CaptureLease
     var durationMilliseconds: Int?
     var disposition: DictationDisposition?
     var result: Result?
 }
 
 nonisolated struct KeyboardInbox: Sendable {
-    static let capacityBytes: Int64 = 172_800_000
-    static let staleBeat: TimeInterval = 15
+    static let capacityBytes: Int64 = 240_000_000
 
     let root: URL
 
@@ -81,14 +76,13 @@ nonisolated struct KeyboardInbox: Sendable {
         return (try? base.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
     }
 
-    static func isOrphaned(_ attempt: KeyboardAttempt, launch: UUID, bootSession: String = BootSession.current,
+    static func isOrphaned(_ attempt: KeyboardAttempt, launch: UUID, bootSession: String? = BootSession.current,
                            uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
-        guard attempt.state == .writing, attempt.lease.launch != launch else { return false }
-        return attempt.lease.bootSession != bootSession || uptime - attempt.lease.beat > staleBeat
+        attempt.state == .writing && attempt.lease.isAbandoned(by: launch, bootSession: bootSession, uptime: uptime)
     }
 
-    static func isAdoptable(_ attempt: KeyboardAttempt, bootSession: String = BootSession.current) -> Bool {
-        attempt.state == .ready || attempt.lease.bootSession != bootSession
+    static func isAdoptable(_ attempt: KeyboardAttempt, bootSession: String? = BootSession.current) -> Bool {
+        attempt.state == .ready || attempt.lease.isFromEarlierBoot(than: bootSession)
     }
 }
 
@@ -109,18 +103,18 @@ nonisolated struct KeyboardSnapshotStore: Sendable {
 
     func publish(_ snapshot: KeyboardDictationSnapshot?, voiceProfile: URL?) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let profile = snapshot?.voices == .onlyMine ? voiceProfile.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } : nil
+        if let profile {
+            let staged = directory.appending(path: "VoiceProfile.json.staged")
+            try? FileManager.default.removeItem(at: staged)
+            try FileManager.default.copyItem(at: profile, to: staged)
+            _ = try FileManager.default.replaceItemAt(voiceProfileURL, withItemAt: staged)
+        }
         if let snapshot {
             try JSONEncoder().encode(snapshot).write(to: snapshotURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } else {
             try? FileManager.default.removeItem(at: snapshotURL)
         }
-        if let voiceProfile, snapshot?.voices == .onlyMine, FileManager.default.fileExists(atPath: voiceProfile.path) {
-            let staged = directory.appending(path: "VoiceProfile.json.staged")
-            try? FileManager.default.removeItem(at: staged)
-            try FileManager.default.copyItem(at: voiceProfile, to: staged)
-            _ = try FileManager.default.replaceItemAt(voiceProfileURL, withItemAt: staged)
-        } else {
-            try? FileManager.default.removeItem(at: voiceProfileURL)
-        }
+        if profile == nil { try? FileManager.default.removeItem(at: voiceProfileURL) }
     }
 }

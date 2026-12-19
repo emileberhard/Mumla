@@ -11,13 +11,13 @@ struct DictationCommandTests {
 
         let missingRecord = DictationBridge.consumeCommand(command, defaults: fixture.defaults, now: now)
         #expect(missingRecord == nil)
-        DictationBridge.writeCommand(command, documentIdentifier: nil, defaults: fixture.defaults, now: now)
+        DictationBridge.writeCommand(command, attempt: UUID(), documentIdentifier: nil, defaults: fixture.defaults, now: now)
         let firstDelivery = DictationBridge.consumeCommand(command, defaults: fixture.defaults, now: now.addingTimeInterval(4))
         #expect(firstDelivery != nil)
         let repeatedDelivery = DictationBridge.consumeCommand(command, defaults: fixture.defaults, now: now.addingTimeInterval(4))
         #expect(repeatedDelivery == nil)
 
-        DictationBridge.writeCommand(command, documentIdentifier: nil, defaults: fixture.defaults, now: now)
+        DictationBridge.writeCommand(command, attempt: UUID(), documentIdentifier: nil, defaults: fixture.defaults, now: now)
         let newRecord = DictationBridge.consumeCommand(command, defaults: fixture.defaults, now: now.addingTimeInterval(4))
         #expect(newRecord != nil)
     }
@@ -27,7 +27,7 @@ struct DictationCommandTests {
         defer { fixture.cleanUp() }
         let now = Date(timeIntervalSince1970: 1_000)
 
-        DictationBridge.writeCommand(.start, documentIdentifier: nil, defaults: fixture.defaults, now: now)
+        DictationBridge.writeCommand(.start, attempt: UUID(), documentIdentifier: nil, defaults: fixture.defaults, now: now)
         let firstLaunch = DictationBridge.consumeCommand(.start, defaults: fixture.defaults, now: now.addingTimeInterval(1))
         #expect(firstLaunch != nil)
         let relaunchedDefaults = UserDefaults(suiteName: fixture.suite)!
@@ -41,7 +41,7 @@ struct DictationCommandTests {
         defer { fixture.cleanUp() }
         let writtenAt = Date(timeIntervalSince1970: 1_000)
 
-        DictationBridge.writeCommand(.start, documentIdentifier: nil, defaults: fixture.defaults, now: writtenAt)
+        DictationBridge.writeCommand(.start, attempt: UUID(), documentIdentifier: nil, defaults: fixture.defaults, now: writtenAt)
 
         let outsideWindow = DictationBridge.consumeCommand(.start, defaults: fixture.defaults, now: writtenAt.addingTimeInterval(age))
         #expect(outsideWindow == nil)
@@ -52,8 +52,8 @@ struct DictationCommandTests {
         defer { fixture.cleanUp() }
         let now = Date(timeIntervalSince1970: 1_000)
 
-        DictationBridge.writeCommand(.start, documentIdentifier: nil, defaults: fixture.defaults, now: now)
-        DictationBridge.writeCommand(.stop, documentIdentifier: nil, defaults: fixture.defaults, now: now.addingTimeInterval(0.1))
+        DictationBridge.writeCommand(.start, attempt: UUID(), documentIdentifier: nil, defaults: fixture.defaults, now: now)
+        DictationBridge.writeCommand(.stop, attempt: UUID(), documentIdentifier: nil, defaults: fixture.defaults, now: now.addingTimeInterval(0.1))
 
         let start = DictationBridge.consumeCommand(.start, defaults: fixture.defaults, now: now.addingTimeInterval(1))
         #expect(start != nil)
@@ -70,10 +70,12 @@ struct DictationCommandTests {
         defer { fixture.cleanUp() }
         let now = Date(timeIntervalSince1970: 1_000)
         let document = UUID()
+        let attempt = UUID()
 
-        DictationBridge.writeCommand(.start, documentIdentifier: document, defaults: fixture.defaults, now: now)
+        DictationBridge.writeCommand(.start, attempt: attempt, documentIdentifier: document, defaults: fixture.defaults, now: now)
         let start = try #require(DictationBridge.consumeCommand(.start, defaults: fixture.defaults, now: now.addingTimeInterval(1)))
 
+        #expect(start.id == attempt)
         #expect(start.documentIdentifier == document)
         #expect(start.createdAt == now)
         #expect(fixture.defaults.string(forKey: "dictation.command.start.consumed") == start.id.uuidString)

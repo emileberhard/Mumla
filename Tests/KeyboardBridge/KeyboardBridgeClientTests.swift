@@ -206,6 +206,26 @@ struct KeyboardBridgeClientTests {
         #expect(submissions == [Fixture.text])
     }
 
+    @Test(arguments: [(0.0, true), (60.0, false)])
+    func aResultForAnotherFieldIsOfferedOnlyWhileFresh(age: TimeInterval, offered: Bool) {
+        let fixture = Fixture()
+        defer { fixture.cleanUp() }
+        let client = fixture.makeClient()
+        defer { client.deactivate() }
+        var submissions: [String] = []
+        client.onTranscript = { submissions.append($0); return true }
+        client.documentIdentifier = { UUID() }
+        fixture.publish(age: age)
+
+        fixture.show(client)
+
+        #expect(submissions.isEmpty)
+        #expect((client.heldResult != nil) == offered)
+        client.insertHeldResult()
+        #expect(submissions == (offered ? [Fixture.text] : []))
+        #expect((fixture.insertedID == Fixture.transcriptID) == offered)
+    }
+
     @Test(arguments: [
         (KeyboardAccessState.allowanceSpent(resetsAt: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded() + 3_600)), true),
         (.allowanceSpent(resetsAt: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded() - 60)), false),
@@ -256,7 +276,7 @@ struct KeyboardBridgeClientTests {
 
         init() {
             shared = UserDefaults(suiteName: sharedSuite)!
-            DictationBridge.publishLiveness(defaults: shared)
+            DictationBridge.publishLiveness(foreground: false, defaults: shared)
             shared.set(true, forKey: DictationBridge.DefaultsKey.sessionActive)
             shared.set(DictationPhase.success.rawValue, forKey: DictationBridge.DefaultsKey.phase)
         }

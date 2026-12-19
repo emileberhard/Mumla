@@ -734,6 +734,20 @@ final class MumlaDataStore {
 
     /// Commits the encoded original before starting transcription. Failures stay
     /// visible and never cause the captured input to be deleted.
+    private func insertLibraryRecording(id: UUID, original bytes: Data, createdAt: Date, source: String, durationMilliseconds: Int?,
+                                        into destination: ModelContext) throws {
+        let info = AudioRecordingInfo(
+            id: id, createdAt: createdAt, providerRawValue: TranscriptionProviderType.dictation.rawValue,
+            providerDisplayName: TranscriptionProviderType.dictationDisplayName, deviceName: Self.deviceName,
+            source: "unified/" + source, durationMilliseconds: durationMilliseconds,
+            byteCount: bytes.count, sha256: AudioArchive.digest(bytes), fileType: .caf
+        )
+        let existingID = id
+        guard try destination.fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == existingID })).isEmpty else { return }
+        destination.insert(try AudioRecording(info: info))
+        try destination.save()
+    }
+
     func saveOriginalAudio(
         _ original: Result<URL, any Error>,
         source: String,
@@ -752,18 +766,8 @@ final class MumlaDataStore {
             catch where !FileManager.default.fileExists(atPath: url.path) {
                 bytes = try Data(contentsOf: try await library.original(for: id), options: .mappedIfSafe)
             }
-            let info = AudioRecordingInfo(
-                id: id, createdAt: .now, providerRawValue: providerRawValue,
-                providerDisplayName: TranscriptionProviderType.dictationDisplayName, deviceName: Self.deviceName,
-                source: "unified/" + source, durationMilliseconds: durationMilliseconds,
-                byteCount: bytes.count, sha256: AudioArchive.digest(bytes), fileType: .caf
-            )
-            let destination = target.mainContext
-            let existingID = id
-            if try destination.fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == existingID })).isEmpty {
-                destination.insert(try AudioRecording(info: info))
-                try destination.save()
-            }
+            try insertLibraryRecording(id: id, original: bytes, createdAt: .now, source: source,
+                                       durationMilliseconds: durationMilliseconds, into: target.mainContext)
             return id
         }
         let id: UUID
@@ -919,19 +923,26 @@ final class MumlaDataStore {
         }
     }
 
-    func importKeyboardCapture(id: UUID, folder: URL, archive: KeyboardCaptureArchive, durationMilliseconds: Int?) async throws {
-        if archive == .library, let library {
-            let original = try await library.adoptKeyboardCapture(folder: folder)
-            captureContexts[id] = container
-            _ = try await saveOriginalAudio(.success(original), source: "keyboard", durationMilliseconds: durationMilliseconds)
-            return
+    var partitionOwner: String? {
+        confirmedAccountID.map(AccountPartition.name(ownerID:))
+    }
+
+    func importKeyboardCapture(id: UUID, folder: URL, archive: KeyboardCaptureArchive, createdAt: Date, durationMilliseconds: Int?) async throws {
+        if archive == .library { captureContexts[id] = container }
+        guard !hasRecording(id) else { return }
+        switch archive {
+        case .library:
+            guard let library else { throw DictationLibraryError.accountUnavailable }
+            let original = try await library.adoptKeyboardCapture(id: id, folder: folder)
+            try insertLibraryRecording(id: id, original: try Data(contentsOf: original, options: .mappedIfSafe), createdAt: createdAt,
+                                       source: "keyboard", durationMilliseconds: durationMilliseconds, into: context)
+        case .local:
+            _ = try await saveAudio(.file(try DictationCaptureWriter.sealedOriginal(in: folder)), id: id, createdAt: createdAt,
+                                    providerRawValue: TranscriptionProviderType.dictation.rawValue,
+                                    providerDisplayName: TranscriptionProviderType.dictationDisplayName, source: "keyboard",
+                                    durationMilliseconds: durationMilliseconds, fileType: .caf)
+            try? FileManager.default.removeItem(at: folder)
         }
-        let original = folder.appending(path: "original.caf")
-        guard FileManager.default.fileExists(atPath: original.path) else { throw DictationLibraryError.noAudio }
-        _ = try await saveAudio(.file(original), id: id, providerRawValue: TranscriptionProviderType.dictation.rawValue,
-                                providerDisplayName: TranscriptionProviderType.dictationDisplayName, source: "keyboard",
-                                durationMilliseconds: durationMilliseconds, fileType: .caf)
-        try? FileManager.default.removeItem(at: folder)
     }
 
     func hasRecording(_ id: UUID) -> Bool {

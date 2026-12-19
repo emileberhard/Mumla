@@ -278,9 +278,9 @@ container `iCloud.emileberhard.WisprClone`.
 [Keyboard dictation](docs/design/keyboard-dictation.md) records the design.
 
 - The keyboard records the built-in microphone through a hidden WebKit page,
-  failing closed on other inputs, and transcribes with `GrantedDictation`.
-  Only the app adopts its `KeyboardCaptures` inbox into history. Otherwise it
-  uses the live app's session or launches the app with a one-use attempt.
+  failing closed on other inputs, and transcribes with `GrantedDictation`;
+  the app alone adopts its `KeyboardCaptures` inbox. Otherwise it uses the
+  live app's session, or launches the app for one and resumes the attempt.
 - The keyboard shows dictation controls and special characters only; users
   switch keyboards for letters. `ABC` uses `advanceToNextInputMode()`; never
   duplicate or customize the system Globe and Dictation controls.
@@ -290,9 +290,9 @@ container `iCloud.emileberhard.WisprClone`.
   alive, sometimes without `viewWillDisappear`, so "active" never means "on
   screen". Only the delivery owner inserts, into the attempt's own document
   within `DictationBridge.resultFreshnessWindow`, writing a receipt once a
-  visible controller accepts; otherwise Insert last dictation holds it.
-  `just test-keyboard` covers delivery; `keyboard_delivery` breadcrumbs and a
-  report of a result left without a receipt reach Sentry Logs.
+  visible controller accepts; otherwise Insert last dictation holds it as long.
+  `just test-keyboard` covers delivery; `keyboard_delivery` breadcrumbs and
+  reports of results left without a receipt reach Sentry Logs.
 - Key haptics and clicks are press-down feedback owned by `KeyboardFeedback`.
   Key rows keep contiguous hit targets with inset visual keycaps.
 - Verify the launch path before replacing the launch `Link`.

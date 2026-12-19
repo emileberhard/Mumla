@@ -6,12 +6,6 @@ import SpeechKit
 import UIKit
 
 @MainActor
-protocol KeyboardInserter: AnyObject {
-    var documentIdentifier: UUID? { get }
-    func insert(_ text: String) -> Bool
-}
-
-@MainActor
 final class KeyboardRuntime {
     static let shared = KeyboardRuntime()
 
@@ -33,164 +27,268 @@ final class KeyboardRuntime {
     private static let streamFormat = OriginalAudio.pcm16Format(sampleRate: AccessGrant.sampleRate)!
 
     private(set) var phase: Phase = .idle { didSet { if phase != oldValue { onChange?() } } }
+    private(set) var attemptID: UUID?
     private(set) var recordingStartDate: Date?
     private(set) var level: Double = 0
     var onChange: (() -> Void)?
-    weak var inserter: (any KeyboardInserter)? {
-        didSet { inserterChanged() }
+    weak var visibleController: UIViewController? {
+        didSet { scheduleHiddenStopIfNeeded() }
     }
 
     private let launch = UUID()
     private let microphone = PageMicrophone()
     private let hold = KeyboardMediaHold()
+    private var opening: Opening?
     private var current: Attempt?
     private var hiddenStop: Task<Void, Never>?
-    private var sessionRejected = false
+    private var refusal: (session: String, reason: DictationRoute.LaunchReason)?
+
+    private struct Requirements {
+        let grants: KeyboardGrants
+        let snapshot: KeyboardDictationSnapshot
+        let inbox: KeyboardInbox
+    }
+
+    private struct Chunk {
+        let generation: Int
+        let sequence: Int
+        let pcm: Data
+    }
+
+    private final class Opening {
+        let id: UUID
+        var early: [Chunk] = []
+
+        init(id: UUID) {
+            self.id = id
+        }
+    }
 
     private final class Attempt {
         let id: UUID
+        let generation: Int
         let documentIdentifier: UUID?
         let inbox: KeyboardInbox
         var record: KeyboardAttempt
         let writer: DictationCaptureWriter
         let dictation: GrantedDictation
+        let format: AVAudioFormat
         let converter = StreamingAudioConverter(outputFormat: KeyboardRuntime.streamFormat)
-        var format: AVAudioFormat?
+        let started = ContinuousClock.now
         var nextSequence = 0
         var lastAudio = ContinuousClock.now
-        var tasks: [Task<Void, Never>] = []
-        let started = ContinuousClock.now
+        var accepting = true
+        var delivers = true
+        var hasAudio = true
+        var monitors: [Task<Void, Never>] = []
+        var beat: Task<Void, Never>?
 
-        init(id: UUID, documentIdentifier: UUID?, inbox: KeyboardInbox, record: KeyboardAttempt, writer: DictationCaptureWriter, dictation: GrantedDictation) {
+        init(id: UUID, generation: Int, documentIdentifier: UUID?, inbox: KeyboardInbox, record: KeyboardAttempt,
+             writer: DictationCaptureWriter, dictation: GrantedDictation, format: AVAudioFormat) {
             self.id = id
+            self.generation = generation
             self.documentIdentifier = documentIdentifier
             self.inbox = inbox
             self.record = record
             self.writer = writer
             self.dictation = dictation
+            self.format = format
         }
     }
 
     private init() {
-        microphone.onAudio = { [weak self] sequence, pcm in self?.receive(sequence: sequence, pcm: pcm) }
-        microphone.onEnded = { [weak self] in self?.stop(reason: "track_ended") }
-        recoverOrphans()
+        microphone.onAudio = { [weak self] generation, sequence, pcm in
+            self?.receive(Chunk(generation: generation, sequence: sequence, pcm: pcm))
+        }
+        microphone.onEnded = { [weak self] generation in
+            guard let self, let current = self.current, current.generation == generation else { return }
+            self.stop(current.id, reason: "track_ended")
+        }
     }
 
     func warm(in host: UIView) {
         microphone.warm(in: host)
+        recoverOrphans()
     }
 
     func preflight() -> DictationRoute.LaunchReason? {
-        guard !sessionRejected, let grants = KeyboardGrants.current() else { return sessionRejected ? .sessionRejected : .noSession }
-        guard let snapshot = KeyboardSnapshotStore.shared?.load() else { return .noSnapshot }
-        guard snapshot.account == grants.session.account else { return .accountChanged }
-        guard let inbox = KeyboardInbox.shared, (inbox.freeBytes() ?? 0) >= KeyboardInbox.capacityBytes else { return .storage }
-        return nil
+        do {
+            _ = try requirements()
+            return nil
+        } catch {
+            guard case .blocked(let reason) = error else { return .microphone }
+            return reason
+        }
     }
 
-    func start(in host: UIView, documentIdentifier: UUID?) async throws {
+    func start(in host: UIView, attempt id: UUID, documentIdentifier: UUID?) async throws(StartFailure) {
         guard phase == .idle else { return }
-        guard let grants = KeyboardGrants.current() else { throw StartFailure.blocked(.noSession) }
-        guard let snapshot = KeyboardSnapshotStore.shared?.load() else { throw StartFailure.blocked(.noSnapshot) }
-        guard snapshot.account == grants.session.account else { throw StartFailure.blocked(.accountChanged) }
-        guard let inbox = KeyboardInbox.shared else { throw StartFailure.blocked(.storage) }
-        hiddenStop?.cancel()
+        let requirements = try requirements()
+        let opening = Opening(id: id)
+        self.opening = opening
+        attemptID = id
         phase = .opening
-        let id = UUID()
+        let voice = requirements.snapshot.voices == .onlyMine ? Task { await Self.voice(attempt: id) } : nil
+        let opened: PageMicrophone.Opened
         do {
-            try hold.hold()
-            let rate = try await microphone.open(in: host, excluding: hold.unwantedInputLabels, builtIn: hold.builtInInputLabel)
-            guard phase == .opening else {
-                await microphone.close()
-                hold.release()
-                return
-            }
-            let writer = try DictationCaptureWriter.detached(id: id, plan: snapshot.plan, source: snapshot.source, expectedAccount: snapshot.expectedAccount,
-                                                            folder: inbox.captureFolder(id), capacityBytes: KeyboardInbox.capacityBytes)
-            guard let format = OriginalAudio.pcm16Format(sampleRate: Int(rate)) else { throw StartFailure.microphone }
-            try writer.configure(format: format)
-            let record = KeyboardAttempt(id: id, startedAt: .now, archive: snapshot.archive, state: .writing,
-                                         lease: .init(bootSession: BootSession.current, launch: launch, beat: ProcessInfo.processInfo.systemUptime))
-            try inbox.save(record)
-            let voice = snapshot.voices == .onlyMine ? await Self.voice(attempt: id) : nil
-            let dictation = GrantedDictation.live(id: id, request: snapshot.request, grants: grants, grant: GrantedDictation.requestGrant(from: grants), voice: voice) { [weak self] in
-                Task { @MainActor in self?.stop(reason: "audio_limit") }
-            }
-            let attempt = Attempt(id: id, documentIdentifier: documentIdentifier, inbox: inbox, record: record, writer: writer, dictation: dictation)
-            attempt.format = format
-            current = attempt
-            attempt.tasks.append(Task { [weak self] in await self?.beat(attempt) })
-            attempt.tasks.append(Task { [weak self] in await self?.watchSilence(attempt) })
-            attempt.tasks.append(Task { [weak self] in
-                if case .failure(let error) = await dictation.grant.result, error is KeyboardAccessError || error is AccessFailure {
-                    self?.sessionRejected = error as? KeyboardAccessError == .sessionRejected
-                    self?.stop(reason: "grant_refused")
-                }
-            })
-            recordingStartDate = .now
-            phase = .recording
-            CrashReporting.breadcrumb("Keyboard capture began", category: "keyboard_capture",
-                                      metadata: ["attempt": id.uuidString, "sample_rate": String(Int(rate)), "voices": snapshot.voices.rawValue])
-        } catch let failure as StartFailure {
-            await abandonOpening()
-            throw failure
+            guard let builtIn = try hold.hold() else { throw PageMicrophone.Failure.noBuiltInMicrophone }
+            opened = try await microphone.open(in: host, builtIn: builtIn)
         } catch {
-            await abandonOpening()
-            CrashReporting.capture(message: "Keyboard microphone failed to open", context: "keyboard_capture", error: error)
-            throw StartFailure.microphone
+            let abandoned = self.opening !== opening
+            await endOpening(opening, voice: voice)
+            guard !abandoned else { return }
+            CrashReporting.capture(message: "Keyboard microphone failed to open", context: "keyboard_capture", error: error,
+                                   metadata: ["attempt": id.uuidString])
+            throw .microphone
+        }
+        let profile = await voice?.value
+        guard self.opening === opening else {
+            await endOpening(opening, voice: nil)
+            return
+        }
+        do {
+            try begin(opening, opened: opened, requirements: requirements, voice: profile, documentIdentifier: documentIdentifier)
+        } catch {
+            await endOpening(opening, voice: nil)
+            try? requirements.inbox.remove(id)
+            CrashReporting.capture(message: "Keyboard capture could not begin", context: "keyboard_capture", error: error,
+                                   metadata: ["attempt": id.uuidString])
+            throw .microphone
         }
     }
 
     func stop(reason: StaticString = "user") {
-        guard phase == .recording, let attempt = current else { return }
-        phase = .finishing
-        recordingStartDate = nil
-        level = 0
+        switch phase {
+        case .opening:
+            opening = nil
+            phase = .finishing
+        case .recording:
+            guard let current else { return }
+            finish(current, reason: reason)
+        case .idle, .finishing:
+            break
+        }
+    }
+
+    func cancel() {
+        switch phase {
+        case .idle:
+            break
+        case .opening:
+            opening = nil
+            phase = .finishing
+        case .finishing:
+            current?.delivers = false
+        case .recording:
+            guard let current else { return }
+            discard(current)
+        }
+    }
+
+    private func requirements() throws(StartFailure) -> Requirements {
+        guard let grants = KeyboardGrants.current() else { throw .blocked(.noSession) }
+        if let refusal, refusal.session == grants.session.token { throw .blocked(refusal.reason) }
+        guard let snapshot = KeyboardSnapshotStore.shared?.load() else { throw .blocked(.noSnapshot) }
+        guard snapshot.account == grants.session.account else { throw .blocked(.accountChanged) }
+        guard let inbox = KeyboardInbox.shared, (inbox.freeBytes() ?? 0) >= KeyboardInbox.capacityBytes else { throw .blocked(.storage) }
+        return Requirements(grants: grants, snapshot: snapshot, inbox: inbox)
+    }
+
+    private func begin(_ opening: Opening, opened: PageMicrophone.Opened, requirements: Requirements, voice: OnlyMyVoice?,
+                       documentIdentifier: UUID?) throws {
+        let id = opening.id
+        let snapshot = requirements.snapshot
+        guard let format = OriginalAudio.pcm16Format(sampleRate: Int(opened.sampleRate)) else { throw PageMicrophone.Failure.pageUnavailable }
+        let record = KeyboardAttempt(id: id, startedAt: .now, archive: snapshot.archive, owner: snapshot.owner, state: .writing,
+                                     lease: CaptureLease(bootSession: BootSession.current, launch: launch, beat: ProcessInfo.processInfo.systemUptime))
+        try requirements.inbox.save(record)
+        let writer = try DictationCaptureWriter.detached(id: id, plan: snapshot.plan, source: snapshot.source, expectedAccount: snapshot.expectedAccount,
+                                                        folder: requirements.inbox.captureFolder(id), capacityBytes: KeyboardInbox.capacityBytes)
+        try writer.configure(format: format)
+        let dictation = GrantedDictation.live(id: id, request: snapshot.request, grants: requirements.grants,
+                                              grant: GrantedDictation.requestGrant(from: requirements.grants), voice: voice) { [weak self] in
+            Task { @MainActor in self?.stop(id, reason: "audio_limit") }
+        }
+        let attempt = Attempt(id: id, generation: opened.generation, documentIdentifier: documentIdentifier, inbox: requirements.inbox,
+                              record: record, writer: writer, dictation: dictation, format: format)
+        self.opening = nil
+        current = attempt
+        for chunk in opening.early where chunk.generation == opened.generation {
+            append(chunk, to: attempt)
+        }
+        let session = requirements.grants.session.token
+        attempt.beat = Task { [weak self] in await self?.beat(attempt) }
+        attempt.monitors = [
+            Task { [weak self] in await self?.watch(attempt) },
+            Task { [weak self] in await self?.watchGrant(attempt, session: session) },
+        ]
+        recordingStartDate = .now
+        phase = .recording
+        scheduleHiddenStopIfNeeded()
+        CrashReporting.breadcrumb("Keyboard capture began", category: "keyboard_capture",
+                                  metadata: ["attempt": id.uuidString, "sample_rate": String(Int(opened.sampleRate)), "voices": snapshot.voices.rawValue])
+    }
+
+    private func endOpening(_ opening: Opening, voice: Task<OnlyMyVoice?, Never>?) async {
+        voice?.cancel()
+        _ = await voice?.value
+        await microphone.close()
+        hold.release()
+        Self.removeVoice(opening.id)
+        if self.opening === opening { self.opening = nil }
+        attemptID = nil
+        phase = .idle
+    }
+
+    private func stop(_ id: UUID, reason: StaticString) {
+        guard phase == .recording, current?.id == id else { return }
+        stop(reason: reason)
+    }
+
+    private func finish(_ attempt: Attempt, reason: StaticString) {
         let duration = attempt.started.duration(to: .now)
-        attempt.tasks.forEach { $0.cancel() }
+        leaveRecording(attempt)
         CrashReporting.breadcrumb("Keyboard capture stopping", category: "keyboard_capture",
                                   metadata: ["attempt": attempt.id.uuidString, "reason": String(describing: reason)])
-        let finished = DispatchSemaphore(value: 0)
-        ProcessInfo.processInfo.performExpiringActivity(withReason: "Finish dictation") { expired in
-            if !expired { finished.wait() }
-        }
+        let finished = Self.holdBackgroundTime()
         Task {
-            await finish(attempt, duration: duration)
+            await complete(attempt, duration: duration)
             finished.signal()
         }
     }
 
-    func cancel(reason: StaticString = "user", error: (any Error)? = nil) {
-        guard phase == .recording || phase == .opening, let attempt = current else {
-            phase = .idle
-            return
-        }
-        attempt.tasks.forEach { $0.cancel() }
-        current = nil
-        recordingStartDate = nil
-        level = 0
-        phase = .finishing
+    private func discard(_ attempt: Attempt) {
+        attempt.delivers = false
+        attempt.record.disposition = .canceled
+        try? attempt.inbox.save(attempt.record)
+        leaveRecording(attempt)
+        let finished = Self.holdBackgroundTime()
         Task {
             await microphone.close()
+            attempt.accepting = false
             hold.release()
             await attempt.dictation.cancel()
             await seal(attempt)
-            attempt.record.disposition = .canceled
             attempt.record.state = .ready
-            try? attempt.inbox.save(attempt.record)
-            DarwinNotifications.post(DictationBridge.Event.captureReady)
-            if let error {
-                CrashReporting.capture(message: "Keyboard dictation ended early", context: "keyboard_capture", error: error,
-                                       metadata: ["attempt": attempt.id.uuidString, "reason": String(describing: reason)])
-            }
-            phase = .idle
+            settle(attempt)
+            CrashReporting.breadcrumb("Keyboard dictation canceled", category: "keyboard_capture", metadata: ["attempt": attempt.id.uuidString])
+            finished.signal()
         }
     }
 
-    private func finish(_ attempt: Attempt, duration: Duration) async {
+    private func leaveRecording(_ attempt: Attempt) {
+        phase = .finishing
+        recordingStartDate = nil
+        level = 0
+        hiddenStop?.cancel()
+        hiddenStop = nil
+        attempt.monitors.forEach { $0.cancel() }
+    }
+
+    private func complete(_ attempt: Attempt, duration: Duration) async {
         _ = await microphone.flush()
         await microphone.close()
+        attempt.accepting = false
         hold.release()
         if let tail = attempt.converter.flush()?.pcm16MonoData { attempt.dictation.append(tail) }
         let original = Task { await seal(attempt) }
@@ -201,17 +299,14 @@ final class KeyboardRuntime {
             return url
         }
         await original.value
-        current = nil
         attempt.record.state = .ready
         attempt.record.durationMilliseconds = Int(duration / .milliseconds(1))
         attempt.record.disposition = outcome.disposition
         if let text = outcome.text, TranscriptSoundEvents.containsSpeech(text) {
             attempt.record.result = .init(text: text, unfilteredText: outcome.transcript?.unfilteredText, model: outcome.model)
         }
-        try? attempt.inbox.save(attempt.record)
-        DarwinNotifications.post(DictationBridge.Event.captureReady)
-        if let result = attempt.record.result {
-            deliver(DeliveryResult(attempt: attempt.id, text: result.text, documentIdentifier: attempt.documentIdentifier, createdAt: .now))
+        if attempt.delivers, let result = attempt.record.result {
+            DictationBridge.publishResult(DeliveryResult(attempt: attempt.id, text: result.text, documentIdentifier: attempt.documentIdentifier, createdAt: .now))
         }
         CrashReporting.breadcrumb("Keyboard dictation finished", category: "keyboard_capture",
                                   metadata: ["attempt": attempt.id.uuidString, "disposition": outcome.disposition.rawValue,
@@ -220,44 +315,60 @@ final class KeyboardRuntime {
             CrashReporting.capture(message: "Keyboard dictation did not complete", context: "keyboard_capture", error: failure,
                                    metadata: ["attempt": attempt.id.uuidString, "disposition": outcome.disposition.rawValue])
         }
+        settle(attempt)
+    }
+
+    private func settle(_ attempt: Attempt) {
+        attempt.beat?.cancel()
+        if attempt.hasAudio {
+            try? attempt.inbox.save(attempt.record)
+            DarwinNotifications.post(DictationBridge.Event.captureReady)
+        } else {
+            try? attempt.inbox.remove(attempt.id)
+        }
+        Self.removeVoice(attempt.id)
+        current = nil
+        attemptID = nil
         phase = .idle
     }
 
     private func seal(_ attempt: Attempt) async {
-        do { _ = try await attempt.writer.finish() } catch {
+        do { _ = try await attempt.writer.finish() } catch DictationLibraryError.noAudio {
+            attempt.hasAudio = false
+        } catch {
             CrashReporting.capture(message: "Keyboard original could not be sealed", context: "keyboard_capture", error: error,
                                    metadata: ["attempt": attempt.id.uuidString])
         }
     }
 
-    private func deliver(_ result: DeliveryResult) {
-        if let inserter, inserter.documentIdentifier == result.documentIdentifier, inserter.insert(result.text) {
-            if let defaults = DictationBridge.sharedDefaults { DictationBridge.writeReceipt(attempt: result.attempt, defaults: defaults) }
-            CrashReporting.breadcrumb("Keyboard transcript inserted", category: "keyboard_delivery", metadata: ["attempt": result.attempt.uuidString])
+    private func receive(_ chunk: Chunk) {
+        if let opening {
+            opening.early.append(chunk)
             return
         }
-        DictationBridge.publishResult(result)
-        CrashReporting.breadcrumb("Keyboard transcript held for the next field", category: "keyboard_delivery", metadata: ["attempt": result.attempt.uuidString])
+        guard let attempt = current, attempt.accepting, chunk.generation == attempt.generation else { return }
+        append(chunk, to: attempt)
+        guard phase == .recording else { return }
+        level = min(1, Double(PCM16AudioLevel.rms(from: chunk.pcm)) * 4)
+        onChange?()
     }
 
-    private func receive(sequence: Int, pcm: Data) {
-        guard phase == .recording, let attempt = current, let format = attempt.format else { return }
-        if sequence != attempt.nextSequence {
+    private func append(_ chunk: Chunk, to attempt: Attempt) {
+        if chunk.sequence != attempt.nextSequence {
             CrashReporting.breadcrumb("Keyboard audio sequence gap", category: "keyboard_capture",
-                                      metadata: ["expected": String(attempt.nextSequence), "received": String(sequence)])
+                                      metadata: ["expected": String(attempt.nextSequence), "received": String(chunk.sequence)])
         }
-        attempt.nextSequence = sequence + 1
+        attempt.nextSequence = chunk.sequence + 1
         attempt.lastAudio = .now
-        let frames = AVAudioFrameCount(pcm.count / MemoryLayout<Int16>.size)
-        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames), let channel = buffer.int16ChannelData else { return }
+        let frames = AVAudioFrameCount(chunk.pcm.count / MemoryLayout<Int16>.size)
+        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: attempt.format, frameCapacity: frames),
+              let channel = buffer.int16ChannelData else { return }
         buffer.frameLength = frames
-        pcm.withUnsafeBytes { bytes in
+        chunk.pcm.withUnsafeBytes { bytes in
             if let base = bytes.baseAddress { channel[0].update(from: base.assumingMemoryBound(to: Int16.self), count: Int(frames)) }
         }
         attempt.writer.append(buffer)
         if let converted = attempt.converter.convert(buffer)?.pcm16MonoData { attempt.dictation.append(converted) }
-        level = min(1, Double(PCM16AudioLevel.rms(from: pcm)) * 4)
-        onChange?()
     }
 
     private func beat(_ attempt: Attempt) async {
@@ -269,36 +380,39 @@ final class KeyboardRuntime {
         }
     }
 
-    private func watchSilence(_ attempt: Attempt) async {
+    private func watch(_ attempt: Attempt) async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, current === attempt, phase == .recording else { return }
+            if hiddenStop == nil { scheduleHiddenStopIfNeeded() }
             if attempt.lastAudio.duration(to: .now) > Self.silenceLimit {
                 CrashReporting.capture(message: "Keyboard microphone went silent", context: "keyboard_capture", metadata: ["attempt": attempt.id.uuidString])
-                stop(reason: "silence")
+                stop(attempt.id, reason: "silence")
                 return
             }
         }
     }
 
-    private func abandonOpening() async {
-        await microphone.close()
-        hold.release()
-        current = nil
-        phase = .idle
+    private func watchGrant(_ attempt: Attempt, session: String) async {
+        guard case .failure(let error) = await attempt.dictation.grant.result else { return }
+        if error as? KeyboardAccessError == .sessionRejected {
+            refusal = (session, .sessionRejected)
+        } else if error as? AccessFailure == .allowanceExhausted {
+            refusal = (session, .allowanceExhausted)
+        } else {
+            return
+        }
+        stop(attempt.id, reason: "grant_refused")
     }
 
-    private func inserterChanged() {
-        if inserter == nil, phase == .recording {
-            hiddenStop?.cancel()
-            hiddenStop = Task { [weak self] in
-                try? await Task.sleep(for: Self.hiddenGrace)
-                guard !Task.isCancelled, let self, self.inserter == nil else { return }
-                self.stop(reason: "hidden")
-            }
-        } else if inserter != nil {
-            hiddenStop?.cancel()
-            hiddenStop = nil
+    private func scheduleHiddenStopIfNeeded() {
+        hiddenStop?.cancel()
+        hiddenStop = nil
+        guard visibleController == nil, phase == .recording, let id = current?.id else { return }
+        hiddenStop = Task { [weak self] in
+            try? await Task.sleep(for: Self.hiddenGrace)
+            guard !Task.isCancelled, let self, self.visibleController == nil else { return }
+            self.stop(id, reason: "hidden")
         }
     }
 
@@ -314,11 +428,27 @@ final class KeyboardRuntime {
         if recovered { DarwinNotifications.post(DictationBridge.Event.captureReady) }
     }
 
+    private nonisolated static func holdBackgroundTime() -> DispatchSemaphore {
+        let finished = DispatchSemaphore(value: 0)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Finish dictation") { expired in
+            if expired { finished.signal() } else { finished.wait() }
+        }
+        return finished
+    }
+
+    private nonisolated static func voiceDirectory(_ attempt: UUID) -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "KeyboardVoice", directoryHint: .isDirectory)
+            .appending(path: attempt.uuidString, directoryHint: .isDirectory)
+    }
+
+    private static func removeVoice(_ attempt: UUID) {
+        try? FileManager.default.removeItem(at: voiceDirectory(attempt))
+    }
+
     private static func voice(attempt: UUID) async -> OnlyMyVoice? {
         guard let source = KeyboardSnapshotStore.shared?.voiceProfileURL, FileManager.default.fileExists(atPath: source.path) else { return nil }
-        let directory = FileManager.default.temporaryDirectory.appending(path: "KeyboardVoice", directoryHint: .isDirectory)
+        let directory = voiceDirectory(attempt)
         do {
-            try? FileManager.default.removeItem(at: directory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: source, to: directory.appending(path: "VoiceProfile.json"))
             let store = VoiceProfileStore(accountDirectory: directory)

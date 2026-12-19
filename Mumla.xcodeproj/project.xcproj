@@ -461,6 +461,12 @@
       ]
     },
     {
+      "path": "ios/Shared/CaptureLease.swift",
+      "target-membership": [
+        "MumlaKeyboardTests/compile-sources"
+      ]
+    },
+    {
       "path": "ios/MumlaKeyboard/Sources/DictationRoute.swift",
       "target-membership": [
         "MumlaiOS/compile-sources",

@@ -161,7 +161,7 @@ struct MumlaiOSApp: App {
 
         let snapshot = scenario.snapshot
         if snapshot.appIsAlive {
-            DictationBridge.publishLiveness(defaults: defaults)
+            DictationBridge.publishLiveness(foreground: false, defaults: defaults)
         } else {
             defaults.removeObject(forKey: DictationBridge.DefaultsKey.liveness)
         }

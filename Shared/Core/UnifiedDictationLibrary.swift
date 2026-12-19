@@ -300,11 +300,10 @@ final class UnifiedDictationLibrary {
         }
     }
 
-    func adoptKeyboardCapture(folder: URL) async throws -> URL {
-        let capture = try await store.adopt(folder: folder)
-        guard let original = try await store.entry(for: capture.id)?.originalURL else { throw DictationLibraryError.accountUnavailable }
-        adopted[capture.id] = original
-        plans[capture.id] = (capture.plan, capture.account?.accountIdentifier)
+    func adoptKeyboardCapture(id: UUID, folder: URL) async throws -> URL {
+        if FileManager.default.fileExists(atPath: folder.path) { _ = try await store.adopt(folder: folder) }
+        guard let original = try await store.entry(for: id)?.originalURL else { throw DictationLibraryError.accountUnavailable }
+        adopted[id] = original
         return original
     }
 
