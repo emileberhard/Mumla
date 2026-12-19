@@ -127,6 +127,7 @@ final class KeyboardRuntime {
         let opening = Opening(id: id)
         self.opening = opening
         attemptID = id
+        recordingStartDate = .now
         phase = .opening
         let voice = requirements.snapshot.voices == .onlyMine ? Task { await Self.voice(attempt: id) } : nil
         let opened: PageMicrophone.Opened
@@ -161,6 +162,7 @@ final class KeyboardRuntime {
         switch phase {
         case .opening:
             opening = nil
+            recordingStartDate = nil
             phase = .finishing
         case .recording:
             guard let current else { return }
@@ -176,6 +178,7 @@ final class KeyboardRuntime {
             break
         case .opening:
             opening = nil
+            recordingStartDate = nil
             phase = .finishing
         case .finishing:
             current?.delivers = false
@@ -222,7 +225,6 @@ final class KeyboardRuntime {
             Task { [weak self] in await self?.watch(attempt) },
             Task { [weak self] in await self?.watchGrant(attempt, session: session) },
         ]
-        recordingStartDate = .now
         phase = .recording
         scheduleHiddenStopIfNeeded()
         CrashReporting.breadcrumb("Keyboard capture began", category: "keyboard_capture",
@@ -237,6 +239,7 @@ final class KeyboardRuntime {
         Self.removeVoice(opening.id)
         if self.opening === opening { self.opening = nil }
         attemptID = nil
+        recordingStartDate = nil
         phase = .idle
     }
 
