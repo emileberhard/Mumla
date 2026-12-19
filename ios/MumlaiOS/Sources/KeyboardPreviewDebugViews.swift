@@ -302,7 +302,7 @@ private struct KeyboardVisualTestInput: UIViewRepresentable {
                 setDictationTextureActive: { _ in },
                 playDictationStartFeedback: {},
                 playDictationStopFeedback: {},
-                prepareForStartSessionLaunch: {},
+                prepareForStartSessionLaunch: { nil },
                 insertHeldResult: {}
             )
 

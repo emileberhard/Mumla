@@ -472,7 +472,7 @@ private struct KeyboardScene: View {
                 setDictationTextureActive: { _ in },
                 playDictationStartFeedback: {},
                 playDictationStopFeedback: {},
-                prepareForStartSessionLaunch: {},
+                prepareForStartSessionLaunch: { nil },
                 insertHeldResult: {}
             ))
             .frame(height: 256)

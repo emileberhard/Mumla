@@ -79,12 +79,10 @@ final class KeyboardViewController: UIInputViewController {
                 guard let self, self.keyboardViewIsVisible else { return }
                 keyboardFeedback.dictationStopped()
             },
-            // Fires repeatedly for one tap (touch-down plus finger jitter), so
-            // it must stay idempotent: refresh the host record, never clear it.
             prepareForStartSessionLaunch: { [weak self] in
-                guard let self else { return }
+                guard let self else { return nil }
                 self.inspectHostApplication()
-                self.bridge.prepareLaunch()
+                return self.bridge.prepareLaunch()
             },
             insertHeldResult: { [weak self] in self?.bridge.insertHeldResult() }
         )
@@ -193,10 +191,10 @@ final class KeyboardViewController: UIInputViewController {
         )
     }
 
-    private func startLocalDictation(_ attempt: UUID) {
+    private func startLocalDictation(_ attempt: LaunchAttempt) {
         Task { @MainActor in
             do {
-                try await runtime.start(in: view, attempt: attempt, documentIdentifier: documentIdentifier)
+                try await runtime.start(in: view, attempt: attempt.id, documentIdentifier: attempt.documentIdentifier)
             } catch KeyboardRuntime.StartFailure.blocked(let reason) {
                 bridge.blocker = reason
             } catch {
@@ -214,7 +212,7 @@ final class KeyboardViewController: UIInputViewController {
         if case .launch = bridge.route { return }
         guard let attempt = attempts.start(claimed.id) else { return }
         CrashReporting.breadcrumb("Launched dictation resumed", category: "keyboard", metadata: ["attempt": attempt.id.uuidString])
-        bridge.resume(attempt.id)
+        bridge.start(attempt)
     }
 
     private func mirrorRuntime() {

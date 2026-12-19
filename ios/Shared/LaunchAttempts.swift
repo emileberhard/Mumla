@@ -27,9 +27,8 @@ nonisolated struct LaunchAttempts: Sendable {
 
     func claim(_ id: UUID, now: Date = Date()) -> LaunchAttempt? {
         let requested = pending.appending(path: id.uuidString)
-        let attempt = (try? JSONDecoder().decode(LaunchAttempt.self, from: Data(contentsOf: requested)))
-            ?? LaunchAttempt(id: id, documentIdentifier: nil, createdAt: now)
-        guard now.timeIntervalSince(attempt.createdAt) < Self.claimWindow,
+        guard let attempt = try? JSONDecoder().decode(LaunchAttempt.self, from: Data(contentsOf: requested)),
+              attempt.id == id, (0..<Self.claimWindow).contains(now.timeIntervalSince(attempt.createdAt)),
               !FileManager.default.fileExists(atPath: started.appending(path: id.uuidString).path) else { return nil }
         do {
             try FileManager.default.createDirectory(at: claimed, withIntermediateDirectories: true)

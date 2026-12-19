@@ -26,12 +26,13 @@ the app adopts into history. Opening the app is the fallback, not the path.
 | app | the app's session is live and either something blocks the keyboard or the app is in the foreground | the existing App Group command starts the app's capture |
 | launch | something blocks the keyboard and the app is not live | the keyboard writes `Attempts/pending/<id>` and opens `mumla://dictation/start?attempt=<id>` |
 
-The launched app claims the attempt once by creating `claimed/<id>`
-exclusively (the pending record, when present, supplies the document), starts
+The link's activation handler writes a fresh pending request for both touch
+and accessibility activations. The app requires that request before starting
+a session and claims it once by creating `claimed/<id>` exclusively. It starts
 only its session, resuming it after a microphone prompt, and once the session
 is active in the foreground returns to the host: system back, then the host's
 URL scheme, then the manual hint. The visible keyboard then moves the newest
-claimed attempt to `started/<id>` and starts it on whichever route now
+claimed attempt to `started/<id>` and starts it with the original document on whichever route now
 resolves; the automatic-start haptic fires when that attempt records. Opening
 the app normally starts no session.
 

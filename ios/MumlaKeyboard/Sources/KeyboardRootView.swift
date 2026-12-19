@@ -11,7 +11,7 @@ struct KeyboardActions {
     let setDictationTextureActive: @MainActor (Bool) -> Void
     let playDictationStartFeedback: @MainActor () -> Void
     let playDictationStopFeedback: @MainActor () -> Void
-    let prepareForStartSessionLaunch: @MainActor () -> Void
+    let prepareForStartSessionLaunch: @MainActor () -> URL?
     let insertHeldResult: @MainActor () -> Void
 }
 
@@ -189,7 +189,7 @@ private struct DictationBar: View {
             // A Link, not a Button: iOS 18 removed the openURL:-selector
             // responder-chain path for keyboard extensions, but SwiftUI's
             // Link still launches the containing app from a keyboard.
-            Link(destination: DictationBridge.startURL(attempt: bridge.launchAttempt)) {
+            Link(destination: DictationBridge.startSessionURL) {
                 DictationPillContent(
                     symbolName: "mic.badge.plus",
                     title: "Start Session",
@@ -201,12 +201,10 @@ private struct DictationBar: View {
             .accessibilityLabel("Start session")
             .accessibilityHint("Opens Mumla to start a dictation session")
             .accessibilityAddTraits(.startsMediaSession)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named(KeyboardCoordinateSpace.inputView))
-                    .onChanged { _ in
-                        actions.prepareForStartSessionLaunch()
-                    }
-            )
+            .environment(\.openURL, OpenURLAction { _ in
+                guard let url = actions.prepareForStartSessionLaunch() else { return .discarded }
+                return .systemAction(url)
+            })
         }
     }
 

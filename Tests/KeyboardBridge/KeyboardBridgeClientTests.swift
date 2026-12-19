@@ -206,6 +206,25 @@ struct KeyboardBridgeClientTests {
         #expect(submissions == [Fixture.text])
     }
 
+    @Test func aResumedLaunchKeepsTheOriginalFieldOnBothRoutes() throws {
+        let fixture = Fixture()
+        defer { fixture.cleanUp() }
+        let client = fixture.makeClient()
+        defer { client.deactivate() }
+        let attempt = LaunchAttempt(id: UUID(), documentIdentifier: UUID(), createdAt: .now)
+        let otherField = UUID()
+        client.documentIdentifier = { otherField }
+        var started: LaunchAttempt?
+        client.startLocal = { started = $0 }
+        fixture.show(client)
+
+        client.start(attempt)
+        #expect(started == attempt)
+        client.microphoneFailed(attempt: attempt)
+        let command = try #require(DictationBridge.consumeCommand(.start, defaults: fixture.shared, now: .now))
+        #expect(command.documentIdentifier == attempt.documentIdentifier)
+    }
+
     @Test(arguments: [(0.0, true), (60.0, false)])
     func aResultForAnotherFieldIsOfferedOnlyWhileFresh(age: TimeInterval, offered: Bool) {
         let fixture = Fixture()

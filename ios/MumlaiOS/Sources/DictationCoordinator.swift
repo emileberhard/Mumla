@@ -465,14 +465,13 @@ final class DictationCoordinator {
             return
         }
         guard !CloudKitEnvironment.isIsolated, DictationBridge.isStartSessionURL(url) else { return }
-        let attempt = DictationBridge.attempt(from: url).flatMap { LaunchAttempts.shared?.claim($0) }
+        guard let id = DictationBridge.attempt(from: url), let attempt = LaunchAttempts.shared?.claim(id) else { return }
         CrashReporting.breadcrumb(
             "Keyboard launch URL handled",
             category: "lifecycle",
-            metadata: diagnosticMetadata(extra: ["attempt": attempt?.id.uuidString ?? "unclaimed"])
+            metadata: diagnosticMetadata(extra: ["attempt": attempt.id.uuidString])
         )
         requestSessionStart()
-        guard let attempt else { return }
         returnToHost(after: attempt)
     }
 

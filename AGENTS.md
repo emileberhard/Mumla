@@ -281,7 +281,7 @@ container `iCloud.emileberhard.WisprClone`.
   failing closed on other inputs, and transcribes with `GrantedDictation`;
   the app alone adopts its `KeyboardCaptures` inbox. Otherwise it uses the
   live app's session, or launches the app for one and resumes the attempt.
-- The keyboard shows dictation controls and special characters only; users
+- The keyboard shows only dictation and special keys; users
   switch keyboards for letters. `ABC` uses `advanceToNextInputMode()`; never
   duplicate or customize the system Globe and Dictation controls.
 - IPC uses App Group records; Darwin notifications only wake.
@@ -295,7 +295,7 @@ container `iCloud.emileberhard.WisprClone`.
   reports of results left without a receipt reach Sentry Logs.
 - Key haptics and clicks are press-down feedback owned by `KeyboardFeedback`.
   Key rows keep contiguous hit targets with inset visual keycaps.
-- Verify the launch path before replacing the launch `Link`.
+- Keep the launch `Link`. Require a fresh App Group request before starting.
 - The automatic start haptic is a durable handoff keyed by attempt: persisted
   before opening the app, delivered by the visible controller after
   revalidation, cleared only after submission.

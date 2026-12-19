@@ -31,7 +31,6 @@ final class KeyboardBridgeClient {
     private(set) var access: KeyboardAccessState = .checking
     private(set) var recentTranscripts: [String] = []
     private(set) var heldResult: DeliveryResult?
-    private(set) var launchAttempt = UUID()
     var hasFullAccess = false
     var needsInputModeSwitchKey = true
     var blocker: DictationRoute.LaunchReason?
@@ -51,7 +50,7 @@ final class KeyboardBridgeClient {
     /// delivery; returning false leaves the result for the next keyboard.
     var onTranscript: ((String) -> Bool)?
     var documentIdentifier: (() -> UUID?)?
-    var startLocal: ((UUID) -> Void)?
+    var startLocal: ((LaunchAttempt) -> Void)?
     var stopLocal: (() -> Void)?
     var cancelLocal: (() -> Void)?
 
@@ -103,7 +102,6 @@ final class KeyboardBridgeClient {
 #endif
 
     func activate() {
-        launchAttempt = UUID()
         if !isActive {
             isActive = true
             Self.activeClientCount += 1
@@ -164,21 +162,17 @@ final class KeyboardBridgeClient {
     }
 
     func requestStart() {
-        start(attempt: UUID())
+        start(LaunchAttempt(id: UUID(), documentIdentifier: documentIdentifier?(), createdAt: .now))
     }
 
-    func resume(_ attempt: UUID) {
-        start(attempt: attempt)
-    }
-
-    private func start(attempt: UUID) {
+    func start(_ attempt: LaunchAttempt) {
         claimTranscripts(.startRequested)
         switch route {
         case .keyboard:
             startLocal?(attempt)
         case .app:
             guard let defaults = sharedDefaults else { return }
-            DictationBridge.writeCommand(.start, attempt: attempt, documentIdentifier: documentIdentifier?(), defaults: defaults, now: Date())
+            DictationBridge.writeCommand(.start, attempt: attempt.id, documentIdentifier: attempt.documentIdentifier, defaults: defaults, now: Date())
             DarwinNotifications.post(DictationBridge.Event.startRequested)
         case .launch:
             break
@@ -206,14 +200,16 @@ final class KeyboardBridgeClient {
         DarwinNotifications.post(DictationBridge.Event.cancelRequested)
     }
 
-    func prepareLaunch() {
-        guard hasFullAccess, let attempts = LaunchAttempts.shared else { return }
-        let attempt = LaunchAttempt(id: launchAttempt, documentIdentifier: documentIdentifier?(), createdAt: .now)
+    func prepareLaunch() -> URL? {
+        guard hasFullAccess, let attempts = LaunchAttempts.shared else { return nil }
+        let attempt = LaunchAttempt(id: UUID(), documentIdentifier: documentIdentifier?(), createdAt: .now)
         do {
             try attempts.request(attempt)
             DictationBridge.markAutomaticStartHapticPending(attempt: attempt.id)
+            return DictationBridge.startURL(attempt: attempt.id)
         } catch {
             CrashReporting.capture(message: "Keyboard launch attempt could not be saved", context: "keyboard", error: error)
+            return nil
         }
     }
 
@@ -225,9 +221,9 @@ final class KeyboardBridgeClient {
                                   metadata: deliveryMetadata(["attempt": heldResult.attempt.uuidString]))
     }
 
-    func microphoneFailed(attempt: UUID) {
+    func microphoneFailed(attempt: LaunchAttempt) {
         blocker = .microphone
-        if route == .app { start(attempt: attempt) }
+        if route == .app { start(attempt) }
     }
 
     func refresh() {

@@ -31,13 +31,15 @@ struct KeyboardDictationRoutingTests {
         #expect(lease.isAbandoned(by: UUID(), bootSession: current, uptime: 0) == rebooted)
     }
 
-    @Test func aLaunchWithoutARequestIsClaimedOnceAndStartedOnce() throws {
+    @Test func onlyARequestedLaunchCanBeClaimedAndStartedOnce() throws {
         let attempts = try Self.attempts()
         defer { try? FileManager.default.removeItem(at: attempts.root) }
         let id = UUID()
 
-        let claimed = try #require(attempts.claim(id))
-        #expect(claimed.documentIdentifier == nil)
+        #expect(attempts.claim(id) == nil)
+        #expect(attempts.newestClaimed() == nil)
+        try attempts.request(LaunchAttempt(id: id, documentIdentifier: nil, createdAt: .now))
+        #expect(attempts.claim(id)?.id == id)
         #expect(attempts.claim(id) == nil)
         #expect(attempts.newestClaimed()?.id == id)
         #expect(attempts.start(id)?.id == id)
