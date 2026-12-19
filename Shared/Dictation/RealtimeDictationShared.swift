@@ -51,7 +51,7 @@ nonisolated struct DictationTiming: Equatable, Sendable {
 
 nonisolated struct RealtimeDictationNotStarted: Error {}
 
-struct RealtimeDictationCompletion {
+nonisolated struct RealtimeDictationCompletion {
     let text: String?
     let fallbackReason: String?
     let error: (any Error)?
@@ -97,14 +97,14 @@ struct RealtimeDictationProviderConfiguration: Sendable {
     }
 }
 
-enum RealtimeDictationText {
+nonisolated enum RealtimeDictationText {
     static func pasteable(_ text: String) -> String? {
         guard !text.isEmpty else { return nil }
         return text.last.map { ".?!".contains($0) } == true ? text + " " : text
     }
 }
 
-enum RealtimeDictationFailure {
+nonisolated enum RealtimeDictationFailure {
     static func reason(for error: Error) -> String {
         guard let error = error as? RealtimeDictationError else {
             return error is CancellationError ? "realtime_canceled" : "realtime_failed"

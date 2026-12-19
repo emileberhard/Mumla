@@ -20,11 +20,8 @@
   },
   "packages": [
     {
-      "kind": "remote",
-      "repository": "https://github.com/emileberhard/SpeechKit.git",
-      "version": {
-        "version": "0.15.0"
-      }
+      "kind": "local",
+      "path": ".local/SpeechKit"
     },
     {
       "kind": "remote",
@@ -94,6 +91,16 @@
       "target-membership": [
         "MumlaMac",
         "MumlaiOS",
+        "MumlaSharedTests"
+      ]
+    },
+    {
+      "kind": "folder",
+      "path": "Shared/Dictation",
+      "target-membership": [
+        "MumlaMac",
+        "MumlaiOS",
+        "MumlaKeyboard",
         "MumlaSharedTests"
       ]
     },
@@ -448,6 +455,19 @@
       ]
     },
     {
+      "path": "ios/Shared/LaunchAttempts.swift",
+      "target-membership": [
+        "MumlaKeyboardTests/compile-sources"
+      ]
+    },
+    {
+      "path": "ios/MumlaKeyboard/Sources/DictationRoute.swift",
+      "target-membership": [
+        "MumlaiOS/compile-sources",
+        "MumlaKeyboardTests/compile-sources"
+      ]
+    },
+    {
       "path": "ios/MumlaiOS/Sources/HostApplicationReturnRoutes.swift",
       "target-membership": [
         "MumlaSharedTests/compile-sources"
@@ -455,12 +475,6 @@
     },
     {
       "path": "ios/MumlaiOS/Sources/RemoteChangePollingPolicy.swift",
-      "target-membership": [
-        "MumlaSharedTests/compile-sources"
-      ]
-    },
-    {
-      "path": "ios/MumlaiOS/Sources/Services/IdleSessionPolicy.swift",
       "target-membership": [
         "MumlaSharedTests/compile-sources"
       ]
@@ -576,7 +590,25 @@
       ],
       "package-product-members": [
         {
+          "product-name": "DictationLibrary",
+          "build-phase": {
+            "build-phase": "frameworks"
+          }
+        },
+        {
           "product-name": "Sentry",
+          "build-phase": {
+            "build-phase": "frameworks"
+          }
+        },
+        {
+          "product-name": "SpeechKit",
+          "build-phase": {
+            "build-phase": "frameworks"
+          }
+        },
+        {
+          "product-name": "SpeakerRecognition",
           "build-phase": {
             "build-phase": "frameworks"
           }

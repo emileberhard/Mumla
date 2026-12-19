@@ -219,7 +219,7 @@ Signed `--dictation-library list|search|audio` commands run before normal app
 initialization and return JSON with account, freshness and errors. They read
 through a separate temporary archive reader and never open a producer spool.
 `MUMLA_LIBRARY_PROBE=1` refuses a non-Development signature.
-The keyboard has no producer or CloudKit store.
+The keyboard writes detached captures that the app adopts ([keyboard dictation](keyboard-dictation.md)); it has no CloudKit store.
 
 Apple references: [CloudKit request configuration](https://developer.apple.com/documentation/cloudkit/ckdatabase/configuredwith(configuration:group:body:)-637p1)
 and [extending background execution](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time).

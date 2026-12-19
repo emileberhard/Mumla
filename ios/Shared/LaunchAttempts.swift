@@ -1,0 +1,51 @@
+import Foundation
+
+nonisolated struct LaunchAttempt: Codable, Equatable, Sendable {
+    let id: UUID
+    let documentIdentifier: UUID?
+    let createdAt: Date
+}
+
+nonisolated struct LaunchAttempts: Sendable {
+    static let claimWindow: TimeInterval = 60
+
+    let root: URL
+
+    static var shared: LaunchAttempts? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: DictationBridge.appGroupID)
+            .map { LaunchAttempts(root: $0.appending(path: "Attempts", directoryHint: .isDirectory)) }
+    }
+
+    private var pending: URL { root.appending(path: "pending", directoryHint: .isDirectory) }
+    private var claimed: URL { root.appending(path: "claimed", directoryHint: .isDirectory) }
+
+    func request(_ attempt: LaunchAttempt) throws {
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+        try JSONEncoder().encode(attempt).write(to: pending.appending(path: attempt.id.uuidString), options: .atomic)
+    }
+
+    func claim(_ id: UUID, now: Date = Date()) -> LaunchAttempt? {
+        try? FileManager.default.createDirectory(at: claimed, withIntermediateDirectories: true)
+        let destination = claimed.appending(path: id.uuidString)
+        guard rename(pending.appending(path: id.uuidString).path, destination.path) == 0,
+              let attempt = try? JSONDecoder().decode(LaunchAttempt.self, from: Data(contentsOf: destination)),
+              now.timeIntervalSince(attempt.createdAt) < Self.claimWindow else { return nil }
+        return attempt
+    }
+
+    func isExpired(_ id: UUID, now: Date = Date()) -> Bool {
+        let files = [pending, claimed].map { $0.appending(path: id.uuidString) }
+        guard let created = files.lazy.compactMap({ try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate }).first else { return true }
+        return now.timeIntervalSince(created) > Self.claimWindow
+    }
+
+    func prune(now: Date = Date()) {
+        for folder in [pending, claimed] {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                let url = folder.appending(path: name)
+                let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+                if now.timeIntervalSince(created) > Self.claimWindow { try? FileManager.default.removeItem(at: url) }
+            }
+        }
+    }
+}

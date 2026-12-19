@@ -18,9 +18,7 @@ struct MumlaiOSApp: App {
         CrashReporting.bootstrap(process: "app")
         SystemDiagnostics.start()
 #endif
-        DictationBridge.setAppIsBackgrounded(false)
-        let launchedFromKeyboard = DictationBridge.hasFreshKeyboardLaunchIntent()
-        let coordinator = DictationCoordinator(showSwipeBackHint: launchedFromKeyboard)
+        let coordinator = DictationCoordinator()
         _coordinator = State(initialValue: coordinator)
         _pro = State(initialValue: ProStore(access: coordinator.access))
         _isOnboarding = State(initialValue: !CloudKitEnvironment.isIsolated && (!coordinator.setupComplete
@@ -38,6 +36,11 @@ struct MumlaiOSApp: App {
                 .task(id: coordinator.voiceHistoryTrigger, priority: .utility) { await coordinator.learnVoiceFromHistory() }
 #endif
         }
+#if !MUMLA_SCREENSHOTS
+        .backgroundTask(.appRefresh(KeyboardRefresh.identifier)) { [coordinator] in
+            await coordinator.adoptKeyboardCapturesInBackground()
+        }
+#endif
 #if !MUMLA_SCREENSHOTS
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
@@ -157,17 +160,16 @@ struct MumlaiOSApp: App {
         guard let scenario, let defaults = DictationBridge.sharedDefaults else { return }
 
         let snapshot = scenario.snapshot
-        defaults.set(
-            snapshot.appIsAlive ? Date().timeIntervalSince1970 : 0,
-            forKey: DictationBridge.DefaultsKey.heartbeat
-        )
+        if snapshot.appIsAlive {
+            DictationBridge.publishLiveness(defaults: defaults)
+        } else {
+            defaults.removeObject(forKey: DictationBridge.DefaultsKey.liveness)
+        }
         defaults.set(snapshot.sessionActive, forKey: DictationBridge.DefaultsKey.sessionActive)
         defaults.set(snapshot.phase.rawValue, forKey: DictationBridge.DefaultsKey.phase)
         defaults.set(snapshot.errorMessage, forKey: DictationBridge.DefaultsKey.errorMessage)
         defaults.set(snapshot.audioLevel, forKey: DictationBridge.DefaultsKey.audioLevel)
-        defaults.removeObject(forKey: DictationBridge.DefaultsKey.transcriptID)
-        defaults.removeObject(forKey: DictationBridge.DefaultsKey.transcriptText)
-        defaults.removeObject(forKey: DictationBridge.DefaultsKey.transcriptTimestamp)
+        defaults.removeObject(forKey: DictationBridge.DefaultsKey.deliveryResult)
         defaults.synchronize()
         DarwinNotifications.post(DictationBridge.Event.stateChanged)
     }

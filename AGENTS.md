@@ -34,7 +34,8 @@ for the owner. Machine-specific values belong in ignored local files.
 | `Mumla/` | macOS menu bar app; `FlowCoordinator` routes dictation, paste and permission UX; `Onboarding.swift` is the first-run wizard |
 | `ios/MumlaiOS/` | iOS containing app; `DictationCoordinator` owns sessions, dictation and audio notifications; `UI/ContentView.swift` owns the tabs and sheets; `UI/OnboardingView.swift` and `UI/OnboardingStyle.swift` own the iOS wizard and its visual rules |
 | `ios/MumlaKeyboard/` | iOS keyboard extension |
-| `ios/Shared/` | Code shared only by the iOS app and keyboard: `DictationBridge.swift` (App Group IPC), `DarwinNotifications.swift`, `CrashReporting.swift` |
+| `ios/Shared/` | Code shared only by the iOS app and keyboard: `DictationBridge.swift` (App Group IPC), `KeyboardInbox.swift`, `DarwinNotifications.swift`, `CrashReporting.swift` |
+| `Shared/Dictation/` | Dictation code shared with the keyboard: access wire types, `AccessStream`, `GrantedDictation`, `KeychainStore`, original-audio decoding |
 | `ios/MumlaiOS/Sources/Services/SessionAudioEngine.swift`, `AudioRouteValidationPolicy.swift` | iOS audio session and microphone routing |
 | `Shared/Core/` | Code shared by both apps: `DictationLanguages.swift` (ordered ISO 639-1 list, system languages by default), `CloudPreferenceStore.swift` (iCloud KVS), `MumlaDataStore.swift` (SwiftData models and outboxes), `AudioArchive.swift`, `OriginalAudio.swift`, `AppCloudSync.swift`, `UnifiedDictationLibrary.swift`, and the access client (`AccessClient.swift`, `MumlaAccess.swift`, `AccessTranscription.swift`) |
 | `Mumla.xcodeproj/project.xcproj` | The JSON Xcode project: targets, deployment versions, signing and entitlement wiring |
@@ -120,8 +121,9 @@ wizard's style rules.
   `TranscriptionRetries` retries this run's failed captures with new grants
   on `DictationRetrySchedule`, serially. Grant and allowance
   requests retry 503 after jittered 0.5, 1 and 2 s.
-- The keyboard reads `KeyboardAccessState` from the App Group and holds no
-  credential. Provider-specific request rules belong to the access service.
+- On iOS the app enrolls and renews the access session in a keychain item
+  shared with the keyboard through the App Group; the keyboard only reads it
+  to request grants. Provider-specific request rules belong to the access service.
 - Only Mine defaults on; profiles stay on-device and doubt or failure keeps
   everyone's text. SpeechKit owns the rolling voice majority and model. Mumla owns
   account fencing, decoding, diagnostics and the wait budget. Retire profiles
@@ -273,35 +275,30 @@ container `iCloud.emileberhard.WisprClone`.
 
 ### iOS keyboard
 
-- The keyboard extension never accesses the microphone; capture and
-  transcription stay in the containing app. The keyboard shows dictation
-  controls and special characters only; users switch keyboards for letters.
-- `ABC` uses `advanceToNextInputMode()`; iOS cannot select a particular
-  keyboard. Do not duplicate or customize the system Globe and Dictation
-  controls at the bottom edge.
-- IPC uses App Group `group.emileberhard.wisprclone` records for commands;
-  Darwin notifications only wake the app.
+[Keyboard dictation](docs/design/keyboard-dictation.md) records the design.
+
+- The keyboard records the built-in microphone through a hidden WebKit page,
+  failing closed on other inputs, and transcribes with `GrantedDictation`.
+  Only the app adopts its `KeyboardCaptures` inbox into history. Otherwise it
+  uses the live app's session or launches the app with a one-use attempt.
+- The keyboard shows dictation controls and special characters only; users
+  switch keyboards for letters. `ABC` uses `advanceToNextInputMode()`; never
+  duplicate or customize the system Globe and Dictation controls.
+- IPC uses App Group records; Darwin notifications only wake.
 - The keyboard inserts with `textDocumentProxy`, without key clicks or haptics
   for transcript delivery. iOS keeps replaced controllers' views and bridges
   alive, sometimes without `viewWillDisappear`, so "active" never means "on
-  screen". Only the App Group transcript owner inserts: the bridge claims
-  ownership on `viewDidAppear` and on the user's start/stop tap, and marks a
-  transcript inserted only after a live, visible controller accepts it.
-  Deactivated clients never refresh or consume transcripts.
-  `just test-keyboard` covers delivery with isolated defaults.
-- Delivery is observable afterwards: lifecycle, ownership and insertion
-  breadcrumbs (category `keyboard_delivery`) reach Sentry Logs and the device
-  log at notice level; the keyboard reports an owner that cannot insert, and
-  the backgrounded app reports a transcript still uninserted after
-  `DictationBridge.keyboardInsertionReportDelay`.
+  screen". Only the delivery owner inserts, into the attempt's own document
+  within `DictationBridge.resultFreshnessWindow`, writing a receipt once a
+  visible controller accepts; otherwise Insert last dictation holds it.
+  `just test-keyboard` covers delivery; `keyboard_delivery` breadcrumbs and a
+  report of a result left without a receipt reach Sentry Logs.
 - Key haptics and clicks are press-down feedback owned by `KeyboardFeedback`.
   Key rows keep contiguous hit targets with inset visual keycaps.
-- "Start Session" must keep working from the extension; verify the launch path
-  before replacing its `Link`.
-- The automatic start haptic is a durable App Group handoff: persist it before
-  opening the app, let the visible controller deliver it after revalidating
-  state, and clear it only after submission; never bind it to the launching
-  controller.
+- Verify the launch path before replacing the launch `Link`.
+- The automatic start haptic is a durable handoff keyed by attempt: persisted
+  before opening the app, delivered by the visible controller after
+  revalidation, cleared only after submission.
 
 ### iOS audio session
 
@@ -376,7 +373,7 @@ container `iCloud.emileberhard.WisprClone`.
   Cocoa, URL, POSIX or OSStatus domain or else the type. `SpeechKitError`
   adds its case and HTTP or WebSocket status; `DictationLibraryError` adds its
   case and underlying cloud or storage domain/code (`Shared/Core/SpeechKitDiagnostics.swift`,
-  containing apps only; the keyboard links no SpeechKit). Never render an error's
+  containing apps only). Never render an error's
   description, user info or provider text into a message or metadata.
 - Metadata holds state, fixed reason strings, IDs, counts and timing, never
   user-facing messages, device or port names, or transcript, dictionary or

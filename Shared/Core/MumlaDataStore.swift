@@ -172,6 +172,7 @@ final class MumlaDataStore {
     private var accountLease: AccountPartitionLease?
     private(set) var library: UnifiedDictationLibrary?
     private(set) var voiceProfiles: VoiceProfileStore?
+    private(set) var voiceProfileFile: URL?
     private var captureContexts: [UUID: ModelContainer] = [:]
     private struct CaptureDestination {
         let recordingID: UUID?
@@ -397,6 +398,7 @@ final class MumlaDataStore {
         let directory = AccountPartition.directory(root: rootDirectory, ownerID: ownerID)
         voiceProfiles?.retire()
         voiceProfiles = ownerID.map { _ in VoiceProfileStore(accountDirectory: directory) }
+        voiceProfileFile = ownerID.map { _ in directory.appendingPathComponent("VoiceProfile.json", isDirectory: false) }
         container = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
         container.mainContext.autosaveEnabled = false
         audioArchive = AudioArchive(
@@ -915,6 +917,25 @@ final class MumlaDataStore {
             do { try await projection.hide(captureIDs: captureIDs, entryIDs: entryIDs, lease: lease) }
             catch { onPersistenceError?(error) }
         }
+    }
+
+    func importKeyboardCapture(id: UUID, folder: URL, archive: KeyboardCaptureArchive, durationMilliseconds: Int?) async throws {
+        if archive == .library, let library {
+            let original = try await library.adoptKeyboardCapture(folder: folder)
+            captureContexts[id] = container
+            _ = try await saveOriginalAudio(.success(original), source: "keyboard", durationMilliseconds: durationMilliseconds)
+            return
+        }
+        let original = folder.appending(path: "original.caf")
+        guard FileManager.default.fileExists(atPath: original.path) else { throw DictationLibraryError.noAudio }
+        _ = try await saveAudio(.file(original), id: id, providerRawValue: TranscriptionProviderType.dictation.rawValue,
+                                providerDisplayName: TranscriptionProviderType.dictationDisplayName, source: "keyboard",
+                                durationMilliseconds: durationMilliseconds, fileType: .caf)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    func hasRecording(_ id: UUID) -> Bool {
+        (try? Self.recording(id, in: context)) != nil
     }
 
     func needsTranscript(_ id: UUID) -> Bool {

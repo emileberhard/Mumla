@@ -104,7 +104,7 @@ enum AccessProbe {
               let fixture = ProcessInfo.processInfo.environment["MUMLA_ACCESS_PROBE_FIXTURE"].map(URL.init(fileURLWithPath:))
         else { throw AccessFailure.serviceUnavailable }
         receipt.origin = configuration.origin.absoluteString
-        let transport = AccessClient.makeTransport()
+        let transport = AccessWire.makeTransport()
         let (healthData, _) = try await transport.data(from: configuration.origin.appending(path: "healthz"))
         receipt.health = try JSONDecoder().decode(Health.self, from: healthData)
         if let minutes = ProcessInfo.processInfo.environment["MUMLA_ACCESS_PROBE_PROOF_LIFETIME_MINUTES"].flatMap(Int.init) {

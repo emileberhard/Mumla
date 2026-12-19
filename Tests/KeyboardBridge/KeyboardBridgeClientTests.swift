@@ -248,20 +248,21 @@ struct KeyboardBridgeClientTests {
     }
 
     private struct Fixture {
-        static let transcriptID = "synthetic-transcript"
+        static let attempt = UUID()
+        static let transcriptID = attempt.uuidString
         static let text = "Synthetic dictation."
         let sharedSuite = "test.Mumla.shared.\(UUID().uuidString)"
         let shared: UserDefaults
 
         init() {
             shared = UserDefaults(suiteName: sharedSuite)!
-            shared.set(Date().timeIntervalSince1970, forKey: DictationBridge.DefaultsKey.heartbeat)
+            DictationBridge.publishLiveness(defaults: shared)
             shared.set(true, forKey: DictationBridge.DefaultsKey.sessionActive)
             shared.set(DictationPhase.success.rawValue, forKey: DictationBridge.DefaultsKey.phase)
         }
 
-        var insertedID: String? { shared.string(forKey: DictationBridge.DefaultsKey.transcriptInsertedID) }
-        var owner: String? { shared.string(forKey: DictationBridge.DefaultsKey.transcriptOwnerID) }
+        var insertedID: String? { shared.string(forKey: DictationBridge.DefaultsKey.deliveryReceipt) }
+        var owner: String? { shared.string(forKey: DictationBridge.DefaultsKey.deliveryOwner) }
 
         func makeClient() -> KeyboardBridgeClient {
             let client = KeyboardBridgeClient(sharedDefaults: shared)
@@ -275,9 +276,8 @@ struct KeyboardBridgeClientTests {
         }
 
         func publish(age: TimeInterval = 0) {
-            shared.set(Self.transcriptID, forKey: DictationBridge.DefaultsKey.transcriptID)
-            shared.set(Self.text, forKey: DictationBridge.DefaultsKey.transcriptText)
-            shared.set(Date().timeIntervalSince1970 - age, forKey: DictationBridge.DefaultsKey.transcriptTimestamp)
+            DictationBridge.publishResult(DeliveryResult(attempt: Self.attempt, text: Self.text, documentIdentifier: nil,
+                                                         createdAt: Date().addingTimeInterval(-age)), defaults: shared)
         }
 
         func cleanUp() {

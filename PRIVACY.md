@@ -15,14 +15,18 @@ project its builder configures, and that builder is responsible for them.
 
 Mumla uses the microphone only while you dictate: while you hold the
 dictation key on Mac, or from one press to the next, and on iPhone between your
-start and stop taps. On iPhone, a session you start
-keeps the microphone open in the background so the keyboard can start
-dictating at once, and iOS shows its microphone indicator for as long as the
-session runs; Mumla keeps no audio from outside a dictation.
+start and stop taps. On iPhone, the Mumla keyboard records the dictation
+itself through the built-in microphone, using an embedded web view that loads
+no remote content. When it cannot, it opens the app, which starts a session
+that keeps the microphone open in the background so the keyboard can start
+dictating at once; iOS shows its microphone indicator for as long as the
+session runs. Mumla keeps no audio from outside a dictation.
 
 Before transcribing, Mumla saves the original audio of every dictation on your
 device, including dictations that fail, are very short or are canceled, so a
-failed transcription can be retried.
+failed transcription can be retried. The keyboard writes its recordings into the
+container it shares with the app, which moves them into your history the next
+time it runs.
 
 ## Transcription
 
@@ -111,9 +115,14 @@ expiration, where other apps can read it and Universal Clipboard can share it,
 and hands it to the Mumla keyboard through a container the app and keyboard
 share on the device. That container keeps the latest transcript and the five
 most recent ones for the keyboard. The keyboard needs Full Access to reach that
-container. It does not read the text around the cursor or what you type with
-other keyboards. It remembers which app it is typing in, so that Mumla can
-return you there after starting a session. The shared container also keeps the
+container and the Mumla sign-in the app shares with it through the device's
+keychain, which lets it transcribe its own recordings. For that the app also
+copies your languages, dictionary, transcript style and, with Only Mine on,
+your voice profile into the container. The keyboard does not read the text
+around the cursor or what you type with other keyboards. It remembers which
+app it is typing in, so that Mumla can return you there after starting a
+session, and the identifier iOS gives the text field a dictation started in, so
+it inserts the transcript only there. The shared container also keeps the
 latest start, stop and cancel command, each with a random ID and timestamp,
 and the ID the app last acted on, to authenticate the keyboard’s dictation
 requests; these records stay on the device.

@@ -302,7 +302,8 @@ private struct KeyboardVisualTestInput: UIViewRepresentable {
                 setDictationTextureActive: { _ in },
                 playDictationStartFeedback: {},
                 playDictationStopFeedback: {},
-                prepareForStartSessionLaunch: {}
+                prepareForStartSessionLaunch: {},
+                insertHeldResult: {}
             )
 
             let host = UIHostingController(rootView: KeyboardRootView(bridge: bridge, actions: actions))

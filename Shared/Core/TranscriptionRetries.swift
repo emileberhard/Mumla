@@ -29,7 +29,12 @@ final class TranscriptionRetries {
     }
 
     func captureFailed(_ id: UUID, error: any Error) {
-        guard Self.canRecover(from: error), let delay = DictationRetrySchedule.delay(afterFailures: 1) else { return }
+        guard Self.canRecover(from: error) else { return }
+        retryLater(id)
+    }
+
+    func retryLater(_ id: UUID) {
+        guard let delay = DictationRetrySchedule.delay(afterFailures: 1) else { return }
         schedule(id, failures: 1, after: delay, until: .now + Self.lateWake)
     }
 

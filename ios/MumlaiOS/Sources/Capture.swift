@@ -472,7 +472,8 @@ private struct KeyboardScene: View {
                 setDictationTextureActive: { _ in },
                 playDictationStartFeedback: {},
                 playDictationStopFeedback: {},
-                prepareForStartSessionLaunch: {}
+                prepareForStartSessionLaunch: {},
+                insertHeldResult: {}
             ))
             .frame(height: 256)
             HStack {

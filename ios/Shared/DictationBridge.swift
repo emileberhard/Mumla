@@ -13,6 +13,7 @@ nonisolated enum DictationBridge {
         static let stopRequested = "emileberhard.WisprClone.dictation.stopRequested"
         static let cancelRequested = "emileberhard.WisprClone.dictation.cancelRequested"
         static let stateChanged = "emileberhard.WisprClone.dictation.stateChanged"
+        static let captureReady = "emileberhard.WisprClone.dictation.captureReady"
     }
 
     enum Command: String {
@@ -24,24 +25,24 @@ nonisolated enum DictationBridge {
         fileprivate var consumedKey: String { "dictation.command.\(rawValue).consumed" }
     }
 
-    static func consumeCommand(_ command: Command, defaults: UserDefaults, now: Date) -> Bool {
+    static func consumeCommand(_ command: Command, defaults: UserDefaults, now: Date) -> LaunchAttempt? {
         guard let record = defaults.dictionary(forKey: command.recordKey),
               let id = record["id"] as? String,
-              UUID(uuidString: id) != nil,
+              let attempt = UUID(uuidString: id),
               let timestamp = record["timestamp"] as? TimeInterval,
-              defaults.string(forKey: command.consumedKey) != id else { return false }
+              defaults.string(forKey: command.consumedKey) != id else { return nil }
         let age = now.timeIntervalSince1970 - timestamp
-        guard age >= 0, age < 5 else { return false }
+        guard age >= 0, age < 5 else { return nil }
         defaults.set(id, forKey: command.consumedKey)
         defaults.synchronize()
-        return true
+        return LaunchAttempt(id: attempt, documentIdentifier: (record["document"] as? String).flatMap(UUID.init(uuidString:)),
+                             createdAt: Date(timeIntervalSince1970: timestamp))
     }
 
-    static func writeCommand(_ command: Command, defaults: UserDefaults, now: Date) {
-        defaults.set([
-            "id": UUID().uuidString,
-            "timestamp": now.timeIntervalSince1970,
-        ], forKey: command.recordKey)
+    static func writeCommand(_ command: Command, documentIdentifier: UUID?, defaults: UserDefaults, now: Date) {
+        var record: [String: Any] = ["id": UUID().uuidString, "timestamp": now.timeIntervalSince1970]
+        record["document"] = documentIdentifier?.uuidString
+        defaults.set(record, forKey: command.recordKey)
         defaults.synchronize()
     }
 
@@ -50,62 +51,59 @@ nonisolated enum DictationBridge {
         static let recordingStartTimestamp = "dictation.recordingStartTimestamp"
         static let recordingDeadlineTimestamp = "dictation.recordingDeadlineTimestamp"
         static let audioLevel = "dictation.audioLevel"
-        static let heartbeat = "app.heartbeatTimestamp"
-        static let appIsBackgrounded = "app.isBackgrounded"
+        static let liveness = "app.liveness"
+        static let phaseAttempt = "dictation.attempt"
         static let sessionActive = "session.active"
         static let sessionEndTimestamp = "session.endTimestamp"
-        static let transcriptID = "dictation.transcript.id"
-        static let transcriptText = "dictation.transcript.text"
-        static let transcriptTimestamp = "dictation.transcript.timestamp"
-        static let transcriptInsertedID = "dictation.transcript.insertedID"
+        static let deliveryResult = "delivery.result"
+        static let deliveryReceipt = "delivery.receipt"
+        static let deliveryOwner = "delivery.owner"
         static let recentTranscripts = "dictation.recentTranscripts"
         static let errorMessage = "dictation.errorMessage"
         static let accessState = "access.state"
         static let accessResetTimestamp = "access.resetTimestamp"
-        static let keyboardLaunchIntentTimestamp = "keyboard.launchIntent.timestamp"
-        static let automaticStartHapticTimestamp = "keyboard.automaticStartHaptic.timestamp"
+        static let automaticStartHapticAttempt = "keyboard.automaticStartHaptic.attempt"
         static let keyboardLastActiveTimestamp = "keyboard.lastActive.timestamp"
         /// Host that owns `keyboardHostProcessIdentifier`. Kept in the App Group
         /// rather than on the keyboard controller because iOS replaces that
         /// controller while the extension process lives on.
         static let keyboardHostBundleIdentifier = "keyboard.host.bundleIdentifier"
         static let keyboardHostProcessIdentifier = "keyboard.host.processIdentifier"
-        static let transcriptOwnerID = "keyboard.transcriptOwner.id"
-        static let transcriptOwnerReason = "keyboard.transcriptOwner.reason"
-        static let transcriptOwnerTimestamp = "keyboard.transcriptOwner.timestamp"
         #if DEBUG
         /// Debug-only host-detection probe records, newest first.
         static let hostProbeLog = "keyboard.hostProbe.log"
         #endif
     }
 
-    /// Deep link the keyboard opens to make the user foreground the app and
-    /// start a dictation session (iOS requires the app to be opened to
-    /// activate the microphone; the user then swipes back to the host app).
+    /// Deep link the keyboard opens when it cannot record itself: the app
+    /// claims the named attempt, records it and returns to the host app.
     static let startSessionURL = URL(string: "mumla://dictation/start")!
+
+    static func startURL(attempt: UUID) -> URL {
+        startSessionURL.appending(queryItems: [URLQueryItem(name: "attempt", value: attempt.uuidString)])
+    }
+
+    static func attempt(from url: URL) -> UUID? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { $0.name == "attempt" }?.value.flatMap(UUID.init(uuidString:))
+    }
 
     /// Deep link the keyboard opens to show transcription history in the app.
     static let historyURL = URL(string: "mumla://history")!
 
-    /// The main app refreshes its heartbeat every second while running and
-    /// zeroes it from willTerminate (force quit during an active session keeps
-    /// the app running, so iOS delivers the callback → instant detection).
-    /// The stale window only matters for hard crashes, where no callback runs.
-    static let heartbeatInterval: TimeInterval = 1
-    static let heartbeatStaleAfter: TimeInterval = 3
+    /// The app renews its liveness lease every second while its dictation
+    /// session runs. The lease is measured in system uptime within one boot
+    /// session, so wall-clock changes cannot make a dead app look alive.
+    static let livenessInterval: TimeInterval = 1
+    static let livenessStaleAfter: TimeInterval = 3
 
-    /// Transcripts older than this are never auto-inserted by the keyboard.
-    static let transcriptFreshnessWindow: TimeInterval = 30
+    /// Results older than this are offered as a chip, never auto-inserted.
+    static let resultFreshnessWindow: TimeInterval = 30
 
     static let keyboardInsertionReportDelay: TimeInterval = 5
 
     /// Small enough for the native keyboard menu while retaining useful context.
     static let recentTranscriptLimit = 5
-
-    /// Keyboard launch intent markers are short-lived touch-down hints. The app
-    /// reads them to show its return guidance; the keyboard consumes them when
-    /// it reappears and the session is ready.
-    static let keyboardLaunchIntentFreshnessWindow: TimeInterval = 10
 
     private static let isIsolatedHost = Bundle.main.object(forInfoDictionaryKey: "MumlaCloudKitEnvironment") as? String == "Development"
 
@@ -114,21 +112,51 @@ nonisolated enum DictationBridge {
         return UserDefaults(suiteName: appGroupID)
     }
 
-    static var appIsBackgrounded: Bool {
-        sharedDefaults?.bool(forKey: DefaultsKey.appIsBackgrounded) ?? false
-    }
-
     static func setRecentTranscripts(_ transcripts: [String]) {
         guard let defaults = sharedDefaults else { return }
         defaults.set(Array(transcripts.prefix(recentTranscriptLimit)), forKey: DefaultsKey.recentTranscripts)
         defaults.synchronize()
     }
 
-    static func setAppIsBackgrounded(_ isBackgrounded: Bool) {
+    static func publishLiveness(defaults: UserDefaults? = sharedDefaults, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let defaults else { return }
+        defaults.set([BootSession.current, String(uptime)], forKey: DefaultsKey.liveness)
+    }
+
+    static func clearLiveness() {
         guard let defaults = sharedDefaults else { return }
-        defaults.set(isBackgrounded, forKey: DefaultsKey.appIsBackgrounded)
+        defaults.removeObject(forKey: DefaultsKey.liveness)
         defaults.synchronize()
         DarwinNotifications.post(Event.stateChanged)
+    }
+
+    static func appIsLive(defaults: UserDefaults, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard let lease = defaults.stringArray(forKey: DefaultsKey.liveness), lease.count == 2,
+              lease[0] == BootSession.current, let beat = TimeInterval(lease[1]) else { return false }
+        return uptime - beat >= 0 && uptime - beat < livenessStaleAfter
+    }
+
+    static func publishResult(_ result: DeliveryResult, defaults: UserDefaults? = sharedDefaults) {
+        guard let defaults, let data = try? JSONEncoder().encode(result) else { return }
+        defaults.set(data, forKey: DefaultsKey.deliveryResult)
+        defaults.synchronize()
+        DarwinNotifications.post(Event.stateChanged)
+    }
+
+    static func undeliveredResult(defaults: UserDefaults, now: Date = Date()) -> DeliveryResult? {
+        guard let data = defaults.data(forKey: DefaultsKey.deliveryResult),
+              let result = try? JSONDecoder().decode(DeliveryResult.self, from: data),
+              defaults.string(forKey: DefaultsKey.deliveryReceipt) != result.attempt.uuidString else { return nil }
+        return result
+    }
+
+    static func hasReceipt(for attempt: UUID, defaults: UserDefaults) -> Bool {
+        defaults.string(forKey: DefaultsKey.deliveryReceipt) == attempt.uuidString
+    }
+
+    static func writeReceipt(attempt: UUID, defaults: UserDefaults) {
+        defaults.set(attempt.uuidString, forKey: DefaultsKey.deliveryReceipt)
+        defaults.synchronize()
     }
 
     static func isStartSessionURL(_ url: URL) -> Bool {
@@ -218,12 +246,6 @@ nonisolated enum DictationBridge {
         )
     }
 
-    static func markKeyboardLaunchIntent(now: Date = Date()) {
-        guard let defaults = sharedDefaults else { return }
-        defaults.set(now.timeIntervalSince1970, forKey: DefaultsKey.keyboardLaunchIntentTimestamp)
-        defaults.synchronize()
-    }
-
     /// Read before the handoff is acted on, so a skipped switchback says why.
     static func keyboardHostDiagnostics(now: Date = Date()) -> [String: String] {
         guard let defaults = sharedDefaults else { return ["defaults": "unavailable"] }
@@ -238,69 +260,43 @@ nonisolated enum DictationBridge {
         ]
     }
 
-    static func keyboardTranscriptDiagnostics(transcriptID: String, now: Date = Date()) -> [String: String] {
-        guard let defaults = sharedDefaults else { return ["defaults": "unavailable"] }
-
-        let ownerTimestamp = defaults.double(forKey: DefaultsKey.transcriptOwnerTimestamp)
-        let transcriptTimestamp = defaults.double(forKey: DefaultsKey.transcriptTimestamp)
-        return keyboardHostDiagnostics(now: now).merging([
-            "transcript_current": (defaults.string(forKey: DefaultsKey.transcriptID) == transcriptID).description,
-            "transcript_inserted": (defaults.string(forKey: DefaultsKey.transcriptInsertedID) == transcriptID).description,
-            "transcript_age": transcriptTimestamp > 0
-                ? String(format: "%.3f", now.timeIntervalSince1970 - transcriptTimestamp)
-                : "unset",
-            "transcript_owner": defaults.string(forKey: DefaultsKey.transcriptOwnerID) ?? "unset",
-            "transcript_owner_reason": defaults.string(forKey: DefaultsKey.transcriptOwnerReason) ?? "unset",
-            "transcript_owner_age": ownerTimestamp > 0
-                ? String(format: "%.3f", now.timeIntervalSince1970 - ownerTimestamp)
-                : "unset",
-        ]) { _, new in new }
-    }
-
-    static func hasFreshKeyboardLaunchIntent(now: Date = Date()) -> Bool {
-        guard let defaults = sharedDefaults else { return false }
-
-        let timestamp = defaults.double(forKey: DefaultsKey.keyboardLaunchIntentTimestamp)
-        guard timestamp > 0 else { return false }
-
-        let age = now.timeIntervalSince1970 - timestamp
-        return age >= 0 && age < keyboardLaunchIntentFreshnessWindow
-    }
-
-    static func consumeKeyboardLaunchIntent(now: Date = Date()) -> Bool {
-        guard let defaults = sharedDefaults else { return false }
-        defer {
-            defaults.removeObject(forKey: DefaultsKey.keyboardLaunchIntentTimestamp)
-            defaults.synchronize()
-        }
-
-        return hasFreshKeyboardLaunchIntent(now: now)
-    }
-
-    static func markAutomaticStartHapticPending(now: Date = Date()) {
+    static func markAutomaticStartHapticPending(attempt: UUID) {
         guard let defaults = sharedDefaults else { return }
-        defaults.set(now.timeIntervalSince1970, forKey: DefaultsKey.automaticStartHapticTimestamp)
+        defaults.set(attempt.uuidString, forKey: DefaultsKey.automaticStartHapticAttempt)
         defaults.synchronize()
     }
 
-    static func hasFreshAutomaticStartHapticPending(
-        now: Date = Date(),
-        defaults: UserDefaults? = sharedDefaults
-    ) -> Bool {
-        guard let defaults else { return false }
-
-        let timestamp = defaults.double(forKey: DefaultsKey.automaticStartHapticTimestamp)
-        guard timestamp > 0 else { return false }
-
-        let age = now.timeIntervalSince1970 - timestamp
-        return age >= 0 && age < keyboardLaunchIntentFreshnessWindow
+    static func automaticStartHapticAttempt(defaults: UserDefaults? = sharedDefaults) -> UUID? {
+        defaults?.string(forKey: DefaultsKey.automaticStartHapticAttempt).flatMap(UUID.init(uuidString:))
     }
 
     static func clearAutomaticStartHapticPending() {
         guard let defaults = sharedDefaults else { return }
-        defaults.removeObject(forKey: DefaultsKey.automaticStartHapticTimestamp)
+        defaults.removeObject(forKey: DefaultsKey.automaticStartHapticAttempt)
         defaults.synchronize()
     }
+}
+
+nonisolated struct DeliveryResult: Codable, Equatable, Sendable {
+    let attempt: UUID
+    let text: String
+    let documentIdentifier: UUID?
+    let createdAt: Date
+
+    func isFresh(now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince(createdAt)
+        return age >= 0 && age < DictationBridge.resultFreshnessWindow
+    }
+}
+
+nonisolated enum BootSession {
+    static let current: String = {
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return "unknown" }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 else { return "unknown" }
+        return String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }()
 }
 
 nonisolated enum KeyboardAccessState: Equatable, Sendable {

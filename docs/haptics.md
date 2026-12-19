@@ -151,7 +151,7 @@ event that started it.
 
 The observed state must itself be trustworthy: an app killed mid-dictation
 leaves a stale `recording` phase in shared defaults, so
-`KeyboardBridgeClient` reports `.idle` whenever the app heartbeat is stale.
+`KeyboardBridgeClient` reports `.idle` whenever the app's liveness lease is stale.
 Without that gate, the texture (and recording UI) would run on an idle
 keyboard until the app next launches.
 

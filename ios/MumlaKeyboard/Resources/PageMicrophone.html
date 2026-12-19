@@ -1,0 +1,111 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body><script>
+const processor = `
+class CaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buffer = new Int16Array(4096);
+    this.filled = 0;
+    this.port.onmessage = (event) => {
+      if (event.data === 'flush') {
+        this.post();
+        this.port.postMessage({ flushed: true });
+      }
+    };
+  }
+  post() {
+    if (this.filled === 0) return;
+    const chunk = this.buffer.slice(0, this.filled);
+    this.port.postMessage({ pcm: chunk.buffer }, [chunk.buffer]);
+    this.filled = 0;
+  }
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (!channel) return true;
+    for (let i = 0; i < channel.length; i++) {
+      const sample = Math.max(-1, Math.min(1, channel[i]));
+      this.buffer[this.filled++] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+      if (this.filled === this.buffer.length) this.post();
+    }
+    return true;
+  }
+}
+registerProcessor('capture', CaptureProcessor);
+`;
+
+let context = null;
+let stream = null;
+let node = null;
+let sequence = 0;
+let flushed = null;
+
+function post(message) {
+  window.webkit.messageHandlers.microphone.postMessage(message);
+}
+
+function base64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+async function inputs() {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  return devices.filter((device) => device.kind === 'audioinput').map((device) => ({ id: device.deviceId, label: device.label }));
+}
+
+async function open(deviceId) {
+  await close();
+  sequence = 0;
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      deviceId: deviceId ? { exact: deviceId } : undefined,
+      channelCount: 1,
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: true,
+    },
+  });
+  const track = stream.getAudioTracks()[0];
+  track.onended = () => post({ type: 'ended' });
+  context = new AudioContext();
+  const module = URL.createObjectURL(new Blob([processor], { type: 'application/javascript' }));
+  await context.audioWorklet.addModule(module);
+  URL.revokeObjectURL(module);
+  node = new AudioWorkletNode(context, 'capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+  node.port.onmessage = (event) => {
+    if (event.data.flushed) {
+      if (flushed) flushed();
+      return;
+    }
+    post({ type: 'audio', sequence: sequence++, pcm: base64(event.data.pcm) });
+  };
+  context.createMediaStreamSource(stream).connect(node);
+  node.connect(context.createMediaStreamDestination());
+  await context.resume();
+  return { sampleRate: context.sampleRate, label: track.label };
+}
+
+async function flush() {
+  if (!node) return sequence;
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, 500);
+    flushed = () => { clearTimeout(timer); resolve(); };
+    node.port.postMessage('flush');
+  });
+  flushed = null;
+  return sequence;
+}
+
+async function close() {
+  if (stream) stream.getTracks().forEach((track) => track.stop());
+  stream = null;
+  if (node) node.port.onmessage = null;
+  node = null;
+  if (context) await context.close().catch(() => {});
+  context = null;
+}
+</script></body></html>

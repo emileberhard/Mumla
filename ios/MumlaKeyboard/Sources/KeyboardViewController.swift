@@ -1,12 +1,22 @@
 import SwiftUI
 import UIKit
 
-final class KeyboardViewController: UIInputViewController {
+final class KeyboardViewController: UIInputViewController, KeyboardInserter {
     private let bridge = KeyboardBridgeClient()
+    private let runtime = KeyboardRuntime.shared
     private var keyboardFeedback: KeyboardFeedback?
     private var postAppearRefreshTask: Task<Void, Never>?
     private var automaticStartTask: Task<Void, Never>?
+    private var stateObserver: DarwinNotificationObserver?
     private var keyboardViewIsVisible = false
+
+    var documentIdentifier: UUID? { textDocumentProxy.documentIdentifier }
+
+    func insert(_ text: String) -> Bool {
+        guard keyboardViewIsVisible else { return false }
+        textDocumentProxy.insertText(text)
+        return true
+    }
 
     // Removes the system dictation key from the strip below the keyboard.
     // UIKit reads this before viewDidLoad, so it must be set at init and
@@ -43,11 +53,12 @@ final class KeyboardViewController: UIInputViewController {
         let keyboardFeedback = KeyboardFeedback(inputView: view)
         self.keyboardFeedback = keyboardFeedback
 
-        bridge.onTranscript = { [weak self] text in
-            guard let self, self.keyboardViewIsVisible else { return false }
-            self.textDocumentProxy.insertText(text)
-            return true
-        }
+        bridge.onTranscript = { [weak self] text in self?.insert(text) ?? false }
+        bridge.documentIdentifier = { [weak self] in self?.documentIdentifier }
+        bridge.startLocal = { [weak self] in self?.startLocalDictation() }
+        bridge.stopLocal = { [weak self] in self?.runtime.stop() }
+        bridge.cancelLocal = { [weak self] in self?.runtime.cancel() }
+        runtime.onChange = { [weak self] in self?.mirrorRuntime() }
 
         let actions = KeyboardActions(
             insert: { [weak self] text in self?.textDocumentProxy.insertText(text) },
@@ -73,8 +84,9 @@ final class KeyboardViewController: UIInputViewController {
             prepareForStartSessionLaunch: { [weak self] in
                 guard let self else { return }
                 self.inspectHostApplication()
-                self.bridge.prepareForStartSessionLaunch()
-            }
+                self.bridge.prepareLaunch()
+            },
+            insertHeldResult: { [weak self] in self?.bridge.insertHeldResult() }
         )
 
         let host = UIHostingController(rootView: KeyboardRootView(bridge: bridge, actions: actions))
@@ -101,6 +113,8 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         hasDictationKey = true
         refreshBridgeContext()
+        runtime.warm(in: view)
+        mirrorRuntime()
         bridge.activate()
         keyboardFeedback?.activate()
     }
@@ -108,13 +122,17 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         keyboardViewIsVisible = true
+        runtime.inserter = self
+        stateObserver = DarwinNotificationObserver(name: DictationBridge.Event.stateChanged) { [weak self] in
+            self?.deliverAutomaticStartHapticIfReady()
+        }
         inspectHostApplication()
         bridge.claimTranscripts(.appeared)
         refreshBridgeAndLayout()
         // onChange in the root view only sees transitions; reappearing
         // mid-dictation needs an explicit sync to restart the texture.
         keyboardFeedback?.setDictationTextureActive(bridge.phase == .recording)
-        startDictationAfterSessionLaunchWhenReady()
+        deliverAutomaticStartHapticIfReady()
 
         postAppearRefreshTask?.cancel()
         postAppearRefreshTask = Task { @MainActor [weak self] in
@@ -132,6 +150,8 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         keyboardViewIsVisible = false
+        if runtime.inserter === self { runtime.inserter = nil }
+        stateObserver = nil
         postAppearRefreshTask?.cancel()
         postAppearRefreshTask = nil
         bridge.deactivate()
@@ -169,118 +189,51 @@ final class KeyboardViewController: UIInputViewController {
         )
     }
 
-    private func startDictationAfterSessionLaunchWhenReady() {
-        guard automaticStartTask == nil else { return }
-        let hapticAlreadyPending = DictationBridge.hasFreshAutomaticStartHapticPending()
-        let launchIntentPending = DictationBridge.hasFreshKeyboardLaunchIntent()
-        guard hapticAlreadyPending || launchIntentPending else { return }
-        CrashReporting.breadcrumb(
-            "Automatic-start workflow claimed",
-            category: "keyboard",
-            metadata: [
-                "launch_intent": launchIntentPending.description,
-                "haptic_pending": hapticAlreadyPending.description,
-            ]
-        )
+    private func startLocalDictation() {
+        Task { @MainActor in
+            do {
+                try await runtime.start(in: view, documentIdentifier: documentIdentifier)
+            } catch KeyboardRuntime.StartFailure.blocked(let reason) {
+                bridge.blocker = reason
+            } catch {
+                bridge.microphoneFailed()
+            }
+            mirrorRuntime()
+        }
+    }
 
+    private func mirrorRuntime() {
+        let phase: DictationPhase = switch runtime.phase {
+        case .idle: .idle
+        case .opening, .recording: .recording
+        case .finishing: .processing
+        }
+        bridge.local = .init(phase: phase, recordingStartDate: runtime.recordingStartDate,
+                             recordingDeadline: runtime.recordingStartDate?.addingTimeInterval(TimeInterval(AccessGrant.maximumAudioSeconds)),
+                             level: runtime.level)
+        if runtime.phase == .idle, bridge.blocker != .microphone { bridge.blocker = runtime.preflight() }
+    }
+
+    private func deliverAutomaticStartHapticIfReady() {
+        guard automaticStartTask == nil, keyboardViewIsVisible,
+              let attempt = DictationBridge.automaticStartHapticAttempt(),
+              let defaults = DictationBridge.sharedDefaults else { return }
+        guard defaults.string(forKey: DictationBridge.DefaultsKey.phaseAttempt) == attempt.uuidString,
+              defaults.string(forKey: DictationBridge.DefaultsKey.phase) == DictationPhase.recording.rawValue else {
+            if LaunchAttempts.shared?.isExpired(attempt) == true { DictationBridge.clearAutomaticStartHapticPending() }
+            return
+        }
         automaticStartTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { automaticStartTask = nil }
-            let deadline = Date().addingTimeInterval(DictationBridge.keyboardLaunchIntentFreshnessWindow)
-            var requestedStart = hapticAlreadyPending
-            var lastHapticError: Error?
-            var hapticAttempt = 0
-
-            if !requestedStart {
-                while !Task.isCancelled, Date() < deadline {
-                    bridge.refresh()
-                    if keyboardViewIsVisible,
-                       bridge.requestStartAfterSessionLaunchIfNeeded() {
-                        CrashReporting.breadcrumb(
-                            "Automatic-start dictation requested",
-                            category: "keyboard"
-                        )
-                        requestedStart = true
-                        break
-                    }
-                    do {
-                        try await Task.sleep(for: .milliseconds(25))
-                    } catch {
-                        return
-                    }
-                }
+            do {
+                _ = try await keyboardFeedback?.automaticDictationStarted()
+                CrashReporting.breadcrumb("Automatic-start haptic submitted", category: "keyboard", metadata: ["attempt": attempt.uuidString])
+            } catch {
+                CrashReporting.capture(message: "Automatic-start haptic failed", context: "automatic_start_haptic", error: error)
             }
-            guard requestedStart else { return }
-
-            while !Task.isCancelled, Date() < deadline {
-                bridge.refresh()
-                if keyboardViewIsVisible,
-                   bridge.appIsBackgrounded,
-                   bridge.appPhase == .recording {
-                    do {
-                        try await Task.sleep(for: .milliseconds(250))
-                    } catch {
-                        return
-                    }
-                    bridge.refresh()
-                    guard Date() < deadline,
-                          keyboardViewIsVisible,
-                          bridge.appIsBackgrounded,
-                          bridge.appPhase == .recording,
-                          DictationBridge.hasFreshAutomaticStartHapticPending()
-                    else { continue }
-                    hapticAttempt += 1
-                    CrashReporting.breadcrumb(
-                        "Automatic-start haptic attempt",
-                        category: "keyboard",
-                        metadata: ["attempt": String(hapticAttempt)]
-                    )
-                    do {
-                        if try await keyboardFeedback?.automaticDictationStarted() == true {
-                            DictationBridge.clearAutomaticStartHapticPending()
-                            bridge.refresh()
-                            CrashReporting.breadcrumb(
-                                "Automatic-start haptic submitted",
-                                category: "keyboard",
-                                metadata: ["attempt": String(hapticAttempt)]
-                            )
-                            return
-                        }
-                        DictationBridge.clearAutomaticStartHapticPending()
-                        bridge.refresh()
-                        return
-                    } catch {
-                        lastHapticError = error
-                        let nsError = error as NSError
-                        CrashReporting.breadcrumb(
-                            "Automatic-start haptic retrying",
-                            category: "keyboard",
-                            metadata: [
-                                "attempt": String(hapticAttempt),
-                                "error_code": String(nsError.code),
-                                "error_domain": nsError.domain,
-                            ]
-                        )
-                    }
-                }
-                do {
-                    try await Task.sleep(for: .milliseconds(25))
-                } catch {
-                    return
-                }
-            }
-
-            guard !Task.isCancelled else { return }
             DictationBridge.clearAutomaticStartHapticPending()
             bridge.refresh()
-
-            if let lastHapticError {
-                CrashReporting.capture(
-                    message: "Automatic-start haptic retries expired",
-                    context: "automatic_start_haptic",
-                    error: lastHapticError
-                )
-            }
         }
     }
 

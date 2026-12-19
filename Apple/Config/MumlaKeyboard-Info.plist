@@ -22,6 +22,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>MumlaAccessOrigin</key>
+	<string>https://mumla-access.esmadil.se</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Mumla records your voice to transcribe it into text and learns to recognize it on this device.</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>

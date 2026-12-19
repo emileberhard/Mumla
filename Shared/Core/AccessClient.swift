@@ -15,40 +15,9 @@ nonisolated struct AccessConfiguration: Sendable {
     }
 }
 
-nonisolated enum AccessFailure: Error, Equatable, Sendable {
-    case iCloudUnavailable(CKAccountStatus)
-    case allowanceExhausted
-    case allowanceBusy
-    case serviceUnavailable
-}
-
-nonisolated struct AccessGrant: Sendable {
-    static let sampleRate = 16_000
-    static let maximumAudioSeconds = 1800
-
-    let token: String
-    let audioLimitSamples: Int
-    let origin: URL
-
-    var audioLimit: TimeInterval { Double(audioLimitSamples) / Double(Self.sampleRate) }
-}
-
-nonisolated struct StoredAccessSession: Codable, Equatable, Sendable {
-    let token: String
-    let expiresAt: Date
-    let account: String
-    let subject: UUID
-}
-
 nonisolated enum PurchaseRejection: Error, Equatable, Sendable {
     case invalid
     case ownedElsewhere
-}
-
-nonisolated protocol AccessSessionStore: Sendable {
-    func load() throws -> StoredAccessSession?
-    func save(_ session: StoredAccessSession) throws
-    func delete() throws
 }
 
 nonisolated protocol AccessIdentity: Sendable {
@@ -85,27 +54,8 @@ nonisolated struct CloudKitAccessIdentity: AccessIdentity {
     }
 }
 
-nonisolated struct KeychainAccessSessionStore: AccessSessionStore {
-    private static let account = "MUMLA_ACCESS_SESSION"
-
-    func load() throws -> StoredAccessSession? {
-        guard let value = try KeychainStore.access.read(account: Self.account) else { return nil }
-        return try JSONDecoder().decode(StoredAccessSession.self, from: Data(value.utf8))
-    }
-
-    func save(_ session: StoredAccessSession) throws {
-        let data = try JSONEncoder().encode(session)
-        try KeychainStore.access.upsert(account: Self.account, value: String(decoding: data, as: UTF8.self))
-    }
-
-    func delete() throws {
-        try KeychainStore.access.delete(account: Self.account)
-    }
-}
-
 actor AccessClient {
     nonisolated static let renewalWindow: TimeInterval = 7 * 24 * 3600
-    nonisolated static let retryDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)]
 
     private let origin: URL
     private let identity: any AccessIdentity
@@ -121,7 +71,7 @@ actor AccessClient {
         origin: URL,
         identity: any AccessIdentity,
         store: any AccessSessionStore,
-        transport: URLSession = AccessClient.makeTransport(),
+        transport: URLSession = AccessWire.makeTransport(),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.origin = origin
@@ -134,22 +84,6 @@ actor AccessClient {
     nonisolated static func live(store: any AccessSessionStore = KeychainAccessSessionStore()) -> AccessClient? {
         guard !CloudKitEnvironment.isIsolated, let configuration = AccessConfiguration.main() else { return nil }
         return AccessClient(origin: configuration.origin, identity: CloudKitAccessIdentity(configuration), store: store)
-    }
-
-    nonisolated static let platformHeader = "Mumla-Platform"
-#if os(macOS)
-    nonisolated static let platform = "macos"
-#else
-    nonisolated static let platform = "ios"
-#endif
-
-    nonisolated static func makeTransport() -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.timeoutIntervalForRequest = 15
-        return URLSession(configuration: configuration)
     }
 
     func allowance() async throws -> MumlaAccess.Allowance {
@@ -243,7 +177,7 @@ actor AccessClient {
     }
 
     private func enroll(account: String, generation: Int) async throws -> StoredAccessSession {
-        var delays = Self.retryDelays[...]
+        var delays = AccessWire.retryDelays[...]
         var refreshedRejectedProof = false
         while true {
             let proof: String
@@ -286,7 +220,7 @@ actor AccessClient {
     }
 
     private func send<Response: Decodable>(_ request: URLRequest, retrying: Bool) async throws -> Response {
-        var delays = Self.retryDelays[...]
+        var delays = AccessWire.retryDelays[...]
         while true {
             let data: Data
             let response: URLResponse
@@ -321,7 +255,7 @@ actor AccessClient {
         var request = URLRequest(url: origin.appending(path: path))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(Self.platform, forHTTPHeaderField: Self.platformHeader)
+        request.setValue(AccessWire.platform, forHTTPHeaderField: AccessWire.platformHeader)
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         if let body {
             request.httpBody = body
@@ -360,15 +294,6 @@ actor AccessClient {
 nonisolated private enum AccessRequestFailure: Error {
     case invalidSession
     case retryable
-}
-
-nonisolated final class RejectRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-    static let shared = RejectRedirects()
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
 }
 
 nonisolated private struct AllowancePayload: Decodable {

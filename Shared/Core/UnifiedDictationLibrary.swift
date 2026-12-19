@@ -57,6 +57,7 @@ final class UnifiedDictationLibrary {
     private var captures: [UUID: DictationCaptureWriter] = [:]
     private var historyResults: [UUID: DictationResultVersion] = [:]
     private var plans: [UUID: (plan: DictationPlan, account: String?)] = [:]
+    private var adopted: [UUID: URL] = [:]
     private var archivalConsentKnown = UserDefaults.standard.bool(forKey: CloudKitEnvironment.directoryName("dictationArchiveConsent"))
     private(set) var accountSession: DictationAccountSession?
     private var archiveSave: Bool?
@@ -81,7 +82,7 @@ final class UnifiedDictationLibrary {
     static func makeStore(rootDirectory: URL, recent: DictationRecentSharing?) throws -> DictationLibraryStore {
         try DictationLibraryStore(
             directory: rootDirectory.appendingPathComponent("UnifiedDictation", isDirectory: true),
-            source: "wisprclone", capacityBytes: 512 * 1_024 * 1_024, containerIdentifier: MumlaDataStore.cloudContainerIdentifier,
+            source: Self.source, capacityBytes: 512 * 1_024 * 1_024, containerIdentifier: MumlaDataStore.cloudContainerIdentifier,
             recent: recent
         )
     }
@@ -280,23 +281,35 @@ final class UnifiedDictationLibrary {
         let library: UnifiedDictationLibrary
     }
 
-    func prepareCapture(context: DictationContext) async throws -> PreparedCapture? {
+    nonisolated static let source = "wisprclone"
+
+    func capturePlan(context: DictationContext) async throws -> (plan: DictationPlan, account: String?)? {
         let frozenSession = accountSession
         let capabilities = try Self.capabilities(style: transcriptStyle())
         let state = await store.profileState()
-        let plan: DictationPlan
-        var account: String?
         switch Self.dictationProfileSource(for: state, archivalConsentKnown: archivalConsentKnown) {
         case .sharedProfile:
-            plan = try await currentPlan(context: context)
+            let plan = try await currentPlan(context: context)
             guard store.accountSession() == frozenSession, accountSession == frozenSession,
                   case .ready(let snapshot) = state else { throw DictationLibraryError.accountChanged }
-            account = snapshot.accountIdentifier
+            return (plan, snapshot.accountIdentifier)
         case .unverifiedProfile:
-            plan = DictationPlan(unverifiedProfile: DictationProfile(languages: [], dictionary: []), context: context, capabilities: capabilities)
+            return (DictationPlan(unverifiedProfile: DictationProfile(languages: [], dictionary: []), context: context, capabilities: capabilities), nil)
         case .localSettings:
             return nil
         }
+    }
+
+    func adoptKeyboardCapture(folder: URL) async throws -> URL {
+        let capture = try await store.adopt(folder: folder)
+        guard let original = try await store.entry(for: capture.id)?.originalURL else { throw DictationLibraryError.accountUnavailable }
+        adopted[capture.id] = original
+        plans[capture.id] = (capture.plan, capture.account?.accountIdentifier)
+        return original
+    }
+
+    func prepareCapture(context: DictationContext) async throws -> PreparedCapture? {
+        guard let (plan, account) = try await capturePlan(context: context) else { return nil }
         let writer = plan.archiveEnabled ? try await store.beginCapture(plan: plan) : nil
         let id = writer?.id ?? UUID()
         if let writer { captures[id] = writer }
@@ -400,7 +413,7 @@ final class UnifiedDictationLibrary {
     }
 
     func captureID(for originalURL: URL) -> UUID? {
-        captures.first { $0.value.originalURL == originalURL }?.key
+        captures.first { $0.value.originalURL == originalURL }?.key ?? adopted.first { $0.value == originalURL }?.key
     }
 
     func historyResult(for captureID: UUID, text: String) -> DictationResultVersion? {

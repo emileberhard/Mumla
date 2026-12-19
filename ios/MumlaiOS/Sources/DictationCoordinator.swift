@@ -39,7 +39,7 @@ final class DictationCoordinator {
     private let audioEngine = SessionAudioEngine()
     private let audioCommands: AsyncStream<AudioCommand>.Continuation
     private var audioCommandTask: Task<Void, Never>?
-    private var hostSwitchbackTask: Task<Void, Never>?
+    private var returnToHostTask: Task<Void, Never>?
 #if MUMLA_SCREENSHOTS
     let dataStore: MumlaDataStore = {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MumlaCapture", isDirectory: true)
@@ -111,6 +111,7 @@ final class DictationCoordinator {
     private(set) var keyboardHasBeenActive = DictationBridge.keyboardHasBeenActive
 #endif
     private(set) var showSwipeBackHint = false
+    private var isForeground = false
     /// Settable: ContentView binds them to its tab view, the Transcripts stack and its sheet.
     var selectedTab: MainTab = .transcripts
     var transcriptsPath: [TranscriptRoute] = []
@@ -152,15 +153,24 @@ final class DictationCoordinator {
     /// Ordered ISO 639-1 codes; defaults to the system languages until the
     /// user edits the list in Settings.
     var dictationLanguages: [String] {
-        didSet { preferenceSync.set(DictationLanguages.encode(dictationLanguages), forKey: SharedPreferenceKey.dictationLanguages) }
+        didSet {
+            preferenceSync.set(DictationLanguages.encode(dictationLanguages), forKey: SharedPreferenceKey.dictationLanguages)
+            publishKeyboardSnapshot()
+        }
     }
 
     var voices: VoiceSelection {
-        didSet { preferenceSync.set(voices.rawValue, forKey: SharedPreferenceKey.voices) }
+        didSet {
+            preferenceSync.set(voices.rawValue, forKey: SharedPreferenceKey.voices)
+            publishKeyboardSnapshot()
+        }
     }
 
     var transcriptStyle: TranscriptStyle {
-        didSet { preferenceSync.set(transcriptStyle.rawValue, forKey: SharedPreferenceKey.transcriptStyle) }
+        didSet {
+            preferenceSync.set(transcriptStyle.rawValue, forKey: SharedPreferenceKey.transcriptStyle)
+            publishKeyboardSnapshot()
+        }
     }
 
     var spokenLanguagesOwner: SpokenLanguagesOwner {
@@ -225,13 +235,15 @@ final class DictationCoordinator {
 
     private var bridgeObservers: [DarwinNotificationObserver] = []
     private var notificationObservers: [any NSObjectProtocol] = []
-    private var heartbeatTask: Task<Void, Never>?
+    private var livenessTask: Task<Void, Never>?
+    private var adoptionTask: Task<Void, Never>?
+    private var keyboardSnapshotTask: Task<Void, Never>?
+    private var currentAttempt: LaunchAttempt?
     private var sessionEndTask: Task<Void, Never>?
     private var levelPublishTask: Task<Void, Never>?
     private var transcriptionTask: Task<Void, Never>?
     private var keyboardInsertionReportTask: Task<Void, Never>?
-    private var realtimeDictationController: RealtimeDictationController?
-    private var realtimeCapture: (id: UUID, grant: Task<AccessGrant, any Error>)? {
+    private var grantedDictation: GrantedDictation? {
         didSet { recordingStopTask?.cancel() }
     }
     private var recordingStopTask: Task<Void, Never>?
@@ -247,7 +259,7 @@ final class DictationCoordinator {
     private var idleSessionRecovery: IdleSessionRecovery?
     private var interruptionBackgroundTask: UIBackgroundTaskIdentifier = .invalid
 
-    init(showSwipeBackHint: Bool = false) {
+    init() {
         let (audioCommandStream, audioCommands) = AsyncStream.makeStream(of: AudioCommand.self)
         self.audioCommands = audioCommands
         let defaults = UserDefaults.standard
@@ -256,7 +268,6 @@ final class DictationCoordinator {
         self.transcriptStyle = TranscriptStyle.stored(in: preferenceSync)
         let savedDuration = defaults.object(forKey: "sessionDuration") as? Int
         self.sessionDuration = SessionDuration(rawValue: savedDuration ?? 0) ?? .fifteenMinutes
-        self.showSwipeBackHint = showSwipeBackHint
         migrateLegacyVocabulary()
         KeychainStore.deleteRetiredAPIKeys()
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -272,7 +283,7 @@ final class DictationCoordinator {
                 await self?.perform(command)
             }
         }
-        startHeartbeat()
+        startLiveness()
         publishRecentTranscripts()
         publishState()
         accessPublishTask = Task { [weak self, access] in
@@ -336,6 +347,7 @@ final class DictationCoordinator {
         do {
             guard let outcome = try await voiceProfiles.learnFromHistory() else { return }
             voiceHistoryLearnedAt = .now
+            publishKeyboardSnapshot()
             if outcome.unreadable > 0 {
                 CrashReporting.warning("Learned voice from history with unreadable recordings", category: "voice_filter",
                                        measurements: outcome.measurements)
@@ -359,6 +371,7 @@ final class DictationCoordinator {
         do { try await voiceProfiles.forget() } catch {
             reportError(String(localized: "Couldn't forget your voice. Try again."), error: error)
         }
+        publishKeyboardSnapshot()
     }
 
     private func applyForgottenVoice() {
@@ -366,6 +379,7 @@ final class DictationCoordinator {
             do { try await voiceProfiles.applyForget() } catch {
                 CrashReporting.capture(message: "Voice profile could not be forgotten", context: "voice_filter", error: error)
             }
+            publishKeyboardSnapshot()
         }
     }
 
@@ -378,7 +392,7 @@ final class DictationCoordinator {
     // MARK: - App lifecycle
 
     func applicationDidBecomeActive() {
-        DictationBridge.setAppIsBackgrounded(false)
+        isForeground = true
         microphoneAuthorized = AVAudioApplication.shared.recordPermission == .granted
         refreshKeyboardAccess()
         refreshCopiedTranscript()
@@ -389,18 +403,11 @@ final class DictationCoordinator {
             category: "lifecycle",
             metadata: diagnosticMetadata()
         )
-        showPendingKeyboardLaunchIntent()
         if interruptionPause != nil {
             audioCommands.yield(.resumePausedDictation(trigger: "app_became_active"))
         }
-        if IdleSessionPolicy.startsOnActivation(
-            microphoneAuthorized: microphoneAuthorized,
-            keyboardHasBeenActive: keyboardHasBeenActive,
-            dictationAllowed: !access.state.blocksDictation,
-            sessionActive: sessionActive
-        ) {
-            requestSessionStart()
-        }
+        adoptKeyboardCaptures()
+        publishKeyboardSnapshot()
     }
 
     func refreshKeyboardAccess() {
@@ -416,6 +423,7 @@ final class DictationCoordinator {
     }
 
     func applicationDidBecomeInactive() {
+        isForeground = false
         CrashReporting.breadcrumb(
             "Application became inactive",
             category: "lifecycle",
@@ -424,7 +432,9 @@ final class DictationCoordinator {
     }
 
     func applicationDidEnterBackground() {
-        DictationBridge.setAppIsBackgrounded(true)
+        isForeground = false
+        KeyboardRefresh.schedule()
+        publishKeyboardSnapshot()
         CrashReporting.breadcrumb(
             "Application entered background",
             category: "lifecycle",
@@ -446,87 +456,42 @@ final class DictationCoordinator {
             return
         }
         guard !CloudKitEnvironment.isIsolated, DictationBridge.isStartSessionURL(url) else { return }
+        let attempt = DictationBridge.attempt(from: url).flatMap { LaunchAttempts.shared?.claim($0) }
         CrashReporting.breadcrumb(
             "Keyboard launch URL handled",
             category: "lifecycle",
-            metadata: diagnosticMetadata(extra: ["url_path": url.path])
+            metadata: diagnosticMetadata(extra: ["attempt": attempt?.id.uuidString ?? "unclaimed"])
         )
-        showSwipeBackHint = true
+        guard let attempt else { return }
         requestSessionStart()
-        scheduleKeyboardHostSwitchback()
+        audioCommands.yield(.startDictation(attempt))
+        returnToHost(after: attempt)
     }
 
     func dismissSwipeBackHint() {
         showSwipeBackHint = false
     }
 
-    private func scheduleKeyboardHostSwitchback() {
-        hostSwitchbackTask?.cancel()
-        guard let hostBundleIdentifier = DictationBridge.rememberedKeyboardHost else {
-            CrashReporting.breadcrumb(
-                "Keyboard host switchback skipped: host unidentified",
-                category: "lifecycle",
-                metadata: DictationBridge.keyboardHostDiagnostics()
-            )
-            return
-        }
-
-        hostSwitchbackTask = Task { @MainActor [weak self] in
+    private func returnToHost(after attempt: LaunchAttempt) {
+        returnToHostTask?.cancel()
+        returnToHostTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let deadline = Date().addingTimeInterval(3)
-
-            while !Task.isCancelled,
-                  (!sessionActive || UIApplication.shared.applicationState != .active),
-                  Date() < deadline {
-                do {
-                    try await Task.sleep(for: .milliseconds(25))
-                } catch {
-                    return
-                }
+            let ready = await ReturnToHost.waitUntilReady(timeout: .seconds(5)) { [weak self] in
+                guard let self else { return false }
+                return isForeground && currentAttempt?.id == attempt.id && phase == .recording
             }
-
-            guard !Task.isCancelled,
-                  sessionActive,
-                  UIApplication.shared.applicationState == .active
-            else { return }
-
-            do {
-                try await Task.sleep(for: .milliseconds(250))
-            } catch {
+            guard !Task.isCancelled else { return }
+            guard ready else {
+                CrashReporting.breadcrumb("Keyboard return skipped: dictation not ready", category: "lifecycle",
+                                          metadata: diagnosticMetadata(extra: ["attempt": attempt.id.uuidString]))
+                showSwipeBackHint = true
                 return
             }
-
-            guard !Task.isCancelled,
-                  sessionActive,
-                  UIApplication.shared.applicationState == .active
-            else { return }
-
-            CrashReporting.breadcrumb(
-                "Keyboard host switchback attempting",
-                category: "lifecycle",
-                metadata: diagnosticMetadata(extra: [
-                    "host_bundle_identifier": hostBundleIdentifier,
-                ])
-            )
-            let opened = await HostApplicationSwitchback.open(
-                bundleIdentifier: hostBundleIdentifier
-            )
-            CrashReporting.breadcrumb(
-                opened ? "Keyboard host switchback opened" : "Keyboard host switchback failed",
-                category: "lifecycle",
-                metadata: diagnosticMetadata(extra: [
-                    "host_bundle_identifier": hostBundleIdentifier,
-                ])
-            )
-            if opened {
-                dismissSwipeBackHint()
-            }
-        }
-    }
-
-    private func showPendingKeyboardLaunchIntent() {
-        if DictationBridge.hasFreshKeyboardLaunchIntent() {
-            showSwipeBackHint = true
+            let route = await ReturnToHost.open(bundleIdentifier: DictationBridge.rememberedKeyboardHost)
+            CrashReporting.breadcrumb("Keyboard return attempted", category: "lifecycle",
+                                      metadata: diagnosticMetadata(extra: ["attempt": attempt.id.uuidString, "route": route.rawValue])
+                                        .merging(DictationBridge.keyboardHostDiagnostics()) { current, _ in current })
+            if route == .manual { showSwipeBackHint = true }
         }
     }
 
@@ -561,7 +526,7 @@ final class DictationCoordinator {
     }
 
     func requestDictationStart() {
-        audioCommands.yield(.startDictation)
+        audioCommands.yield(.startDictation(LaunchAttempt(id: UUID(), documentIdentifier: nil, createdAt: .now)))
     }
 
     func requestDictationStop() {
@@ -584,12 +549,12 @@ final class DictationCoordinator {
             await endSession()
         case .expireSession(let scheduledEnd):
             await expireSession(scheduledEnd: scheduledEnd)
-        case .startDictation:
-            await startDictation()
+        case .startDictation(let attempt):
+            await startDictation(attempt)
         case .stopDictation:
             await stopDictation()
         case .stopCapture(let id):
-            guard realtimeCapture?.id == id else { return }
+            guard grantedDictation?.id == id else { return }
             await stopDictation()
         case .cancelDictation:
             await cancelDictation()
@@ -752,11 +717,11 @@ final class DictationCoordinator {
 
     // MARK: - Dictation
 
-    private func startDictation() async {
+    private func startDictation(_ attempt: LaunchAttempt) async {
         CrashReporting.breadcrumb(
             "Dictation start requested",
             category: "dictation",
-            metadata: diagnosticMetadata()
+            metadata: diagnosticMetadata(extra: ["attempt": attempt.id.uuidString])
         )
         guard phase == .idle || phase == .error || phase == .success else {
             CrashReporting.breadcrumb(
@@ -796,13 +761,13 @@ final class DictationCoordinator {
         dictationStartedAt = Date()
 
         do {
-            try await startRealtimeDictation()
+            try await startRealtimeDictation(attempt)
         } catch {
             dictationStartedAt = nil
             await audioEngine.discardCapture()
             await restoreIdleAudioSessionAfterCapture(reason: "capture_start_failed")
-            realtimeCapture?.grant.cancel()
-            realtimeCapture = nil
+            await grantedDictation?.cancel()
+            grantedDictation = nil
             reportError(
                 String(localized: "Couldn't start the microphone. Try again."),
                 error: error,
@@ -811,6 +776,7 @@ final class DictationCoordinator {
             return
         }
 
+        currentAttempt = attempt
         phase = .recording
         CrashReporting.breadcrumb(
             "Dictation started",
@@ -848,18 +814,16 @@ final class DictationCoordinator {
         )
         clearInterruptionPauseState()
         stopPublishingAudioLevel()
-        realtimeCapture?.grant.cancel()
-        realtimeCapture = nil
         // A realtime stop may already be transcribing; cancel it so the
         // late transcript is not published after the user canceled.
         transcriptionTask?.cancel()
         transcriptionTask = nil
-        let controller = realtimeDictationController
-        realtimeDictationController = nil
+        let dictation = grantedDictation
+        grantedDictation = nil
         await archiveCanceledCapture()
         phase = .idle
         Task {
-            await controller?.cancel()
+            await dictation?.cancel()
             access.refreshInBackground()
         }
         await restoreIdleAudioSessionAfterCapture(reason: "dictation_canceled")
@@ -938,7 +902,7 @@ final class DictationCoordinator {
 
     private func scheduleRecordingStop() {
         recordingStopTask?.cancel()
-        guard let capture = realtimeCapture?.id, let deadline = recordingDeadline else { return }
+        guard let capture = grantedDictation?.id, let deadline = recordingDeadline else { return }
         recordingStopTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
             guard !Task.isCancelled else { return }
@@ -946,17 +910,15 @@ final class DictationCoordinator {
         }
     }
 
-    private func startRealtimeDictation() async throws {
-        let access = access
-        let capture = UUID()
-        let grant: Task<AccessGrant, any Error> = SimulatedDictation.transcript == nil
-            ? Task { try await access.grant(maximumAudioSeconds: AccessGrant.maximumAudioSeconds) }
+    private func startRealtimeDictation(_ attempt: LaunchAttempt) async throws {
+        let capture = attempt.id
+        let grants = AppGrants(access: access)
+        let grant = SimulatedDictation.transcript == nil ? GrantedDictation.requestGrant(from: grants)
             : Task { try await Task.sleep(for: .seconds(86_400)); throw CancellationError() }
-        realtimeCapture = (capture, grant)
         recordingLimit = TimeInterval(AccessGrant.maximumAudioSeconds)
         Task { [weak self] in
             switch await grant.result {
-            case .success(let reserved) where self?.realtimeCapture?.id == capture:
+            case .success(let reserved) where self?.grantedDictation?.id == capture:
                 self?.recordingLimit = reserved.audioLimit
             case .failure(let error) where error is AccessFailure:
                 self?.requestDictationStop(capture: capture)
@@ -965,36 +927,44 @@ final class DictationCoordinator {
             }
         }
         async let voice = onlyMyVoice()
-        let originalAudio = try await dataStore.makeOriginalAudioWriter(context: .prose)
+        let originalAudio: OriginalAudioWriter
+        do {
+            originalAudio = try await dataStore.makeOriginalAudioWriter(context: .prose)
+        } catch {
+            grant.cancel()
+            throw error
+        }
         let plan = originalAudio.dictationPlan
-        let providerConfiguration = RealtimeDictationProviderConfiguration(
-            grant: grant,
-            customVocabulary: plan?.dictionary ?? customVocabulary,
-            languageHints: plan?.languages ?? dictationLanguages,
-            transcriptStyle: TranscriptStyle(plan: plan, fallback: transcriptStyle),
-            voice: await voice,
-            onAudioLimitReached: { [weak self] in
+        let request = DictationRequest(
+            languages: plan?.languages ?? dictationLanguages,
+            vocabulary: plan?.dictionary ?? customVocabulary,
+            style: TranscriptStyle(plan: plan, fallback: transcriptStyle)
+        )
+        let dictation: GrantedDictation
+        if let simulated = SimulatedDictation.dictation(id: capture, request: request, grants: grants, grant: grant) {
+            dictation = simulated
+        } else {
+            let voice = await voice
+            dictation = GrantedDictation.live(id: capture, request: request, grants: grants, grant: grant, voice: voice) { [weak self] in
                 Task { @MainActor in self?.requestDictationStop(capture: capture) }
             }
-        )
-
-        let controller = RealtimeDictationController(
-            providerConfiguration: providerConfiguration
-        )
+        }
+        grantedDictation = dictation
         try await audioEngine.beginCapture(
-            onPCM16Data: controller.audioInput,
-            sampleRate: controller.captureSampleRate,
+            onPCM16Data: { [dictation] in dictation.append($0) },
+            sampleRate: dictation.sampleRate,
             originalAudio: originalAudio
         )
-        realtimeDictationController = controller
         CrashReporting.breadcrumb(
             "Realtime capture began",
             category: "audio_capture",
-            metadata: diagnosticMetadata(
-                extra: providerConfiguration.diagnosticsMetadata.merging(
-                    ["diagnostics_session_id": controller.diagnosticsSessionID]
-                ) { _, new in new }
-            )
+            metadata: diagnosticMetadata(extra: [
+                "attempt": capture.uuidString,
+                "custom_vocabulary_count": String(request.vocabulary.count),
+                "language_hints": request.languages.joined(separator: ","),
+                "transcript_style": request.style.rawValue,
+                "sample_rate": String(dictation.sampleRate),
+            ])
         )
     }
 
@@ -1003,63 +973,62 @@ final class DictationCoordinator {
         let duration = dictationStartedAt.map { Date().timeIntervalSince($0) } ?? 0
         dictationStartedAt = nil
 
-        let controller = realtimeDictationController
-        let grant = realtimeCapture?.grant
-        realtimeCapture = nil
-        let diagnosticsSessionID = controller?.diagnosticsSessionID ?? "missing"
+        guard let dictation = grantedDictation, let attempt = currentAttempt else { return }
+        grantedDictation = nil
         phase = .processing
         CrashReporting.breadcrumb(
             "Realtime capture tail started",
             category: "audio_capture",
             metadata: diagnosticMetadata(
                 extra: [
-                    "diagnostics_session_id": diagnosticsSessionID,
+                    "attempt": attempt.id.uuidString,
                     "recording_duration_ms": String(Int(duration * 1_000)),
                 ]
             )
         )
         let captureTailStartedAt = Date()
         let audio = await audioEngine.endRealtimeCapture()
-        let wavData = audio.providerWAV
         let captureDetails = [
+            "attempt": attempt.id.uuidString,
             "capture_tail_ms": String(Int(Date().timeIntervalSince(captureTailStartedAt) * 1_000)),
-            "diagnostics_session_id": diagnosticsSessionID,
             "recording_duration_ms": String(Int(duration * 1_000)),
-            "wav_bytes": String(wavData.count),
+            "wav_bytes": String(audio.providerWAV.count),
         ]
         let captureMetadata = diagnosticMetadata(extra: captureDetails)
+        let dataStore = dataStore
         transcriptionTask = Task(name: "iOSRealtimeStop") {
-            guard !wavData.isEmpty else {
-                await controller?.cancel()
+            guard !audio.providerWAV.isEmpty else {
+                await dictation.cancel()
                 if !Task.isCancelled { phase = .idle }
                 return
             }
-            async let completion = duration >= 0.5 ? controller?.stop(recordingDurationMilliseconds: Int(duration * 1_000)) : nil
+            let archived = Task {
+                try await dataStore.saveOriginalAudio(await audio.original.value, source: "realtime", durationMilliseconds: Int(duration * 1_000))
+            }
+            async let finished = duration >= 0.5 ? dictation.finish {
+                let recordingID = try await archived.value
+                if await dataStore.library?.plan(for: recordingID) != nil { try await dataStore.library?.validateProviderCapture(recordingID) }
+                return try await dataStore.audioFile(for: recordingID)
+            } : nil
             let recordingID: UUID
             do {
-                recordingID = try await dataStore.saveOriginalAudio(
-                    await audio.original.value, source: "realtime",
-                    durationMilliseconds: Int(duration * 1_000)
-                )
+                recordingID = try await archived.value
             } catch {
-                await controller?.cancel()
+                await dictation.cancel()
                 guard !Task.isCancelled else { return }
-                realtimeDictationController = nil
                 reportError(String(localized: "Audio could not be archived: \(error.localizedDescription)"), error: error)
                 return
             }
             guard !Task.isCancelled else { return }
-            guard duration >= 0.5, !wavData.isEmpty else {
+            guard duration >= 0.5 else {
                 dataStore.hideRecording(recordingID)
-                realtimeDictationController = nil
                 CrashReporting.breadcrumb(
                     "Realtime capture discarded",
                     category: "audio_capture",
                     metadata: captureMetadata.merging(["reason": "too_short_or_empty"]) { _, new in new }
                 )
-                await controller?.cancel()
-                grant?.cancel()
-                if case .failure(let failure as AccessFailure)? = await grant?.result {
+                await dictation.cancel()
+                if case .failure(let failure as AccessFailure) = await dictation.grant.result {
                     reportError(
                         TranscriptionFailureMessage.text(for: failure, allowance: access.state),
                         error: failure,
@@ -1076,90 +1045,57 @@ final class DictationCoordinator {
                 category: "transcription",
                 metadata: captureMetadata
             )
-            realtimeDictationController = nil
-            let result = await completion
+            guard let outcome = await finished else { return }
             access.refreshInBackground()
             guard !Task.isCancelled else { return }
+            let resultDetails = captureDetails.merging([
+                "disposition": outcome.disposition.rawValue,
+                "fallback_reason": outcome.fallbackReason ?? "none",
+                "service_dictation_id": outcome.timing?.serviceDictationID ?? "none",
+            ]) { _, new in new }
             CrashReporting.breadcrumb(
                 "Realtime stop result received",
                 category: "transcription",
-                metadata: diagnosticMetadata(
-                    extra: captureDetails.merging(
-                        [
-                            "fallback_reason": result?.fallbackReason ?? "none",
-                            "realtime_character_count": String(result?.text?.count ?? 0),
-                            "service_dictation_id": result?.timing?.serviceDictationID ?? "none",
-                        ]
-                    ) { _, new in new }
-                )
+                metadata: diagnosticMetadata(extra: resultDetails.merging(["character_count": String(outcome.text?.count ?? 0)]) { _, new in new })
             )
 
             do {
-                let text: String
-                var voices = result?.voices
-                var unfilteredText = result?.unfilteredText
-                if let realtimeText = result?.text, !realtimeText.isEmpty {
-                    if let library = dataStore.library, await library.plan(for: recordingID) != nil {
-                        try await library.recordProviderOutput(realtimeText, captureID: recordingID, model: TranscriptionProviderType.dictation.libraryModelID)
-                    }
-                    text = realtimeText
-                } else if let failure = result?.failure {
-                    switch TranscriptionRecovery(after: failure) {
-                    case .resendArchived:
-                        CrashReporting.breadcrumb(
-                            "Realtime falling back to batch transcription",
-                            category: "transcription",
-                            metadata: diagnosticMetadata(
-                                extra: captureDetails.merging(
-                                    ["fallback_reason": result?.fallbackReason ?? "missing_realtime_text"]
-                                ) { _, new in new }
-                            )
-                        )
-                        let transcript = try await transcribe(wavData: wavData, recordingID: recordingID)
-                        text = transcript.text
-                        voices = transcript.voices
-                        unfilteredText = transcript.unfilteredText
-                    case .canceled:
-                        phase = .idle
-                        return
-                    case .refused, .keepForRetry:
-                        throw failure
-                    }
-                } else {
-                    dataStore.hideRecording(recordingID)
+                if let failure = outcome.failure, outcome.disposition != .canceled { throw failure }
+                guard outcome.disposition == .complete, let transcript = outcome.transcript else {
+                    if outcome.disposition == .complete { dataStore.hideRecording(recordingID) }
                     phase = .idle
                     return
                 }
+                if let library = dataStore.library, await library.plan(for: recordingID) != nil {
+                    try await library.recordProviderOutput(transcript.text, captureID: recordingID, model: outcome.model)
+                }
                 guard !Task.isCancelled else { return }
-                guard TranscriptSoundEvents.containsSpeech(text) else {
+                guard TranscriptSoundEvents.containsSpeech(transcript.text) else {
                     dataStore.hideRecording(recordingID)
                     CrashReporting.breadcrumb(
                         "Transcript discarded as non-speech",
                         category: "transcription",
                         metadata: diagnosticMetadata(
                             extra: captureDetails.merging(
-                                ["transcript_character_count": String(text.count)]
+                                ["transcript_character_count": String(transcript.text.count)]
                             ) { _, new in new }
                         )
                     )
                     phase = .idle
                     return
                 }
-                let entryID = dataStore.record(text: text, audioRecordingID: recordingID, unfilteredText: unfilteredText)
-                publishTranscript(text, entryID: entryID)
+                let entryID = dataStore.record(text: transcript.text, audioRecordingID: recordingID, unfilteredText: transcript.unfilteredText)
+                publishTranscript(transcript.text, entryID: entryID, attempt: attempt)
                 let handedOffAt = ContinuousClock.now
                 phase = .success
-                let measurements = DictationTiming.measurements(of: result?.timing, stoppedAt: stoppedAt, handedOffAt: handedOffAt)
-                let timingDetails = captureDetails.merging([
-                    "fallback_reason": result?.fallbackReason ?? "none",
-                    "service_dictation_id": result?.timing?.serviceDictationID ?? "none",
-                ]) { _, new in new }.merging(voices?.metadata ?? [:]) { _, new in new }
+                let measurements = DictationTiming.measurements(of: outcome.timing, stoppedAt: stoppedAt, handedOffAt: handedOffAt)
+                let timingDetails = resultDetails.merging(transcript.voices?.metadata ?? [:]) { _, new in new }
                 CrashReporting.breadcrumb(
                     "Realtime transcription succeeded",
                     category: "transcription",
                     metadata: diagnosticMetadata(
                         extra: timingDetails.merging(
-                            ["transcript_character_count": String(text.count)]
+                            ["transcript_character_count": String(transcript.text.count)]
                         ) { _, new in new }
                     ),
                     measurements: measurements
@@ -1182,9 +1118,7 @@ final class DictationCoordinator {
                 reportError(
                     TranscriptionFailureMessage.text(for: error, allowance: access.state),
                     error: error,
-                    metadata: captureDetails.merging(
-                        ["service_dictation_id": result?.timing?.serviceDictationID ?? "none"]
-                    ) { current, _ in current }
+                    metadata: resultDetails
                 )
             }
         }
@@ -1193,22 +1127,82 @@ final class DictationCoordinator {
 
     // MARK: - Keyboard bridge
 
+    private func adoptKeyboardCaptures() {
+        guard !CloudKitEnvironment.isIsolated, adoptionTask == nil else { return }
+        let adoption = KeyboardCaptureAdoption(dataStore: dataStore, retries: retries)
+        adoptionTask = Task { [weak self] in
+            await adoption.run()
+            self?.adoptionTask = nil
+            self?.publishRecentTranscripts()
+        }
+    }
+
+    func adoptKeyboardCapturesInBackground() async {
+        adoptKeyboardCaptures()
+        await adoptionTask?.value
+    }
+
+    private func publishKeyboardSnapshot() {
+        guard !CloudKitEnvironment.isIsolated, let store = KeyboardSnapshotStore.shared else { return }
+        keyboardSnapshotTask?.cancel()
+        keyboardSnapshotTask = Task { [weak self] in
+            guard let self else { return }
+            let snapshot: KeyboardDictationSnapshot?
+            do {
+                snapshot = try await keyboardSnapshot()
+            } catch {
+                guard !Task.isCancelled else { return }
+                CrashReporting.capture(message: "Keyboard dictation snapshot unavailable", context: "keyboard_capture", error: error)
+                snapshot = nil
+            }
+            guard !Task.isCancelled else { return }
+            do {
+                try store.publish(snapshot, voiceProfile: dataStore.voiceProfileFile)
+            } catch {
+                CrashReporting.capture(message: "Keyboard dictation snapshot not published", context: "keyboard_capture", error: error)
+            }
+        }
+    }
+
+    private func keyboardSnapshot() async throws -> KeyboardDictationSnapshot? {
+        guard let account = try KeychainAccessSessionStore().load()?.account else { return nil }
+        if let library = dataStore.library, let prepared = try await library.capturePlan(context: .prose) {
+            return KeyboardDictationSnapshot(
+                account: account,
+                request: DictationRequest(languages: prepared.plan.languages, vocabulary: prepared.plan.dictionary,
+                                          style: TranscriptStyle(plan: prepared.plan, fallback: transcriptStyle)),
+                plan: prepared.plan, archive: .library, expectedAccount: prepared.account,
+                source: UnifiedDictationLibrary.source, voices: voices
+            )
+        }
+        let plan = DictationPlan(unverifiedProfile: DictationProfile(languages: dictationLanguages, dictionary: customVocabulary),
+                                 context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: transcriptStyle))
+        return KeyboardDictationSnapshot(
+            account: account,
+            request: DictationRequest(languages: dictationLanguages, vocabulary: customVocabulary, style: transcriptStyle),
+            plan: plan, archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: voices
+        )
+    }
+
     private func setupBridgeObservers() {
         bridgeObservers = [
             DarwinNotificationObserver(name: DictationBridge.Event.startRequested) { [weak self] in
                 guard let self, let defaults = DictationBridge.sharedDefaults,
-                      DictationBridge.consumeCommand(.start, defaults: defaults, now: Date()) else { return }
-                self.requestDictationStart()
+                      let attempt = DictationBridge.consumeCommand(.start, defaults: defaults, now: Date()) else { return }
+                self.audioCommands.yield(.startDictation(attempt))
             },
             DarwinNotificationObserver(name: DictationBridge.Event.stopRequested) { [weak self] in
                 guard let self, let defaults = DictationBridge.sharedDefaults,
-                      DictationBridge.consumeCommand(.stop, defaults: defaults, now: Date()) else { return }
+                      DictationBridge.consumeCommand(.stop, defaults: defaults, now: Date()) != nil else { return }
                 self.requestDictationStop()
             },
             DarwinNotificationObserver(name: DictationBridge.Event.cancelRequested) { [weak self] in
                 guard let self, let defaults = DictationBridge.sharedDefaults,
-                      DictationBridge.consumeCommand(.cancel, defaults: defaults, now: Date()) else { return }
+                      DictationBridge.consumeCommand(.cancel, defaults: defaults, now: Date()) != nil else { return }
                 self.requestDictationCancel()
+            },
+            DarwinNotificationObserver(name: DictationBridge.Event.captureReady) { [weak self] in
+                self?.adoptKeyboardCaptures()
             },
         ]
     }
@@ -1230,7 +1224,8 @@ final class DictationCoordinator {
             forKey: DictationBridge.DefaultsKey.sessionEndTimestamp
         )
         defaults.set(lastErrorMessage, forKey: DictationBridge.DefaultsKey.errorMessage)
-        writeHeartbeat()
+        defaults.set(currentAttempt?.id.uuidString, forKey: DictationBridge.DefaultsKey.phaseAttempt)
+        DictationBridge.publishLiveness(defaults: defaults)
         DarwinNotifications.post(DictationBridge.Event.stateChanged)
     }
 
@@ -1248,23 +1243,19 @@ final class DictationCoordinator {
         DarwinNotifications.post(DictationBridge.Event.stateChanged)
     }
 
-    private func publishTranscript(_ text: String, entryID: UUID?) {
+    private func publishTranscript(_ text: String, entryID: UUID?, attempt: LaunchAttempt) {
         transcript = text
         UIPasteboard.general.setObjects([text], localOnly: false, expirationDate: nil)
         copiedTranscript = entryID.map { CopiedTranscript(id: $0, changeCount: UIPasteboard.general.changeCount) }
 
-        guard let defaults = DictationBridge.sharedDefaults else { return }
-        let transcriptID = UUID().uuidString
-        defaults.set(transcriptID, forKey: DictationBridge.DefaultsKey.transcriptID)
-        defaults.set(text, forKey: DictationBridge.DefaultsKey.transcriptText)
-        defaults.set(Date().timeIntervalSince1970, forKey: DictationBridge.DefaultsKey.transcriptTimestamp)
+        DictationBridge.publishResult(DeliveryResult(attempt: attempt.id, text: text, documentIdentifier: attempt.documentIdentifier, createdAt: .now))
         publishRecentTranscripts()
         if UIApplication.shared.applicationState != .active {
-            scheduleKeyboardInsertionReport(for: transcriptID)
+            scheduleKeyboardInsertionReport(for: attempt.id)
         }
     }
 
-    private func scheduleKeyboardInsertionReport(for transcriptID: String) {
+    private func scheduleKeyboardInsertionReport(for attempt: UUID) {
         keyboardInsertionReportTask?.cancel()
         keyboardInsertionReportTask = Task { [weak self] in
             do {
@@ -1272,10 +1263,9 @@ final class DictationCoordinator {
             } catch {
                 return
             }
-            guard let self else { return }
-            let delivery = DictationBridge.keyboardTranscriptDiagnostics(transcriptID: transcriptID)
-            let metadata = diagnosticMetadata(extra: delivery.merging(["transcript_id": transcriptID]) { _, new in new })
-            if delivery["transcript_inserted"] == "true" {
+            guard let self, let defaults = DictationBridge.sharedDefaults else { return }
+            let metadata = diagnosticMetadata(extra: ["attempt": attempt.uuidString])
+            if DictationBridge.hasReceipt(for: attempt, defaults: defaults) {
                 CrashReporting.breadcrumb("Keyboard inserted transcript", category: "keyboard_delivery", metadata: metadata)
             } else {
                 CrashReporting.capture(
@@ -1313,20 +1303,13 @@ final class DictationCoordinator {
         DictationBridge.sharedDefaults?.set(0.0, forKey: DictationBridge.DefaultsKey.audioLevel)
     }
 
-    private func startHeartbeat() {
-        heartbeatTask = Task { [weak self] in
+    private func startLiveness() {
+        livenessTask = Task {
             while !Task.isCancelled {
-                self?.writeHeartbeat()
-                try? await Task.sleep(for: .seconds(DictationBridge.heartbeatInterval))
+                DictationBridge.publishLiveness()
+                try? await Task.sleep(for: .seconds(DictationBridge.livenessInterval))
             }
         }
-    }
-
-    private func writeHeartbeat() {
-        DictationBridge.sharedDefaults?.set(
-            Date().timeIntervalSince1970,
-            forKey: DictationBridge.DefaultsKey.heartbeat
-        )
     }
 
     private func restoreIdleAudioSessionAfterCapture(reason: String) async {
@@ -1392,7 +1375,7 @@ final class DictationCoordinator {
         // Force quit during an active session delivers willTerminate (the app
         // is running, not suspended). Publish the dead state synchronously —
         // a Task hop would not survive process exit — so the keyboard flips
-        // instantly instead of waiting out the heartbeat stale window.
+        // instantly instead of waiting out the liveness stale window.
         let willTerminate = NotificationCenter.default.addObserver(
             forName: UIApplication.willTerminateNotification,
             object: nil,
@@ -1405,6 +1388,7 @@ final class DictationCoordinator {
             Task { @MainActor in
                 self?.transcriptionTask?.cancel()
                 audioCommands.yield(.cancelDictation)
+                self?.publishKeyboardSnapshot()
             }
         }
         notificationObservers = [interruption, mediaReset, routeChange, willTerminate, accountChanged]
@@ -1412,8 +1396,7 @@ final class DictationCoordinator {
 
     private nonisolated static func publishAppTerminated() {
         guard let defaults = DictationBridge.sharedDefaults else { return }
-        defaults.set(0.0, forKey: DictationBridge.DefaultsKey.heartbeat)
-        defaults.set(false, forKey: DictationBridge.DefaultsKey.appIsBackgrounded)
+        defaults.removeObject(forKey: DictationBridge.DefaultsKey.liveness)
         defaults.set(false, forKey: DictationBridge.DefaultsKey.sessionActive)
         defaults.set(DictationPhase.idle.rawValue, forKey: DictationBridge.DefaultsKey.phase)
         DarwinNotifications.post(DictationBridge.Event.stateChanged)
@@ -1887,7 +1870,7 @@ private nonisolated enum AudioCommand: Sendable {
     case startSession
     case endSession
     case expireSession(scheduledEnd: Date)
-    case startDictation
+    case startDictation(LaunchAttempt)
     case stopDictation
     case stopCapture(UUID)
     case cancelDictation
@@ -1915,4 +1898,12 @@ private struct IdleSessionRecovery {
 struct CopiedTranscript: Equatable {
     let id: UUID
     let changeCount: Int
+}
+
+private nonisolated struct AppGrants: DictationGrants {
+    let access: MumlaAccess
+
+    func grant(maximumAudioSeconds: Int) async throws -> AccessGrant {
+        try await access.grant(maximumAudioSeconds: maximumAudioSeconds)
+    }
 }

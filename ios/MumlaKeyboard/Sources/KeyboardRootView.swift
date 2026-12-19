@@ -12,6 +12,7 @@ struct KeyboardActions {
     let playDictationStartFeedback: @MainActor () -> Void
     let playDictationStopFeedback: @MainActor () -> Void
     let prepareForStartSessionLaunch: @MainActor () -> Void
+    let insertHeldResult: @MainActor () -> Void
 }
 
 private enum KeyboardCoordinateSpace {
@@ -123,6 +124,9 @@ private struct DictationBar: View {
         if bridge.hasFullAccess, bridge.phase == .recording || bridge.phase == .processing {
             circleButton(systemName: "xmark", action: bridge.requestCancel)
                 .accessibilityLabel("Cancel dictation")
+        } else if bridge.heldResult != nil {
+            circleButton(systemName: "text.insert", action: actions.insertHeldResult)
+                .accessibilityLabel("Insert last dictation")
         } else {
             Menu {
                 if bridge.recentTranscripts.isEmpty {
@@ -185,7 +189,7 @@ private struct DictationBar: View {
             // A Link, not a Button: iOS 18 removed the openURL:-selector
             // responder-chain path for keyboard extensions, but SwiftUI's
             // Link still launches the containing app from a keyboard.
-            Link(destination: DictationBridge.startSessionURL) {
+            Link(destination: DictationBridge.startURL(attempt: bridge.launchAttempt)) {
                 DictationPillContent(
                     symbolName: "mic.badge.plus",
                     title: "Start Session",

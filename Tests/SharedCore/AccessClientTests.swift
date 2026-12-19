@@ -265,7 +265,7 @@ nonisolated final class StubAccessService: Sendable {
         let recorded = Request(
             route: route,
             authorization: request.value(forHTTPHeaderField: "Authorization"),
-            platform: request.value(forHTTPHeaderField: AccessClient.platformHeader),
+            platform: request.value(forHTTPHeaderField: AccessWire.platformHeader),
             body: Self.body(of: request)
         )
         return state.withLock { state in

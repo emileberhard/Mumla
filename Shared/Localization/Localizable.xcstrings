@@ -1183,6 +1183,16 @@
         }
       }
     },
+    "Insert last dictation" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Infoga senaste dikteringen"
+          }
+        }
+      }
+    },
     "It types what you say into any app." : {
       "localizations" : {
         "sv" : {
