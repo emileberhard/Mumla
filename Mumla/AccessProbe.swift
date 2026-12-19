@@ -18,6 +18,8 @@ enum AccessProbe {
         var replayedProof: Rejection?
         var forgedProof: Rejection?
         var transcribeAgain: Transcription?
+        var grantedRealtime: Transcription?
+        var grantedBatch: Transcription?
         var voicesOnRequest: Voices?
         var voicesDiarized: Voices?
         var voicesAtSpeakerTurn: Voices?
@@ -33,7 +35,8 @@ enum AccessProbe {
             if let proofLifetime { return health?.ready == true && proofLifetime.expired?.rejectedAsIdentity == true }
             return health?.ready == true && enrolledNatively && freshProof?.status == 201
                 && replayedProof != nil && forgedProof?.rejectedAsIdentity == true
-                && transcribeAgain?.passed == true && voicesOnRequest?.passed == true && voicesOnRequest?.request == "watcher"
+                && transcribeAgain?.passed == true && grantedRealtime?.passed == true && grantedBatch?.passed == true
+                && voicesOnRequest?.passed == true && voicesOnRequest?.request == "watcher"
                 && voicesDiarized?.passed == true && voicesAtSpeakerTurn?.passed == true && voicesAtSpeakerTurn?.request == "transcript"
                 && pacedCompletion?.passed == true && pacedCompletion?.reachedBound == false
                 && concurrentGrants?.passed == true
@@ -73,6 +76,13 @@ enum AccessProbe {
         }
     }
     private struct InFlightEnvelope: Decodable { let allowance: InFlight }
+    private nonisolated struct ProbeGrants: DictationGrants {
+        let access: MumlaAccess
+
+        func grant(maximumAudioSeconds: Int) async throws -> AccessGrant {
+            try await access.grant(maximumAudioSeconds: maximumAudioSeconds)
+        }
+    }
 
     private static let languages = ["en", "sv"]
     private static let vocabulary = (1...10_001).map { "T\($0)" }
@@ -157,6 +167,19 @@ enum AccessProbe {
         receipt.transcribeAgain = Transcription(
             audioSeconds: Double(wav.count - PCM16WAVHeader.byteCount) / Double(2 * AccessGrant.sampleRate), streamedSeconds: 0,
             finishToFinalMilliseconds: milliseconds(started.duration(to: .now)), characters: text.count, anchors: anchors(in: text)
+        )
+
+        receipt.stage = "granted-dictation"
+        let grants = ProbeGrants(access: access)
+        let request = DictationRequest(languages: languages, vocabulary: vocabulary, style: .verbatim)
+        let speech = Data(wav.dropFirst(PCM16WAVHeader.byteCount))
+        receipt.grantedRealtime = try await grantedRealtime(speech, original: original, request: request, grants: grants)
+        let batchStarted = ContinuousClock.now
+        let batched = await GrantedDictation.transcribe(original: original, request: request, grants: grants, voice: nil)
+        guard batched.disposition == .complete else { throw batched.failure ?? AccessFailure.serviceUnavailable }
+        receipt.grantedBatch = Transcription(
+            audioSeconds: Double(speech.count) / Double(2 * AccessGrant.sampleRate), streamedSeconds: 0,
+            finishToFinalMilliseconds: milliseconds(batchStarted.duration(to: .now)), characters: batched.text?.count ?? 0, anchors: anchors(in: batched.text ?? "")
         )
 
         receipt.stage = "voices"
@@ -250,6 +273,25 @@ enum AccessProbe {
         if let error = completion.error { throw error }
         return Voices(text: completion.text ?? "", outcome: await session.voices, unfilteredText: await session.unfilteredText,
                       failures: failures.withLock { $0 }, other: other, request: await session.timing.labelRequest)
+    }
+
+    private static func grantedRealtime(_ speech: Data, original: URL, request: DictationRequest, grants: ProbeGrants) async throws -> Transcription {
+        let dictation = GrantedDictation.live(id: UUID(), request: request, grants: grants, grant: GrantedDictation.requestGrant(from: grants),
+                                              voice: nil) {}
+        let bytesPerSecond = dictation.sampleRate * 2
+        let started = ContinuousClock.now
+        for offset in stride(from: 0, to: speech.count, by: bytesPerSecond / 10) {
+            let end = min(offset + bytesPerSecond / 10, speech.count)
+            try await Task.sleep(until: started.advanced(by: .seconds(Double(end) / Double(bytesPerSecond))), clock: .continuous)
+            dictation.append(speech.subdata(in: offset..<end))
+        }
+        let stopped = ContinuousClock.now
+        let outcome = await dictation.finish { original }
+        guard outcome.disposition == .complete else { throw outcome.failure ?? AccessFailure.serviceUnavailable }
+        let text = outcome.text ?? ""
+        let streamed = Double(speech.count) / Double(bytesPerSecond)
+        return Transcription(audioSeconds: streamed, streamedSeconds: streamed, finishToFinalMilliseconds: milliseconds(stopped.duration(to: .now)),
+                             characters: text.count, anchors: anchors(in: text))
     }
 
     private static func pacedPCM(speech: Data) -> Data {
