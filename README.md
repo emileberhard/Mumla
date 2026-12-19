@@ -1,9 +1,9 @@
 # Mumla
 
 Mumla is dictation for Mac and iPhone. On a Mac, hold the Globe key, speak,
-and the text appears in the app you were typing in. On an iPhone, start a
-session in the app once, then dictate into any text field from the Mumla
-keyboard. Mumla transcribes with Microsoft's MAI-Transcribe-2.5 while you
+and the text appears in the app you were typing in. On an iPhone, tap the
+microphone on the Mumla keyboard to dictate directly into a text field.
+Mumla transcribes with Microsoft's MAI-Transcribe-2.5 while you
 speak, guided by your own dictionary of names and terms.
 Your transcripts, dictionary and original recordings follow you between
 devices through your private iCloud database.
@@ -26,11 +26,11 @@ speech model. The apps contain no provider credentials.
   to start and again to stop. Mumla puts the transcript on the clipboard and
   pastes it, and can press Return for you. A setup wizard walks through the
   Microphone, Input Monitoring and Accessibility permissions.
-- **iPhone.** iOS does not let a keyboard use the microphone, so the app
-  records and the keyboard only starts, stops and inserts. The app keeps a
-  session ready in the background; the keyboard signals it through the shared
-  App Group and inserts the text when it arrives. The keyboard carries
-  dictation controls and special characters; switch to your usual keyboard
+- **iPhone.** After setup, the keyboard records through the built-in
+  microphone, sends the audio to Mumla's transcription service and inserts
+  the result. Full Access lets it use the network and share settings and
+  recordings with the app. If the keyboard can't record directly, it uses
+  the app's session, opening Mumla if needed. Switch to your usual keyboard
   for letters.
 - **Library.** Every dictation keeps its original audio, so a failed or poor
   transcription can be transcribed again. History, the dictionary

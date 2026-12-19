@@ -1,4 +1,4 @@
-Mumla turns your voice into text in any app. Start a session in Mumla, switch to the Mumla keyboard in any text field, tap to talk, and the text appears where you were typing.
+Switch to the Mumla keyboard in a text field and tap the microphone to dictate. Tap again to insert your words where you were typing.
 
 Mumla transcribes with Microsoft's MAI-Transcribe-2.5, guided by your own dictionary of names and terms, so the words you use most come out right.
 
@@ -9,7 +9,7 @@ Mumla transcribes with Microsoft's MAI-Transcribe-2.5, guided by your own dictio
 • 60 free minutes of transcription every month for each iCloud account, with nothing to sign up for.
 • Mumla Pro: 30 hours of transcription a month, as a monthly or yearly subscription that renews automatically until you cancel it.
 
-Why an app and a keyboard? iOS doesn't let keyboards use the microphone, so the Mumla app records while the keyboard gives you the controls. The keyboard needs Full Access only to talk to the Mumla app on your iPhone.
+The keyboard needs Full Access to send your dictation to Mumla’s transcription service and share recordings and settings with the Mumla app. If the keyboard can’t record directly, it opens Mumla to start a session.
 
 Mumla is source-available. The privacy policy describes exactly what goes where.
 

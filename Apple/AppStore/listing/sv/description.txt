@@ -1,4 +1,4 @@
-Mumla gör om din röst till text i alla appar. Starta en session i Mumla, byt till Mumla-tangentbordet i ett textfält, tryck och prata, så hamnar texten där du skrev.
+Byt till Mumla-tangentbordet i ett textfält och tryck på mikrofonen för att diktera. Tryck igen så hamnar texten där du skrev.
 
 Mumla transkriberar med Microsofts MAI-Transcribe-2.5 och tar hjälp av din egen ordlista med namn och termer, så att orden du använder mest blir rätt.
 
@@ -9,7 +9,7 @@ Mumla transkriberar med Microsofts MAI-Transcribe-2.5 och tar hjälp av din egen
 • 60 gratis minuter transkribering varje månad för varje iCloud-konto, utan att du behöver registrera dig.
 • Mumla Pro: 30 timmar transkribering i månaden, som månads- eller årsprenumeration som förnyas automatiskt tills du avslutar den.
 
-Varför en app och ett tangentbord? iOS låter inte tangentbord använda mikrofonen, så Mumla-appen spelar in medan tangentbordet ger dig reglagen. Tangentbordet behöver full åtkomst bara för att prata med Mumla-appen på din iPhone.
+Tangentbordet behöver full åtkomst för att skicka det du dikterar till Mumlas transkriberingstjänst och dela inspelningar och inställningar med Mumla-appen. Om tangentbordet inte kan spela in direkt öppnas Mumla för att starta en session.
 
 Mumlas källkod är öppen att läsa. Integritetspolicyn beskriver exakt vad som skickas vart.
 
