@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/emileberhard/SpeechKit.git",
       "state" : {
-        "revision" : "fb1ec8b5583f46b7b8ffe8e8bb34b6bcea020f43",
-        "version" : "0.15.0"
+        "revision" : "b41e2bf2445681c960b108589e5bff6628ba6a96",
+        "version" : "0.16.0"
       }
     }
   ],

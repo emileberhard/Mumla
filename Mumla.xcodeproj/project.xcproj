@@ -20,8 +20,11 @@
   },
   "packages": [
     {
-      "kind": "local",
-      "path": ".local/SpeechKit"
+      "kind": "remote",
+      "repository": "https://github.com/emileberhard/SpeechKit.git",
+      "version": {
+        "version": "0.16.0"
+      }
     },
     {
       "kind": "remote",
