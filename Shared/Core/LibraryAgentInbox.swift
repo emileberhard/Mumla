@@ -13,13 +13,18 @@ nonisolated struct LibraryAgentRequest: Codable, Sendable {
     let limit: Int?
     let offset: Int?
     let id: UUID?
+    let terms: [String]?
 
     func validate(now: Date) throws {
         guard formatVersion == 1, abs(createdAt.timeIntervalSince(now)) < 600,
-              ["status", "list", "search", "audio", "export", "legacy-inspect", "legacy-reconcile"].contains(operation),
+              ["status", "list", "search", "audio", "export", "legacy-inspect", "legacy-reconcile",
+               "dictionary-list", "dictionary-add", "dictionary-remove"].contains(operation),
               (1...200).contains(limit ?? 50), (offset ?? 0) >= 0,
               (text?.utf8.count ?? 0) <= 4_096 else { throw LibraryAgentError.invalidRequest }
         if operation == "search", text?.isEmpty != false { throw LibraryAgentError.invalidRequest }
+        if operation == "dictionary-add" || operation == "dictionary-remove" {
+            guard let terms, !terms.isEmpty, terms.allSatisfy({ VocabularyTerm.identifier(for: $0) != nil }) else { throw LibraryAgentError.invalidRequest }
+        }
         if operation == "audio", id == nil { throw LibraryAgentError.invalidRequest }
         if operation == "legacy-reconcile", accountHash?.count != 64 { throw LibraryAgentError.invalidRequest }
     }

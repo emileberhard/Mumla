@@ -342,6 +342,19 @@ struct MumlaDataStoreTests {
         #expect(try vocabularyChanges(in: reloaded).map(\.entryID) == [id])
     }
 
+    @Test func batchVocabularyChangesReportOnlyWhatChangedAndQueueIt() throws {
+        let store = makeStore(in: try makeTemporaryDirectory())
+
+        #expect(try store.addVocabularyTerms(["Mumla", "lund", "LUND", "Skåne"]) == ["Mumla", "lund", "Skåne"])
+        #expect(try store.addVocabularyTerms(["Mumla", "Lund"]) == ["Lund"])
+        #expect(try store.removeVocabularyTerms(["mumla", "missing"]) == ["mumla"])
+        #expect(Set(store.vocabularyTerms) == ["Lund", "Skåne"])
+        #expect(try vocabularyChanges(in: store).count == 3)
+
+        #expect(try store.addVocabularyTerms(["MUMLA"]) == ["MUMLA"])
+        #expect(try vocabularyEntries(in: store, includingDeleted: true).count == 3)
+    }
+
     @Test func legacyVocabularyUnionDoesNotResurrectTombstones() throws {
         let store = makeStore(in: try makeTemporaryDirectory())
         store.importLegacyVocabulary(["Mac only\nShared", "iPhone only\nshared"])

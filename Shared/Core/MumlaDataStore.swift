@@ -292,6 +292,15 @@ final class MumlaDataStore {
             output["pendingHistoryChanges"] = try context.fetchCount(FetchDescriptor<HistorySyncChange>())
             output["pendingAudioChunks"] = try context.fetchCount(FetchDescriptor<AudioSyncChange>())
             output["legacy"] = try JSONSerialization.jsonObject(with: encoder.encode(inspectLegacyData(lease: lease)))
+        case "dictionary-list":
+            output["terms"] = try activeVocabularyEntries().map(\.text)
+        case "dictionary-add", "dictionary-remove":
+            guard let terms = request.terms else { throw LibraryAgentError.invalidRequest }
+            let changed = try request.operation == "dictionary-add" ? addVocabularyTerms(terms) : removeVocabularyTerms(terms)
+            await sync.uploadPendingChanges()
+            output["changed"] = changed
+            output["termCount"] = try activeVocabularyEntries().count
+            output["pendingDictionaryChanges"] = try context.fetchCount(FetchDescriptor<VocabularySyncChange>())
         case "list", "search":
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let catalog = try await library.fullCatalog()
@@ -1061,6 +1070,47 @@ final class MumlaDataStore {
         } catch {
             onPersistenceError?(error)
             return nil
+        }
+    }
+
+    func addVocabularyTerms(_ rawTerms: [String], now: Date = .now) throws -> [String] {
+        try changeVocabulary(rawTerms) { term, entry in
+            if let entry {
+                guard entry.isTombstone || entry.text != term.text else { return false }
+                entry.text = term.text
+                entry.normalizedText = term.normalizedText
+                entry.modifiedAt = now
+                entry.isTombstone = false
+            } else {
+                context.insert(VocabularyEntry(id: term.id, text: term.text, normalizedText: term.normalizedText, createdAt: now, modifiedAt: now))
+            }
+            return true
+        }
+    }
+
+    func removeVocabularyTerms(_ rawTerms: [String], now: Date = .now) throws -> [String] {
+        try changeVocabulary(rawTerms) { _, entry in
+            guard let entry, !entry.isTombstone else { return false }
+            entry.isTombstone = true
+            entry.modifiedAt = now
+            return true
+        }
+    }
+
+    private func changeVocabulary(
+        _ rawTerms: [String], change: (CanonicalVocabularyTerm, VocabularyEntry?) throws -> Bool
+    ) throws -> [String] {
+        do {
+            let changed = try canonicalVocabularyTerms(rawTerms).filter { term in
+                guard try change(term, vocabularyEntry(with: term.id)) else { return false }
+                try enqueueVocabularySyncChange(for: term.id)
+                return true
+            }
+            if !changed.isEmpty { try context.save() }
+            return changed.map(\.text)
+        } catch {
+            context.rollback()
+            throw error
         }
     }
 

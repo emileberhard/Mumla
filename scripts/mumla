@@ -220,6 +220,16 @@ def main(argv=None):
     reconcile.add_argument(
         "--account", required=True, help="Account hash returned by legacy inspect"
     )
+    dictionary = operations.add_parser(
+        "dictionary", help="Words and names every dictation is guided by"
+    ).add_subparsers(dest="dictionary_operation", required=True)
+    dictionary.add_parser("list")
+    dictionary.add_parser(
+        "add", help="Add terms, or respell existing ones; syncs to every device"
+    ).add_argument("terms", nargs="+")
+    dictionary.add_parser(
+        "remove", help="Remove terms on every device"
+    ).add_argument("terms", nargs="+")
     receipt = operations.add_parser("result")
     receipt.add_argument("id", type=uuid.UUID)
     args = parser.parse_args(argv)
@@ -234,17 +244,14 @@ def main(argv=None):
             result = read_response(args, identifier, temporary)
         else:
             identifier = str(uuid.uuid4()).upper()
-            operation = (
-                f"legacy-{args.legacy_operation}"
-                if args.operation == "legacy"
-                else args.operation
-            )
+            suboperation = getattr(args, f"{args.operation}_operation", None)
+            operation = "-".join(filter(None, (args.operation, suboperation)))
             request = {
                 "formatVersion": 1,
                 "createdAt": time.time(),
                 "operation": operation,
             }
-            for flag in ("limit", "offset", "text", "id"):
+            for flag in ("limit", "offset", "text", "id", "terms"):
                 if hasattr(args, flag):
                     value = getattr(args, flag)
                     request[flag] = str(value).upper() if flag == "id" else value

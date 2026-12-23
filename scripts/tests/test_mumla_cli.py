@@ -51,6 +51,21 @@ def test_private_request_round_trip_and_result_readback(
     assert len(requests) == 1
 
 
+def test_dictionary_add_sends_every_term(cli, monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    requests = []
+
+    def dispatch(args, identifier, temporary):
+        request = tmp_path / cli.RELATIVE_ROOT / identifier / "request.json"
+        requests.append(json.loads(request.read_text()))
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "dispatch_and_wait", dispatch)
+    assert cli.main(["dictionary", "add", "Mumla", "Södra Sandby"]) == 0
+    assert requests[0]["operation"] == "dictionary-add"
+    assert requests[0]["terms"] == ["Mumla", "Södra Sandby"]
+
+
 def test_pending_result_does_not_repeat_operation(cli, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(
