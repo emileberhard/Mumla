@@ -2,60 +2,29 @@ import Testing
 
 @Suite("Keyboard host record policy")
 struct KeyboardHostRecordPolicyTests {
-    @Test func detectedHostReplacesTheCurrentRecord() {
-        let current = KeyboardHostRecord(
-            bundleIdentifier: "com.openai.chat",
-            processIdentifier: 100
-        )
+    private let current = KeyboardHostRecord(bundleIdentifier: "com.example.first", processIdentifier: 100)
 
+    @Test func detectedHostReplacesTheCurrentRecord() {
         let updated = KeyboardHostRecordPolicy.updatedRecord(
             current: current,
-            detectedBundleIdentifier: "com.anthropic.claude",
+            detectedBundleIdentifier: "com.example.second",
             processIdentifier: 200
         )
 
         #expect(updated == KeyboardHostRecord(
-            bundleIdentifier: "com.anthropic.claude",
+            bundleIdentifier: "com.example.second",
             processIdentifier: 200
         ))
     }
 
-    @Test func failedDetectionPreservesTheHostForTheSameProcess() {
-        let current = KeyboardHostRecord(
-            bundleIdentifier: "com.openai.chat",
-            processIdentifier: 100
-        )
-
-        let updated = KeyboardHostRecordPolicy.updatedRecord(
-            current: current,
-            detectedBundleIdentifier: nil,
-            processIdentifier: 100
-        )
-
-        #expect(updated == current)
-    }
-
-    @Test func emptyDetectionPreservesTheHostForTheSameProcess() {
-        let current = KeyboardHostRecord(
-            bundleIdentifier: "com.openai.chat",
-            processIdentifier: 100
-        )
-
-        let updated = KeyboardHostRecordPolicy.updatedRecord(
-            current: current,
-            detectedBundleIdentifier: "",
-            processIdentifier: 100
-        )
-
-        #expect(updated == current)
+    @Test(arguments: [nil, ""] as [String?])
+    func failedDetectionPreservesTheHostForTheSameProcess(detected: String?) {
+        #expect(KeyboardHostRecordPolicy.updatedRecord(
+            current: current, detectedBundleIdentifier: detected, processIdentifier: 100
+        ) == current)
     }
 
     @Test func failedDetectionClearsAHostFromAnotherProcess() {
-        let current = KeyboardHostRecord(
-            bundleIdentifier: "com.openai.chat",
-            processIdentifier: 100
-        )
-
         let updated = KeyboardHostRecordPolicy.updatedRecord(
             current: current,
             detectedBundleIdentifier: nil,
@@ -67,11 +36,8 @@ struct KeyboardHostRecordPolicyTests {
 
     @Test func invalidProcessIdentifierNeverProducesARecord() {
         let updated = KeyboardHostRecordPolicy.updatedRecord(
-            current: KeyboardHostRecord(
-                bundleIdentifier: "com.openai.chat",
-                processIdentifier: 100
-            ),
-            detectedBundleIdentifier: "com.anthropic.claude",
+            current: current,
+            detectedBundleIdentifier: "com.example.second",
             processIdentifier: 0
         )
 

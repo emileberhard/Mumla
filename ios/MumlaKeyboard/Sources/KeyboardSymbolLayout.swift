@@ -1,6 +1,6 @@
 import Foundation
 
-enum KeyboardSymbolPage: String, CaseIterable {
+enum KeyboardSymbolPage: String {
     case numbers
     case symbols
 
