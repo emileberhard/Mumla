@@ -1,85 +1,85 @@
 import DictationLibrary
 import Foundation
 import Observation
-import SpeechKit
 
 @MainActor
 @Observable
 final class TranscriptionRetries {
     private(set) var transcribing: Set<UUID> = []
-    @ObservationIgnored private var scheduled: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private let sleep: @MainActor (Duration) async throws -> Void
-    @ObservationIgnored private let needsTranscript: @MainActor (UUID) -> Bool
-    @ObservationIgnored private let attempt: @MainActor (UUID) async throws -> Void
+    @ObservationIgnored private let pass: @MainActor () async -> Bool
+    @ObservationIgnored private var next: Duration?
+    @ObservationIgnored private var failures = 0
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var pause: Task<Void, any Error>?
+    @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        needsTranscript: @escaping @MainActor (UUID) -> Bool,
-        attempt: @escaping @MainActor (UUID) async throws -> Void
+        pass: @escaping @MainActor () async -> Bool
     ) {
         self.sleep = sleep
-        self.needsTranscript = needsTranscript
-        self.attempt = attempt
+        self.pass = pass
     }
 
-    func transcribe(_ id: UUID) async throws {
-        guard transcribing.insert(id).inserted else { return }
-        defer { transcribing.remove(id) }
-        try await attempt(id)
+    func claim(_ id: UUID) -> Bool {
+        transcribing.insert(id).inserted
     }
 
-    func captureFailed(_ id: UUID, error: any Error) {
-        guard Self.canRecover(from: error) else { return }
-        retryLater(id)
+    func release(_ id: UUID) {
+        transcribing.remove(id)
     }
 
-    func retryLater(_ id: UUID) {
-        guard let delay = DictationRetrySchedule.delay(afterFailures: 1) else { return }
-        schedule(id, failures: 1, after: delay, until: .now + Self.lateWake)
+    func retryNow() {
+        failures = 0
+        schedule(.zero)
     }
 
-    private nonisolated static var lateWake: TimeInterval {
-        2 * Double(DictationRetrySchedule.delays.reduce(.zero, +).components.seconds)
+    func retryLater() {
+        guard next != .zero else { return }
+        failures = 1
+        schedule(Self.delay(afterFailures: failures))
     }
 
-    nonisolated static func canRecover(from error: any Error) -> Bool {
-        switch TranscriptionRecovery(after: error) {
-        case .canceled: return false
-        case .refused(let failure): return failure == .allowanceBusy || failure == .serviceUnavailable
-        case .resendArchived, .keepForRetry: break
-        }
-        switch error {
-        case AudioArchiveError.noSpeech, AudioArchiveError.invalidRecording, AudioArchiveError.corruptAudio,
-             DictationLibraryError.accountUnavailable, DictationLibraryError.noAudio, DictationLibraryError.archiveDisabled,
-             is AccessTranscriptionError:
-            return false
-        default:
-            return true
+    func retryAndWait() async {
+        await withCheckedContinuation { waiter in
+            waiters.append(waiter)
+            retryNow()
         }
     }
 
-    private func schedule(_ id: UUID, failures: Int, after delay: Duration, until deadline: Date) {
-        guard scheduled[id] == nil else { return }
-        scheduled[id] = Task {
-            defer { scheduled[id] = nil }
-            var failures = failures
-            var wait = delay
-            while true {
-                do { try await sleep(wait) } catch { return }
-                guard Date.now <= deadline, needsTranscript(id) else { return }
-                if transcribing.insert(id).inserted {
-                    defer { transcribing.remove(id) }
-                    do {
-                        try await attempt(id)
-                        return
-                    } catch {
-                        guard Self.canRecover(from: error) else { return }
-                    }
+    nonisolated static func delay(afterFailures failures: Int) -> Duration {
+        DictationRetrySchedule.delay(afterFailures: failures) ?? .seconds(600)
+    }
+
+    private func schedule(_ delay: Duration) {
+        next = delay
+        pause?.cancel()
+        guard loop == nil else { return }
+        loop = Task {
+            while let delay = next {
+                next = nil
+                guard await waited(delay) else { continue }
+                let stillWaiting = await pass()
+                guard next != .zero else { continue }
+                if stillWaiting, next == nil {
+                    failures += 1
+                    next = Self.delay(afterFailures: failures)
                 }
-                failures += 1
-                guard let next = DictationRetrySchedule.delay(afterFailures: failures) else { return }
-                wait = next
+                let finished = waiters
+                waiters = []
+                finished.forEach { $0.resume() }
             }
+            loop = nil
         }
+    }
+
+    private func waited(_ delay: Duration) async -> Bool {
+        guard delay > .zero else { return true }
+        let pause = Task { try await sleep(delay) }
+        self.pause = pause
+        defer { self.pause = nil }
+        do { try await pause.value } catch { return false }
+        return next != .zero
     }
 }

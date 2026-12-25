@@ -5,15 +5,26 @@ nonisolated struct CaptureLease: Codable, Equatable, Sendable {
 
     let bootSession: String?
     let launch: UUID
+    var process: pid_t?
     var beat: TimeInterval
 
     static func current(launch: UUID) -> CaptureLease {
-        CaptureLease(bootSession: BootSession.current, launch: launch, beat: ProcessInfo.processInfo.systemUptime)
+        #if os(macOS)
+        let process: pid_t? = getpid()
+        #else
+        let process: pid_t? = nil
+        #endif
+        return CaptureLease(bootSession: BootSession.current, launch: launch, process: process, beat: ProcessInfo.processInfo.systemUptime)
     }
 
-    func isAbandoned(by launch: UUID, bootSession: String?, uptime: TimeInterval) -> Bool {
+    func isAbandoned(by launch: UUID, bootSession: String?, uptime: TimeInterval, after silence: TimeInterval = staleBeat) -> Bool {
         guard self.launch != launch else { return false }
-        return isFromEarlierBoot(than: bootSession) || uptime - beat > Self.staleBeat
+        return isFromEarlierBoot(than: bootSession) || processIsGone || uptime - beat > silence
+    }
+
+    private var processIsGone: Bool {
+        guard let process else { return false }
+        return kill(process, 0) != 0 && errno == ESRCH
     }
 
     func isFromEarlierBoot(than bootSession: String?) -> Bool {

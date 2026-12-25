@@ -22,13 +22,14 @@ final class FlowCoordinator {
         access: MumlaAccess(),
         dataStore: MumlaDataStore(onPersistenceError: reportPersistenceError),
         makeMicrophone: { try BuiltInMicrophoneCapture($0) },
+        pasteTarget: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
         deliver: TextPaster.paste
     )
+    private static let latestPaste: Duration = .seconds(60)
     private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices, SharedPreferenceKey.transcriptStyle]
 
     private let preferenceSync = CloudPreferenceStore()
     let access: MumlaAccess
-    var transcriber: AccessTranscriber { AccessTranscriber(access: access, voice: { [weak self] in await self?.onlyMyVoice() }) }
 
     // MARK: - State
     var state: FlowState = .idle {
@@ -48,10 +49,12 @@ final class FlowCoordinator {
     var transcript = ""
     var settingsTab: SettingsTab = .general
     var recoveryError: String?
-    @ObservationIgnored private(set) lazy var retries = TranscriptionRetries(
-        needsTranscript: { [weak self] id in self?.dataStore.needsTranscript(id) ?? false },
-        attempt: { [weak self] id in try await self?.retranscribe(id) }
+    @ObservationIgnored private lazy var unfinished = UnfinishedDictations(
+        dataStore: dataStore, access: access,
+        settings: { [unowned self] in DictationRequest(languages: dictationLanguages, vocabulary: customVocabulary, style: transcriptStyle) },
+        voice: { [weak self] in await self?.onlyMyVoice() }
     )
+    var retries: TranscriptionRetries { unfinished.retries }
 
     /// Ordered ISO 639-1 codes; defaults to the system languages until the
     /// user edits the list in Settings.
@@ -166,11 +169,11 @@ final class FlowCoordinator {
         dataStore.replaceVocabulary(with: terms)
     }
 
-    @ObservationIgnored private lazy var recoveryStore = RecordingRecoveryStore(dataStore: dataStore)
     let dataStore: MumlaDataStore
     private let makeMicrophone: MakeDictationMicrophone
+    private let pasteTarget: @MainActor () -> pid_t?
     private let deliver: @MainActor (_ text: String, _ autoSend: Bool) -> Void
-    @ObservationIgnored private var accountObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     private let keyboardMonitor = KeyboardMonitor()
 
     var isLockedRecording: Bool { keyboardMonitor.inToggleMode }
@@ -182,20 +185,26 @@ final class FlowCoordinator {
         recordingStartTime?.addingTimeInterval(recordingLimit)
     }
 
-    private var transcriptionTask: Task<Void, Never>?
-    private var realtimeDictationController: RealtimeDictationController?
-    private var realtimeStartTask: Task<Void, Never>?
-    private var realtimeCaptureID: UUID? {
+    private struct Capture {
+        let dictation: LiveDictation
+        let microphone: any DictationMicrophone
+    }
+
+    private var capture: Capture?
+    private var captureStart: Task<Void, Never>?
+    private var captureID: UUID? {
         didSet { recordingStopTask?.cancel() }
     }
+    private var finishing: LiveDictation?
     @ObservationIgnored private var recordingStopTask: Task<Void, Never>?
-    @ObservationIgnored private var errorDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var messageDismissTask: Task<Void, Never>?
 
     init(access: MumlaAccess, dataStore: MumlaDataStore, makeMicrophone: @escaping MakeDictationMicrophone,
-         deliver: @escaping @MainActor (_ text: String, _ autoSend: Bool) -> Void) {
+         pasteTarget: @escaping @MainActor () -> pid_t?, deliver: @escaping @MainActor (_ text: String, _ autoSend: Bool) -> Void) {
         self.access = access
         self.dataStore = dataStore
         self.makeMicrophone = makeMicrophone
+        self.pasteTarget = pasteTarget
         self.deliver = deliver
         let defaults = UserDefaults.standard
 
@@ -212,9 +221,18 @@ final class FlowCoordinator {
         KeychainStore.deleteRetiredAPIKeys()
         AppDiagnostics.setTag("provider", value: TranscriptionProviderType.dictation.rawValue)
 
-        accountObserver = NotificationCenter.default.addObserver(forName: .mumlaAccountInvalidated, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.cancel() }
-        }
+        observers = [
+            NotificationCenter.default.addObserver(forName: .mumlaAccountInvalidated, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.endDictation { $0.abandon($1) } }
+            },
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.retries.retryNow() }
+            },
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.retries.retryNow() }
+            },
+        ]
+        unfinished.start()
 
         preferenceSync.observeRemoteChanges { [weak self] changedKeys in
             self?.syncFromCloud(changedKeys: changedKeys)
@@ -418,7 +436,7 @@ final class FlowCoordinator {
     // MARK: - Recovery
 
     func importLegacyAudio() async {
-        do { try await recoveryStore.importLegacyRecordings() }
+        do { try await LegacyRecordingImport(dataStore: dataStore).run() }
         catch {
             recoveryError = String(localized: "Audio import failed: \(error.localizedDescription)")
             AppDiagnostics.error("Legacy audio import failed", category: "recovery", error: error)
@@ -429,172 +447,11 @@ final class FlowCoordinator {
         recoveryError = nil
         Task {
             do {
-                try await retries.transcribe(id)
+                try await unfinished.transcribeAgain(id)
             } catch {
                 recoveryError = TranscriptionFailureMessage.text(for: error, allowance: access.state)
                 AppDiagnostics.error("Transcribe again failed", category: "recovery", metadata: ["recording_id": id.uuidString], error: error)
             }
-        }
-    }
-
-    private func retranscribe(_ id: UUID) async throws {
-        do {
-            if try dataStore.recordingInfo(for: id).source.hasPrefix("unified/") {
-                try await dataStore.retranscribe(id, using: transcriber)
-                return
-            }
-            guard let recording = try recoveryStore.recording(with: id) else { throw AudioArchiveError.invalidRecording }
-            let transcript = try await transcribeRecoverableRecording(recording)
-            dataStore.record(text: transcript.text, audioRecordingID: recording.id, unfilteredText: transcript.unfilteredText)
-        } catch AudioArchiveError.noSpeech {
-            dataStore.hideRecording(id)
-            throw AudioArchiveError.noSpeech
-        }
-    }
-
-    private func transcribeRecoverableRecording(
-        _ recording: RecoverableRecording
-    ) async throws -> AccessTranscript {
-        let transcript = try await transcribeAudio(
-            wavData: dataStore.providerWAV(for: recording.id),
-            recordingID: recording.id
-        )
-        guard !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AudioArchiveError.noSpeech
-        }
-        return transcript
-    }
-
-    /// Returns nil when the fallback handled the recording (pasted or
-    /// intentionally discarded), or a user-facing failure message otherwise.
-    private func pasteRecoveredRealtimeTranscript(
-        from recording: RecoverableRecording,
-        durationMilliseconds: String,
-        reason: String,
-        diagnosticsSessionID: String? = nil
-    ) async -> String? {
-        AppDiagnostics.info(
-            "Realtime fallback transcription started",
-            category: "recovery",
-            metadata: [
-                "recording_id": recording.id.uuidString,
-                "provider": recording.providerRawValue,
-                "duration_ms": durationMilliseconds,
-                "reason": reason,
-                "realtime_session_id": diagnosticsSessionID ?? recording.diagnosticsSessionID ?? "none",
-                "audio_file": recording.audioFileName,
-                "audio_bytes": String(recording.audioByteCount),
-            ].merging(AppDiagnostics.networkPathMetadata()) { _, new in new }
-        )
-
-        do {
-            let recovered = try await transcribeRecoverableRecording(recording)
-            let text = recovered.text
-            guard !Task.isCancelled else { return nil }
-            AppDiagnostics.info(
-                "Realtime fallback transcription succeeded",
-                category: "recovery",
-                metadata: [
-                    "recording_id": recording.id.uuidString,
-                    "duration_ms": durationMilliseconds,
-                    "length": String(text.count),
-                    "reason": reason,
-                    "realtime_session_id": diagnosticsSessionID ?? recording.diagnosticsSessionID ?? "none",
-                    "audio_file": recording.audioFileName,
-                    "audio_bytes": String(recording.audioByteCount),
-                ].merging(AppDiagnostics.networkPathMetadata()) { _, new in new }
-            )
-
-            guard TranscriptSoundEvents.containsSpeech(text) else {
-                AppDiagnostics.info(
-                    "Recovered transcript discarded as non-speech",
-                    category: "recovery",
-                    metadata: [
-                        "recording_id": recording.id.uuidString,
-                        "length": String(text.count),
-                    ]
-                )
-                state = .idle
-                keyboardMonitor.resetToggleMode()
-                return nil
-            }
-
-            dataStore.record(text: text, audioRecordingID: recording.id, unfilteredText: recovered.unfilteredText)
-            state = .success
-            transcript = text
-            deliver(text, autoSend)
-
-            try? await Task.sleep(for: .seconds(0.8))
-            if state == .success {
-                state = .idle
-                keyboardMonitor.resetToggleMode()
-            }
-            return nil
-        } catch {
-            if Task.isCancelled || error is CancellationError {
-                // User cancelled mid-fallback; the recording stays available
-                // in the recovery list for a manual retry.
-                return nil
-            }
-            let metadata = [
-                "recording_id": recording.id.uuidString,
-                "provider": recording.providerRawValue,
-                "duration_ms": durationMilliseconds,
-                "reason": reason,
-                "realtime_session_id": diagnosticsSessionID ?? recording.diagnosticsSessionID ?? "none",
-                "audio_file": recording.audioFileName,
-                "audio_bytes": String(recording.audioByteCount),
-            ]
-            if case AudioArchiveError.noSpeech = error {
-                dataStore.hideRecording(recording.id)
-                // Expected outcome for silence-only audio (HTTP 200, empty
-                // text): return to idle quietly, matching iOS, instead of
-                // flashing an error at someone who dictated nothing.
-                AppDiagnostics.warning(
-                    "Realtime fallback produced empty transcript",
-                    category: "recovery",
-                    metadata: metadata
-                )
-                state = .idle
-                keyboardMonitor.resetToggleMode()
-                return nil
-            }
-            AppDiagnostics.error(
-                "Realtime fallback transcription failed",
-                category: "recovery",
-                metadata: metadata,
-                error: error
-            )
-            retries.captureFailed(recording.id, error: error)
-            return TranscriptionFailureMessage.text(for: error, allowance: access.state)
-        }
-    }
-
-    private func saveRecoverableRecording(
-        from originalAudio: Result<URL, any Error>,
-        source: RecordingRecoverySource,
-        durationMilliseconds: Int?,
-        diagnosticsSessionID: String? = nil
-    ) async -> RecoverableRecording? {
-        do {
-            return try await recoveryStore.saveRecording(
-                originalAudio,
-                source: source,
-                durationMilliseconds: durationMilliseconds,
-                diagnosticsSessionID: diagnosticsSessionID
-            )
-        } catch {
-            AppDiagnostics.error(
-                "Failed to save recoverable recording",
-                category: "recovery",
-                metadata: [
-                    "source": source.rawValue,
-                    "realtime_session_id": diagnosticsSessionID ?? "none",
-                ],
-                error: error
-            )
-            recoveryError = String(localized: "Audio could not be archived: \(error.localizedDescription)")
-            return nil
         }
     }
 
@@ -604,7 +461,7 @@ final class FlowCoordinator {
         // Match iOS: no new session while one is recording or still stopping.
         // Escape (or a quick Fn tap) cancels an in-flight stop instead.
         switch state {
-        case .idle, .success, .error:
+        case .idle, .success, .notice, .error:
             break
         case .recording, .processing:
             return
@@ -622,89 +479,64 @@ final class FlowCoordinator {
 
     func stopRecording() {
         guard state == .recording else { return }
-        realtimeCaptureID = nil
-        AppDiagnostics.info(
-            "Stop realtime recording requested",
-            category: "recording",
-            metadata: ["duration_ms": currentRecordingDurationMilliseconds()]
-        )
-        stopRealtimeRecording()
+        captureID = nil
+        AudioAnalyzer.resetLevel()
+        guard let capture else {
+            AppDiagnostics.info("Recording stopped before the microphone started", category: "recording")
+            endDictation { $0.cancel($1) }
+            return
+        }
+        capture.microphone.stop()
+        self.capture = nil
+        finish(capture.dictation)
     }
 
     private func stopRecording(captureID: UUID) {
-        guard realtimeCaptureID == captureID else { return }
+        guard self.captureID == captureID else { return }
         keyboardMonitor.resetToggleMode()
         stopRecording()
     }
 
     func cancel() {
         AppDiagnostics.info("Cancel realtime recording requested", category: "recording")
-        realtimeCaptureID = nil
-        realtimeDictationController?.prepareAudioForArchiving()
-        realtimeStartTask?.cancel()
-        realtimeStartTask = nil
-        transcriptionTask?.cancel()
-        transcriptionTask = nil
-        let controller = realtimeDictationController
-        let wasRecording = state == .recording
-        realtimeDictationController = nil
-        let duration = recordingStartTime.map { Int(Date().timeIntervalSince($0) * 1_000) }
+        endDictation { $0.cancel($1) }
+    }
+
+    private func endDictation(_ end: (UnfinishedDictations, LiveDictation) -> Void) {
+        captureID = nil
+        captureStart?.cancel()
+        captureStart = nil
+        if let capture {
+            capture.microphone.stop()
+            AudioAnalyzer.resetLevel()
+            end(unfinished, capture.dictation)
+            access.refreshInBackground()
+        }
+        capture = nil
+        if let finishing { end(unfinished, finishing) }
+        finishing = nil
         recordingStartTime = nil
         state = .idle
         keyboardMonitor.resetToggleMode()
-        Task {
-            guard wasRecording else { return }
-            defer { access.refreshInBackground() }
-            if let originalAudio = await controller?.cancelAndRecoverAudio() {
-                _ = await saveRecoverableRecording(
-                    from: originalAudio, source: .realtime,
-                    durationMilliseconds: duration
-                )
-            }
-        }
     }
 
     // MARK: - Transcription
     
-    private func transcribeAudio(
-        wavData: Data,
-        recordingID: UUID?
-    ) async throws -> AccessTranscript {
-        var plan: DictationPlan?
-        if let recordingID { plan = await dataStore.library?.plan(for: recordingID) }
-        if let recordingID, plan != nil { try await dataStore.library?.validateProviderCapture(recordingID) }
-        let transcript = try await transcriber.transcribe(
-            wav: wavData,
-            languageHints: plan?.languages ?? dictationLanguages,
-            customVocabulary: plan?.dictionary ?? customVocabulary,
-            style: TranscriptStyle(plan: plan, fallback: transcriptStyle)
-        )
-        guard !Task.isCancelled else { throw CancellationError() }
-
-        if let recordingID, let library = dataStore.library, plan != nil {
-            try await library.recordProviderOutput(transcript.text, captureID: recordingID, model: TranscriptionProviderType.dictation.batchResultModelID)
-        }
-        guard !Task.isCancelled else { throw CancellationError() }
-
-        var text = transcript.text
-        if let lastChar = text.last, ".?!".contains(lastChar) {
-            text.append(" ")
-        }
-        return AccessTranscript(text: text, voices: transcript.voices, unfilteredText: transcript.unfilteredText)
-    }
-
     private func showError(_ message: String) {
         AppDiagnostics.error("Showing error state", category: "state")
+        show(.error(message: message), for: .seconds(4))
+    }
+
+    private func show(_ message: FlowState, for duration: Duration) {
         recordingStartTime = nil
         AudioAnalyzer.resetLevel()
-        state = .error(message: message)
-        errorDismissTask?.cancel()
-        errorDismissTask = Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            if case .error = state {
-                state = .idle
-            }
+        keyboardMonitor.resetToggleMode()
+        state = message
+        messageDismissTask?.cancel()
+        messageDismissTask = Task {
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, state == message else { return }
+            state = .idle
         }
     }
 
@@ -714,87 +546,53 @@ final class FlowCoordinator {
             showError(TranscriptionFailureMessage.text(for: failure, allowance: access.state))
             return
         }
-        let vocabulary = customVocabulary
-        let languages = dictationLanguages
-        let style = transcriptStyle
-        let partition = dataStore.partitionID
         let captureID = UUID()
-        realtimeCaptureID = captureID
-        let access = access
-        let grant = Task { try await access.grant(maximumAudioSeconds: AccessGrant.maximumAudioSeconds) }
-        let voice = Task { [weak self] in await self?.onlyMyVoice() }
-        let controller = RealtimeDictationController(
-            makeProviderConfiguration: { [weak self] original in
-                let plan = original.dictationPlan
-                return RealtimeDictationProviderConfiguration(
-                    grant: grant,
-                    customVocabulary: plan?.dictionary ?? vocabulary,
-                    languageHints: plan?.languages ?? languages,
-                    transcriptStyle: TranscriptStyle(plan: plan, fallback: style),
-                    voice: await voice.value,
-                    onAudioLimitReached: { Task { @MainActor in self?.stopRecording(captureID: captureID) } }
-                )
-            },
-            makeOriginalAudio: { [dataStore] in
-                guard dataStore.partitionID == partition else { throw CancellationError() }
-                return try await dataStore.makeOriginalAudioWriter(context: .prose)
-            },
-            makeMicrophone: makeMicrophone
-        )
-        let diagnosticsSessionID = controller.diagnosticsSessionID
-        realtimeDictationController = controller
+        self.captureID = captureID
+        let grant = GrantedDictation.requestGrant(from: access)
         recordingStartTime = Date()
         recordingLimit = TimeInterval(AccessGrant.maximumAudioSeconds)
         scheduleRecordingStop(captureID: captureID)
         state = .recording
-        AppDiagnostics.info(
-            "Starting realtime recording",
-            category: "realtime",
-            metadata: [
-                "realtime_session_id": diagnosticsSessionID,
-            ]
-        )
+        AppDiagnostics.info("Starting realtime recording", category: "realtime", metadata: ["recording_id": captureID.uuidString])
 
         Task { [weak self] in
             switch await grant.result {
-            case .success(let reserved) where self?.realtimeCaptureID == captureID:
+            case .success(let reserved) where self?.captureID == captureID:
                 self?.recordingLimit = reserved.audioLimit
                 self?.scheduleRecordingStop(captureID: captureID)
-            case .failure(let error) where error is AccessFailure:
+            case .failure(let error) where AccessFailure(in: error)?.refusesDictation == true:
                 self?.stopRecording(captureID: captureID)
             default:
                 break
             }
         }
-        realtimeStartTask?.cancel()
-        realtimeStartTask = Task(name: "RealtimeDictation") { [weak self, controller] in
-            do {
-                try await controller.start()
-            } catch {
-                guard let self else { return }
-                guard !Task.isCancelled else {
-                    await controller.cancel()
-                    return
+        captureStart = Task(name: "RealtimeDictation") { [weak self] in await self?.startCapture(captureID, grant: grant) }
+    }
+
+    private func startCapture(_ id: UUID, grant: Task<AccessGrant, any Error>) async {
+        var started: LiveDictation?
+        do {
+            let dictation = try await unfinished.begin(id: id) { [access] request, voice in
+                GrantedDictation.live(id: id, request: request, grants: access, grant: grant, voice: voice) { [weak self] in
+                    Task { @MainActor in self?.stopRecording(captureID: id) }
                 }
-                AppDiagnostics.error(
-                    "Failed to start realtime dictation",
-                    category: "realtime",
-                    metadata: [
-                        "realtime_session_id": controller.diagnosticsSessionID,
-                    ],
-                    error: error
-                )
-                if self.realtimeDictationController === controller {
-                    self.realtimeDictationController = nil
-                }
-                if self.realtimeCaptureID == captureID {
-                    self.realtimeCaptureID = nil
-                }
-                self.recordingStartTime = nil
-                self.keyboardMonitor.resetToggleMode()
-                grant.cancel()
-                self.showError(TranscriptionFailureMessage.text(for: error, allowance: self.access.state))
             }
+            started = dictation
+            try Task.checkCancellation()
+            let microphone = try await MicrophoneCaptureStartup.start {
+                try makeMicrophone(CapturedAudio(providerSampleRate: dictation.dictation.sampleRate, original: dictation.original) { pcm in
+                    AudioAnalyzer.pushExternalRMS(PCM16AudioLevel.rms(from: pcm))
+                    dictation.dictation.append(pcm)
+                })
+            }
+            capture = Capture(dictation: dictation, microphone: microphone)
+        } catch {
+            grant.cancel()
+            if let started { unfinished.cancel(started) }
+            guard !Task.isCancelled, captureID == id else { return }
+            captureID = nil
+            AppDiagnostics.error("Failed to start realtime dictation", category: "realtime", metadata: ["recording_id": id.uuidString], error: error)
+            showError(String(localized: "Couldn't start the microphone. Try again."))
         }
     }
 
@@ -808,161 +606,84 @@ final class FlowCoordinator {
         }
     }
 
-    private func stopRealtimeRecording() {
+    private func finish(_ dictation: LiveDictation) {
         let stoppedAt = ContinuousClock.now
-        realtimeDictationController?.prepareAudioForArchiving()
-        realtimeStartTask?.cancel()
-        realtimeStartTask = nil
-        let durationMilliseconds = currentRecordingDurationMilliseconds()
-        let diagnosticsSessionID = realtimeDictationController?.diagnosticsSessionID
-        AppDiagnostics.info(
-            "Stopping realtime recording",
-            category: "realtime",
-            metadata: [
-                "duration_ms": durationMilliseconds,
-                "realtime_session_id": diagnosticsSessionID ?? "none",
-            ]
-        )
-        guard let controller = realtimeDictationController else {
-            AppDiagnostics.warning(
-                "No realtime controller available when stopping",
-                category: "realtime",
-                metadata: [
-                    "realtime_session_id": diagnosticsSessionID ?? "none",
-                ]
-            )
-            state = .idle
-            keyboardMonitor.resetToggleMode()
-            return
-        }
-
+        let target = pasteTarget()
+        let duration = Duration.seconds(recordingStartTime.map { Date().timeIntervalSince($0) } ?? 0)
+        AppDiagnostics.info("Stopping realtime recording", category: "realtime",
+                            metadata: ["recording_id": dictation.id.uuidString, "duration_ms": String(Int(duration / .milliseconds(1)))])
+        recordingStartTime = nil
+        finishing = dictation
         state = .processing
-        transcriptionTask = Task(name: "RealtimeStop") { [weak self, controller] in
-            let result = await controller.stop()
-            guard let self else { return }
-            self.access.refreshInBackground()
-
-            if self.realtimeDictationController === controller {
-                self.realtimeDictationController = nil
-                self.recordingStartTime = nil
-            }
-
-            var recoverableRecording: RecoverableRecording?
-            if let originalAudio = result.originalAudio {
-                recoverableRecording = await self.saveRecoverableRecording(
-                    from: originalAudio,
-                    source: .realtime,
-                    durationMilliseconds: Int(durationMilliseconds),
-                    diagnosticsSessionID: result.diagnosticsSessionID
-                )
-            }
-
-            guard !Task.isCancelled else { return }
-            let text = result.text
-            guard let text, !text.isEmpty else {
-                let fallbackReason = result.fallbackReason ?? "missing_realtime_committed_transcript"
-                AppDiagnostics.warning(
-                    "Realtime recording produced no pasteable transcript",
-                    category: "realtime",
-                    metadata: [
-                        "duration_ms": durationMilliseconds,
-                        "recovery_recording_id": recoverableRecording?.id.uuidString ?? "none",
-                        "fallback_reason": fallbackReason,
-                        "realtime_session_id": result.diagnosticsSessionID,
-                        "service_dictation_id": result.timing?.serviceDictationID ?? "none",
-                    ]
-                )
-                // Debounce short taps: skip the batch fallback and the error
-                // flash, matching the 0.5 s guards on both batch paths.
-                if let durationMillisecondsValue = Int(durationMilliseconds), durationMillisecondsValue < 500 {
-                    if let recordingID = recoverableRecording?.id { self.dataStore.hideRecording(recordingID) }
-                    AppDiagnostics.info(
-                        "Realtime recording discarded as too short",
-                        category: "realtime",
-                        metadata: [
-                            "duration_ms": durationMilliseconds,
-                            "recovery_recording_id": recoverableRecording?.id.uuidString ?? "none",
-                        ]
-                    )
-                    self.state = .idle
-                    self.keyboardMonitor.resetToggleMode()
-                    return
-                }
-                guard let failure = result.failure else {
-                    if let recordingID = recoverableRecording?.id { self.dataStore.hideRecording(recordingID) }
-                    self.state = .idle
-                    self.keyboardMonitor.resetToggleMode()
-                    return
-                }
-                switch TranscriptionRecovery(after: failure) {
-                case .resendArchived:
-                    guard let recoverableRecording else { break }
-                    if let failureMessage = await self.pasteRecoveredRealtimeTranscript(
-                        from: recoverableRecording,
-                        durationMilliseconds: durationMilliseconds,
-                        reason: fallbackReason,
-                        diagnosticsSessionID: result.diagnosticsSessionID
-                    ) {
-                        self.showError(failureMessage)
-                    }
-                    return
-                case .canceled:
-                    self.state = .idle
-                    self.keyboardMonitor.resetToggleMode()
-                    return
-                case .refused, .keepForRetry:
-                    if let recordingID = recoverableRecording?.id { self.retries.captureFailed(recordingID, error: failure) }
-                }
-                self.showError(TranscriptionFailureMessage.text(for: failure, allowance: self.access.state))
-                return
-            }
-
-            if let recordingID = recoverableRecording?.id, let library = self.dataStore.library,
-               await library.plan(for: recordingID) != nil {
-                do { try await library.recordProviderOutput(text, captureID: recordingID, model: TranscriptionProviderType.dictation.libraryModelID) }
-                catch {
-                    self.recoveryError = error.localizedDescription
-                    self.state = .idle
-                    self.keyboardMonitor.resetToggleMode()
-                    return
-                }
-            }
-            guard !Task.isCancelled else { return }
-            self.dataStore.record(text: text, audioRecordingID: recoverableRecording?.id, unfilteredText: result.unfilteredText)
-            let handedOffAt = ContinuousClock.now
-            let measurements = DictationTiming.measurements(of: result.timing, stoppedAt: stoppedAt, handedOffAt: handedOffAt)
-            let timingMetadata = [
-                "duration_ms": durationMilliseconds,
-                "realtime_session_id": result.diagnosticsSessionID,
-                "service_dictation_id": result.timing?.serviceDictationID ?? "none",
-            ].merging(result.voices?.metadata ?? [:]) { _, new in new }
-            AppDiagnostics.info(
-                "Pasting buffered realtime transcript",
-                category: "realtime",
-                metadata: timingMetadata.merging([
-                    "length": String(text.count),
-                    "recovery_recording_id": recoverableRecording?.id.uuidString ?? "none",
-                ]) { _, new in new },
-                measurements: measurements
-            )
-            if DictationTiming.isSlow(stoppedAt: stoppedAt, handedOffAt: handedOffAt) {
-                AppDiagnostics.warning("Dictation text was slow to arrive", category: "realtime", metadata: timingMetadata, measurements: measurements)
-            }
-            self.state = .success
-            self.transcript = text
-            self.deliver(text, self.autoSend)
-
-            try? await Task.sleep(for: .seconds(0.8))
-            if self.state == .success {
-                self.state = .idle
-                self.keyboardMonitor.resetToggleMode()
-            }
+        let patience = Task { [weak self] in
+            do { try await Task.sleep(for: Self.latestPaste) } catch { return }
+            guard let self, finishing === dictation else { return }
+            finishing = nil
+            showSaved()
+        }
+        Task(name: "RealtimeStop") { [weak self, unfinished] in
+            let outcome = await unfinished.finish(dictation, duration: duration)
+            patience.cancel()
+            guard let self, let outcome else { return }
+            access.refreshInBackground()
+            let isAwaited = finishing === dictation
+            if isAwaited { finishing = nil }
+            conclude(dictation, outcome: outcome, isAwaited: isAwaited, target: target, stoppedAt: stoppedAt)
         }
     }
 
-    private func currentRecordingDurationMilliseconds() -> String {
-        guard let recordingStartTime else { return "unknown" }
-        return String(max(0, Int(Date().timeIntervalSince(recordingStartTime) * 1_000)))
+    private func conclude(_ dictation: LiveDictation, outcome: DictationOutcome, isAwaited: Bool, target: pid_t?, stoppedAt: ContinuousClock.Instant) {
+        let handedOffAt = ContinuousClock.now
+        let measurements = DictationTiming.measurements(of: outcome.timing, stoppedAt: stoppedAt, handedOffAt: handedOffAt)
+        let reachesTarget = isAwaited && pasteTarget() == target
+        let metadata = [
+            "recording_id": dictation.id.uuidString,
+            "disposition": outcome.disposition.rawValue,
+            "uncertain_dispatches": String(outcome.uncertainDispatches),
+            "fallback_reason": outcome.fallbackReason ?? "none",
+            "service_dictation_id": outcome.timing?.serviceDictationID ?? "none",
+            "pasted": String(reachesTarget && dictation.entry.result != nil),
+        ].merging(outcome.transcript?.voices?.metadata ?? [:]) { _, new in new }
+        AppDiagnostics.info("Realtime recording finished", category: "realtime", metadata: metadata, measurements: measurements)
+
+        guard let result = dictation.entry.result else {
+            guard let failure = outcome.failure, dictation.entry.disposition != .complete else {
+                if isAwaited { returnToIdle() }
+                return
+            }
+            AppDiagnostics.error("Dictation has no text yet", category: "realtime", metadata: metadata, error: failure)
+            guard isAwaited else { return }
+            if let refusal = AccessFailure(in: failure), refusal.refusesDictation {
+                showError(TranscriptionFailureMessage.text(for: refusal, allowance: access.state))
+            } else {
+                showSaved()
+            }
+            return
+        }
+        if DictationTiming.isSlow(stoppedAt: stoppedAt, handedOffAt: handedOffAt) {
+            AppDiagnostics.warning("Dictation text was slow to arrive", category: "realtime", metadata: metadata, measurements: measurements)
+        }
+        guard isAwaited else { return }
+        guard reachesTarget else {
+            show(.notice(message: String(localized: "The text is in Transcripts.")), for: .seconds(4))
+            return
+        }
+        state = .success
+        transcript = result.text
+        deliver(result.text, autoSend)
+        Task {
+            try? await Task.sleep(for: .seconds(0.8))
+            if state == .success { returnToIdle() }
+        }
+    }
+
+    private func showSaved() {
+        show(.notice(message: TranscriptionFailureMessage.saved), for: .seconds(4))
+    }
+
+    private func returnToIdle() {
+        state = .idle
+        keyboardMonitor.resetToggleMode()
     }
 
     func openDiagnosticsLogsFolder() {

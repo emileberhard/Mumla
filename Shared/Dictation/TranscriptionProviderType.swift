@@ -15,12 +15,18 @@ nonisolated enum TranscriptionProviderType: String, CaseIterable, Sendable {
     case gemini35Transcribe = "gemini-3-5-transcribe"
     case gemini35TranscribeLive = "gemini-3-5-transcribe-live"
     case azureMAITranscribe2 = "azure-mai-transcribe-2"
+    case azureMAITranscribe25 = "azure-mai-transcribe-2-5"
 
-    static let dictation = Self.azureMAITranscribe2
-    static let dictationDisplayName = "Microsoft MAI-Transcribe-2 (Clean)"
+    static let dictation = Self.azureMAITranscribe25
+    static let sharedProfileModel = Self.azureMAITranscribe2
+    static let dictationDisplayName = "Microsoft MAI-Transcribe-2.5"
 
     static func displayName(libraryModelID model: String) -> String {
-        model == dictation.libraryModelID ? dictationDisplayName : model
+        switch model {
+        case dictation.libraryModelID, dictation.batchResultModelID: dictationDisplayName
+        case azureMAITranscribe2.libraryModelID: "Microsoft MAI-Transcribe-2 (Clean)"
+        default: model
+        }
     }
 
     var libraryModelID: String {
@@ -53,6 +59,8 @@ nonisolated enum TranscriptionProviderType: String, CaseIterable, Sendable {
             "google/gemini-3.5-transcribe-live/realtime"
         case .azureMAITranscribe2:
             "azure/MAI-Transcribe-2/progressive"
+        case .azureMAITranscribe25:
+            "azure/MAI-Transcribe-2.5/progressive"
         }
     }
 

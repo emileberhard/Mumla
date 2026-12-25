@@ -52,9 +52,9 @@ actor SessionAudioEngine {
     private var isRunning = false
     private var isCapturing = false
     private var isCaptureSuspended = false
-    /// PCM16 captured before an interruption suspended the tap. Prepended to
-    /// the live capture so one dictation survives announcement interruptions.
-    private var carriedPCM = Data()
+    /// PCM16 bytes captured before an interruption suspended the tap, so one
+    /// dictation survives announcement interruptions.
+    private var carriedBytes = 0
     private var originalAudio: OriginalAudioWriter?
     private var captureGeneration = UUID()
     private var capturePCMCallback: (@Sendable (Data) -> Void)?
@@ -85,6 +85,15 @@ actor SessionAudioEngine {
             }
             levelMeter.update(0)
         }
+    }
+
+    private static func write(contentsOf source: URL, to original: OriginalAudioWriter) throws {
+        let file = try AVAudioFile(forReading: source)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else {
+            throw OriginalAudioError.conversionFailed
+        }
+        try file.read(into: buffer)
+        original.write(buffer)
     }
 
     private func stopFakeMicrophone() {
@@ -167,7 +176,7 @@ actor SessionAudioEngine {
         }
         #endif
         if isCapturing, !isCaptureSuspended, let processor {
-            carriedPCM.append(processor.endCapture())
+            carriedBytes += processor.endCapture()
             isCaptureSuspended = true
         }
         engine = nil
@@ -189,7 +198,7 @@ actor SessionAudioEngine {
         }
         #endif
         if let processor {
-            carriedPCM.append(processor.endCapture())
+            carriedBytes += processor.endCapture()
         }
         removeCaptureTap()
         engine?.stop()
@@ -227,6 +236,8 @@ actor SessionAudioEngine {
         defer { publishDiagnostics() }
         #if targetEnvironment(simulator)
         if let fakeMicWAVPath {
+            self.originalAudio = originalAudio
+            try Self.write(contentsOf: URL(fileURLWithPath: fakeMicWAVPath), to: originalAudio)
             playFakeMicrophone(from: fakeMicWAVPath, onPCM16Data: onPCM16Data)
             return
         }
@@ -249,9 +260,8 @@ actor SessionAudioEngine {
         guard let processor else {
             throw SessionAudioEngineError.backgroundSessionUnavailable
         }
-        self.originalAudio?.discard()
         self.originalAudio = originalAudio
-        carriedPCM = Data()
+        carriedBytes = 0
         captureGeneration = UUID()
         capturePCMCallback = onPCM16Data
         processor.beginCapture(onPCM16Data: onPCM16Data, originalAudio: originalAudio)
@@ -259,25 +269,24 @@ actor SessionAudioEngine {
         isCaptureSuspended = false
     }
 
-    /// Returns the provider WAV (PCM16 mono at the capture sample rate) and the
-    /// encoded original.
-    func endCapture() async -> CapturedDictationAudio {
+    /// Returns the PCM16 bytes captured; the caller owns the original.
+    func endCapture() -> Int {
         defer { publishDiagnostics() }
-        return await finishCapture()
+        return finishCapture()
     }
 
     /// Ends realtime capture after CoreAudio has delivered the input buffer
     /// that was already in flight when stop was requested. A quiet buffer ends
     /// the tail immediately; ongoing speech gets a bounded chance to finish.
-    func endRealtimeCapture() async -> CapturedDictationAudio {
+    func endRealtimeCapture() async -> Int {
         defer { publishDiagnostics() }
         #if targetEnvironment(simulator)
         if fakeMicWAVPath != nil {
-            return await finishCapture()
+            return finishCapture()
         }
         #endif
         guard isCapturing, !isCaptureSuspended, let processor else {
-            return await finishCapture()
+            return finishCapture()
         }
 
         let generation = captureGeneration
@@ -297,9 +306,9 @@ actor SessionAudioEngine {
         }
 
         guard captureGeneration == generation else {
-            return CapturedDictationAudio(providerWAV: Data(), original: .failure(OriginalAudioError.empty))
+            return 0
         }
-        return await finishCapture()
+        return finishCapture()
     }
 
     func discardCapture() {
@@ -353,32 +362,17 @@ actor SessionAudioEngine {
         Self.inputRouteState(of: AVAudioSession.sharedInstance())
     }
 
-    private func finishCapture() async -> CapturedDictationAudio {
-        captureGeneration = UUID()
+    private func finishCapture() -> Int {
         #if targetEnvironment(simulator)
-        if let fakeMicWAVPath {
+        if fakeMicWAVPath != nil {
             stopFakeMicrophone()
-            let url = URL(fileURLWithPath: fakeMicWAVPath)
-            return CapturedDictationAudio(
-                providerWAV: (try? Data(contentsOf: url)) ?? Data(),
-                original: Result { try OriginalAudioWriter.encode(contentsOf: url) }
-            )
+            defer { resetCapture() }
+            return originalAudio == nil ? 0 : 1
         }
         #endif
-        isCapturing = false
-        isCaptureSuspended = false
-        capturePCMCallback = nil
-        let pcm = carriedPCM + (processor?.endCapture() ?? Data())
-        carriedPCM = Data()
-        let originalAudio = originalAudio
-        self.originalAudio = nil
-        guard !pcm.isEmpty, let originalAudio,
-              let providerWAV = try? RealtimePCM16WAVFile.data(pcmData: pcm, sampleRate: captureSampleRate)
-        else {
-            originalAudio?.discard()
-            return CapturedDictationAudio(providerWAV: Data(), original: .failure(OriginalAudioError.empty))
-        }
-        return CapturedDictationAudio(providerWAV: providerWAV, originalAudio: originalAudio)
+        let captured = carriedBytes + (processor?.endCapture() ?? 0)
+        resetCapture()
+        return captured
     }
 
     private func resetCapture() {
@@ -386,8 +380,7 @@ actor SessionAudioEngine {
         _ = processor?.endCapture()
         isCapturing = false
         isCaptureSuspended = false
-        carriedPCM = Data()
-        originalAudio?.discard()
+        carriedBytes = 0
         originalAudio = nil
         capturePCMCallback = nil
     }
@@ -554,7 +547,7 @@ private nonisolated final class TapProcessor: Sendable {
     private struct State {
         let converter: StreamingAudioConverter
         var capturing = false
-        var pcm = Data()
+        var capturedBytes = 0
         var level: Double = 0
         var deliveredBufferCount = 0
         var onPCM16Data: (@Sendable (Data) -> Void)?
@@ -580,8 +573,8 @@ private nonisolated final class TapProcessor: Sendable {
         nonisolated(unsafe) let inputBuffer = buffer
         state.withLockUnchecked { state in
             // Serialize conversion with endCapture() so a buffer already being
-            // processed when the user taps stop reaches the original, the
-            // recovery WAV, and the realtime sender before capture closes.
+            // processed when the user taps stop reaches the original and
+            // the realtime sender before capture closes.
             guard state.capturing else { return }
 
             state.originalAudio?.write(inputBuffer)
@@ -594,7 +587,7 @@ private nonisolated final class TapProcessor: Sendable {
             state.level = Self.normalizedRMS(channel[0], frames: frames)
             levelMeter.update(state.level)
             state.deliveredBufferCount += 1
-            state.pcm.append(data)
+            state.capturedBytes += data.count
             state.onPCM16Data?(data)
         }
     }
@@ -602,7 +595,7 @@ private nonisolated final class TapProcessor: Sendable {
     func beginCapture(onPCM16Data: (@Sendable (Data) -> Void)?, originalAudio: OriginalAudioWriter?) {
         state.withLockUnchecked { state in
             state.capturing = true
-            state.pcm = Data()
+            state.capturedBytes = 0
             state.level = 0
             state.deliveredBufferCount = 0
             state.onPCM16Data = onPCM16Data
@@ -611,16 +604,16 @@ private nonisolated final class TapProcessor: Sendable {
         }
     }
 
-    func endCapture() -> Data {
+    func endCapture() -> Int {
         state.withLockUnchecked { state in
-            let pcm = state.pcm
+            let captured = state.capturedBytes
             state.capturing = false
-            state.pcm = Data()
+            state.capturedBytes = 0
             state.level = 0
             state.onPCM16Data = nil
             state.originalAudio = nil
             levelMeter.update(0)
-            return pcm
+            return captured
         }
     }
 

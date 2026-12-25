@@ -2,17 +2,6 @@ import SpeakerRecognition
 import Foundation
 import SpeechKit
 
-struct RealtimeDictationResult: Sendable {
-    let diagnosticsSessionID: String
-    let text: String?
-    let originalAudio: Result<URL, any Error>?
-    let fallbackReason: String?
-    let failure: (any Error)?
-    let timing: DictationTiming?
-    let voices: VoiceFilterOutcome?
-    let unfilteredText: String?
-}
-
 nonisolated struct DictationTiming: Equatable, Sendable {
     static let slowHandoff: Duration = .seconds(2)
 
@@ -49,8 +38,6 @@ nonisolated struct DictationTiming: Equatable, Sendable {
     }
 }
 
-nonisolated struct RealtimeDictationNotStarted: Error {}
-
 nonisolated struct RealtimeDictationCompletion {
     let text: String?
     let fallbackReason: String?
@@ -63,37 +50,6 @@ nonisolated struct RealtimeDictationCompletion {
         } catch {
             return Self(text: nil, fallbackReason: RealtimeDictationFailure.reason(for: error), error: error)
         }
-    }
-}
-
-struct RealtimeDictationProviderConfiguration: Sendable {
-    let grant: Task<AccessGrant, any Error>
-    let customVocabulary: [String]
-    let languageHints: [String]
-    let transcriptStyle: TranscriptStyle
-    let voice: OnlyMyVoice?
-    let onAudioLimitReached: @Sendable () -> Void
-
-    func makeSession() -> GrantedRealtimeTranscriptionSession {
-        GrantedRealtimeTranscriptionSession(
-            grant: grant,
-            languageHints: languageHints,
-            customVocabulary: customVocabulary,
-            style: transcriptStyle,
-            voice: voice,
-            onAudioLimitReached: onAudioLimitReached
-        )
-    }
-
-    var diagnosticsMetadata: [String: String] {
-        [
-            "provider": "azure-speech",
-            "model": "MAI-Transcribe-2.5",
-            "transport": "access-websocket",
-            "custom_vocabulary_count": String(customVocabulary.count),
-            "language_hints": languageHints.joined(separator: ","),
-            "transcript_style": transcriptStyle.rawValue,
-        ]
     }
 }
 

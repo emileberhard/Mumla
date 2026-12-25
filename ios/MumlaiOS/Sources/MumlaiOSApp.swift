@@ -38,7 +38,7 @@ struct MumlaiOSApp: App {
         }
 #if !MUMLA_SCREENSHOTS
         .backgroundTask(.appRefresh(KeyboardRefresh.identifier)) { [coordinator] in
-            await coordinator.adoptKeyboardCapturesInBackground()
+            await coordinator.recoverInBackground()
         }
 #endif
 #if !MUMLA_SCREENSHOTS

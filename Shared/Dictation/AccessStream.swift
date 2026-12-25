@@ -5,37 +5,7 @@ import SpeakerRecognition
 
 nonisolated enum AccessTranscriptionError: Error, Equatable {
     case recordingTooLong
-    case notEnoughAllowance
     case unsupportedAudio
-}
-
-nonisolated enum TranscriptionRecovery: Equatable {
-    case resendArchived
-    case refused(AccessFailure)
-    case keepForRetry
-    case canceled
-
-    init(after error: any Error) {
-        switch error {
-        case is CancellationError:
-            self = .canceled
-        case is RealtimeDictationNotStarted:
-            self = .resendArchived
-        case let failure as AccessFailure:
-            self = .refused(failure)
-        case RealtimeDictationError.connectionFailed(let underlying):
-            self = (underlying as? AccessFailure).map(Self.refused) ?? (underlying is CancellationError ? .canceled : .resendArchived)
-        case RealtimeDictationError.streamFailed(let underlying):
-            self = Self.isUndispatched(underlying) ? .resendArchived : .keepForRetry
-        default:
-            self = Self.isUndispatched(error) ? .resendArchived : .keepForRetry
-        }
-    }
-
-    static func isUndispatched(_ error: any Error) -> Bool {
-        guard case AccessStreamFailure.refused(let status, _) = error else { return false }
-        return status == 401 || status == 503
-    }
 }
 
 nonisolated enum AccessStreamFailure: Error, Equatable, StructuredDiagnosticError {

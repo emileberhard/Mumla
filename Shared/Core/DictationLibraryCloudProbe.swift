@@ -141,8 +141,8 @@ nonisolated enum DictationLibraryCloudProbe {
             settingsOnly.cleanupEnabled = true
             try await store.saveProfile(settingsOnly, session: session)
             await library.refresh()
-            let settingsCapture = try await library.prepareCapture(context: .prose)
-            guard let settingsCapture, settingsCapture.writer == nil, !settingsCapture.plan.archiveEnabled,
+            let settingsCapture = try await library.capturePlan(context: .prose)
+            guard let settingsCapture, !settingsCapture.plan.archiveEnabled,
                   !settingsCapture.plan.cleanupEnabled, settingsCapture.plan.languages == profile.languages,
                   settingsCapture.plan.dictionary.contains(term) else { throw AudioArchiveError.invalidRecording }
             let directory = root.appendingPathComponent("reader")

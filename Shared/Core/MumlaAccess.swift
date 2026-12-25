@@ -17,9 +17,9 @@ final class MumlaAccess {
 
         var blockingFailure: AccessFailure? {
             switch self {
-            case .iCloudUnavailable(let status): .iCloudUnavailable(status)
+            case .iCloudUnavailable(let status) where AccessFailure.iCloudUnavailable(status).refusesDictation: .iCloudUnavailable(status)
             case .available(let allowance) where allowance.isExhausted: .allowanceExhausted
-            case .available, .checking, .serviceUnavailable: nil
+            case .available, .checking, .iCloudUnavailable, .serviceUnavailable: nil
             }
         }
 

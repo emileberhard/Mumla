@@ -31,6 +31,7 @@ nonisolated struct DictationEntry: Codable, Equatable, Sendable {
 
 nonisolated struct DictationInbox: Sendable {
     static let capacityBytes: Int64 = 240_000_000
+    static let abandonedAfter: TimeInterval = 60
 
     let root: URL
 
@@ -69,7 +70,9 @@ nonisolated struct DictationInbox: Sendable {
         entry.state == .writing && entry.lease.isAbandoned(by: launch, bootSession: bootSession, uptime: uptime)
     }
 
-    static func isAdoptable(_ entry: DictationEntry, bootSession: String? = BootSession.current) -> Bool {
-        entry.state == .ready || entry.lease.isFromEarlierBoot(than: bootSession)
+    static func isAdoptable(_ entry: DictationEntry, launch: UUID, bootSession: String? = BootSession.current,
+                            uptime: TimeInterval = ProcessInfo.processInfo.systemUptime, after silence: TimeInterval = abandonedAfter) -> Bool {
+        entry.state == .ready
+            || entry.lease.isAbandoned(by: launch, bootSession: bootSession, uptime: uptime, after: silence)
     }
 }

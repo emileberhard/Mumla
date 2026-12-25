@@ -50,6 +50,9 @@ struct DictationStrip: View {
                 AccessibilityNotification.Announcement(coordinator.lastErrorMessage).post()
             }
         }
+        .onChange(of: coordinator.savedNotice) { _, notice in
+            if let notice { AccessibilityNotification.Announcement(notice).post() }
+        }
     }
 
     @ViewBuilder

@@ -46,10 +46,14 @@ nonisolated enum AccessFailure: Error, Equatable, Sendable {
 nonisolated struct AccessGrant: Sendable {
     static let sampleRate = 16_000
     static let maximumAudioSeconds = 1800
+    static let unclaimedLifetime: Duration = .seconds(25)
 
     let token: String
     let audioLimitSamples: Int
     let origin: URL
+    let issuedAt = ContinuousClock.now
+
+    var isClaimable: Bool { issuedAt.duration(to: .now) < Self.unclaimedLifetime }
 
     var audioLimit: TimeInterval { Double(audioLimitSamples) / Double(Self.sampleRate) }
 }

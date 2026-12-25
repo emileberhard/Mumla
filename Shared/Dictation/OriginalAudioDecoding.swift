@@ -7,17 +7,11 @@ nonisolated enum AudioArchiveFileType: String, Codable, Sendable {
 }
 
 nonisolated enum OriginalAudioError: LocalizedError {
-    case encoder(OSStatus)
     case conversionFailed
-    case empty
-    case alreadyFinished
 
     var errorDescription: String? {
         switch self {
-        case .encoder(let status): String(localized: "The original audio could not be encoded (\(status)).")
         case .conversionFailed: String(localized: "The original audio could not be converted.")
-        case .empty: String(localized: "No original audio was captured.")
-        case .alreadyFinished: String(localized: "The original audio was already finished.")
         }
     }
 }
@@ -27,16 +21,6 @@ nonisolated enum OriginalAudio {
 
     static func pcm16Format(sampleRate: Int) -> AVAudioFormat? {
         AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(sampleRate), channels: 1, interleaved: true)
-    }
-
-    @concurrent
-    static func providerWAV(from url: URL, fileType: AudioArchiveFileType) async throws -> Data {
-        switch fileType {
-        case .wav:
-            return try Data(contentsOf: url)
-        case .caf:
-            return try RealtimePCM16WAVFile.data(pcmData: await pcm16(from: url), sampleRate: batchProviderSampleRate)
-        }
     }
 
     @concurrent

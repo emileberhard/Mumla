@@ -72,10 +72,6 @@ final class UnifiedDictationLibrary {
     @ObservationIgnored private lazy var profileWriter = DictationProfileWriter(remote: store) { [weak self] account in
         await self?.profileSaved(account: account)
     }
-    private var captures: [UUID: DictationCaptureWriter] = [:]
-    private var historyResults: [UUID: DictationResultVersion] = [:]
-    private var plans: [UUID: (plan: DictationPlan, account: String?)] = [:]
-    private var adopted: [UUID: URL] = [:]
     private var archivalConsentKnown = UserDefaults.standard.bool(forKey: CloudKitEnvironment.directoryName("dictationArchiveConsent"))
     private(set) var accountSession: DictationAccountSession?
     private var archiveSave: Bool?
@@ -231,7 +227,6 @@ final class UnifiedDictationLibrary {
         guard accountSession != session else { return }
         accountSession = session
         profile = nil
-        historyResults = [:]
         profileState = .unverified
         archiveSave = nil
         creatingProfile = nil
@@ -286,19 +281,12 @@ final class UnifiedDictationLibrary {
         }
     }
 
-    static func capabilities(style: TranscriptStyle) throws -> DictationCapabilities {
-        let model = TranscriptionProviderType.dictation.libraryModelID
+    nonisolated static func capabilities(style: TranscriptStyle) throws -> DictationCapabilities {
+        let model = TranscriptionProviderType.sharedProfileModel.libraryModelID
         return try DictationCapabilities(
             models: [model], fallbackModel: model, supportsCleanup: false,
             modelOptions: [model: ["transcribeStyle": style.rawValue]]
         )
-    }
-
-    nonisolated struct PreparedCapture: Sendable {
-        let id: UUID
-        let plan: DictationPlan
-        let writer: DictationCaptureWriter?
-        let library: UnifiedDictationLibrary
     }
 
     nonisolated static let source = "wisprclone"
@@ -320,20 +308,14 @@ final class UnifiedDictationLibrary {
         }
     }
 
-    func adoptKeyboardCapture(id: UUID, folder: URL) async throws -> URL {
-        if FileManager.default.fileExists(atPath: folder.path) { _ = try await store.adopt(folder: folder) }
-        guard let original = try await store.entry(for: id)?.originalURL else { throw DictationLibraryError.accountUnavailable }
-        adopted[id] = original
-        return original
-    }
-
-    func prepareCapture(context: DictationContext) async throws -> PreparedCapture? {
-        guard let (plan, account) = try await capturePlan(context: context) else { return nil }
-        let writer = plan.archiveEnabled ? try await store.beginCapture(plan: plan) : nil
-        let id = writer?.id ?? UUID()
-        if let writer { captures[id] = writer }
-        plans[id] = (plan, account)
-        return PreparedCapture(id: id, plan: plan, writer: writer, library: self)
+    func adoptCapture(id: UUID, folder: URL) async throws -> URL {
+        if FileManager.default.fileExists(atPath: folder.path) {
+            _ = try await store.adopt(folder: folder)
+            requestPublication()
+        }
+        if let original = try await store.entry(for: id)?.originalURL { return original }
+        guard try await store.ownership(ofCapture: id) != .unknown else { throw DictationLibraryError.noAudio }
+        throw DictationLibraryError.accountUnavailable
     }
 
     private func currentPlan(context: DictationContext) async throws -> DictationPlan {
@@ -346,7 +328,6 @@ final class UnifiedDictationLibrary {
         let ownership = try await store.ownership(ofCapture: id)
         try store.validateAccountSession(session)
         guard ownership != .otherAccount else { throw DictationLibraryError.accountChanged }
-        if let writer = captures[id], FileManager.default.fileExists(atPath: writer.originalURL.path) { return writer.originalURL }
         if ownership != .unknown, let entry = try await store.entry(for: id), let url = entry.originalURL,
            FileManager.default.fileExists(atPath: url.path) {
             try store.validateAccountSession(session)
@@ -428,35 +409,6 @@ final class UnifiedDictationLibrary {
         return try await store.entries().compactMap { entry in
             guard let url = entry.originalURL, let finishedAt = entry.capture.finishedAt else { return nil }
             return VoiceHistoryRecording(url: url, startedAt: entry.capture.startedAt, finishedAt: finishedAt)
-        }
-    }
-
-    func captureID(for originalURL: URL) -> UUID? {
-        captures.first { $0.value.originalURL == originalURL }?.key ?? adopted.first { $0.value == originalURL }?.key
-    }
-
-    func historyResult(for captureID: UUID, text: String) -> DictationResultVersion? {
-        guard let result = historyResults[captureID],
-              result.text.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
-        return result
-    }
-
-    func plan(for id: UUID) async -> DictationPlan? {
-        if let prepared = plans[id] { return prepared.plan }
-        guard let capture = try? await store.capture(id: id) else { return nil }
-        plans[id] = (capture.plan, capture.account?.accountIdentifier)
-        return capture.plan
-    }
-
-    func finish(_ writer: DictationCaptureWriter) async throws {
-        try await work.perform {
-            do {
-                _ = try await writer.finish()
-                requestPublication()
-            } catch DictationLibraryError.noAudio {
-                notice("Dictation ended without audio", metadata: ["capture_id": writer.id.uuidString])
-                throw DictationLibraryError.noAudio
-            }
         }
     }
 
@@ -560,38 +512,20 @@ final class UnifiedDictationLibrary {
                 catch { notice("Dictation library result publication failed", metadata: DiagnosticError(error).metadata) }
             }
         }
-        historyResults[captureID] = result
         return result
     }
 
-    func validateProviderCapture(_ id: UUID) async throws {
-        if let prepared = plans[id], !prepared.plan.archiveEnabled {
-            try Task.checkCancellation()
-            guard let account = prepared.account else { throw DictationLibraryError.accountUnavailable }
-            if let session = store.accountSession(), session.accountIdentifier != account { throw DictationLibraryError.accountChanged }
-            return
-        }
-        switch try await store.ownership(ofCapture: id) {
-        case .current, .awaitingVerification: try await store.validateCapture(id: id)
-        case .held:
-            guard let plan = await plan(for: id), plan.dictionary.isEmpty, plan.languages.isEmpty, !plan.cleanupEnabled else {
-                throw DictationLibraryError.accountUnavailable
-            }
-        case .otherAccount: throw DictationLibraryError.accountChanged
-        case .unknown: throw DictationLibraryError.invalidCapture(id)
-        }
+    func recordTranscript(_ text: String, captureID: UUID, model: String) async throws -> DictationResultVersion {
+        if let recorded = try await store.entry(for: captureID)?.results.last(where: { !$0.text.isEmpty }) { return recorded }
+        guard let plan = try await store.capture(id: captureID)?.plan else { throw DictationLibraryError.invalidCapture(captureID) }
+        return try await recordProviderResult(destination: .producer, captureID: captureID, text: text, model: model, plan: plan, delivery: .selected)
     }
 
-    func recordProviderOutput(_ text: String, captureID: UUID, model: String) async throws {
-        guard let plan = await plan(for: captureID) else { return }
-        if plan.archiveEnabled {
-            try await recordProviderResult(destination: .producer, captureID: captureID, text: text, model: model, plan: plan, delivery: .selected)
-        }
-        try await validateProviderCapture(captureID)
-        try Task.checkCancellation()
+    func hasOriginal(_ id: UUID) async throws -> Bool {
+        try await store.entry(for: id)?.originalURL != nil
     }
 
-    func retranscribe(_ id: UUID, using transcriber: AccessTranscriber) async throws
+    func retranscribe(_ id: UUID, transcribe: @MainActor (URL, DictationRequest) async throws -> DictationEntry.Result) async throws
         -> (result: DictationResultVersion, source: String, unfilteredText: String?)
     {
         guard let session = accountSession else { throw DictationLibraryError.accountUnavailable }
@@ -604,14 +538,12 @@ final class UnifiedDictationLibrary {
         }
         guard let entry = try await entry(for: id) else { throw DictationLibraryError.invalidCapture(id) }
         let plan = profile != nil ? try await currentPlan(context: entry.capture.plan.context) : entry.capture.plan
-        let wav = try await OriginalAudio.providerWAV(from: original(for: id), fileType: .caf)
+        let original = try await original(for: id)
         try store.validateAccountSession(session)
         try Task.checkCancellation()
-        let transcript = try await transcriber.transcribe(wav: wav, languageHints: plan.languages, customVocabulary: plan.dictionary,
-                                                          style: TranscriptStyle(plan: plan, fallback: transcriptStyle()))
+        let transcript = try await transcribe(original, DictationRequest(plan: plan, fallbackStyle: transcriptStyle()))
         let result = try await recordProviderResult(destination: destination, captureID: id, text: transcript.text,
-                                                    model: TranscriptionProviderType.dictation.batchResultModelID, plan: plan,
-                                                    delivery: .retranscription)
+                                                    model: transcript.model, plan: plan, delivery: .retranscription)
         try store.validateAccountSession(session)
         try Task.checkCancellation()
         onCapturesChanged()
@@ -680,10 +612,10 @@ private actor CatalogCollector {
     }
 }
 
-extension DictationProfile {
+nonisolated extension DictationProfile {
     init(languages: [String], dictionary: [String]) {
         self.init(
-            archiveEnabled: true, preferredModel: TranscriptionProviderType.dictation.libraryModelID,
+            archiveEnabled: true, preferredModel: TranscriptionProviderType.sharedProfileModel.libraryModelID,
             languages: languages, dictionary: dictionary, cleanupEnabled: false, outputLanguage: nil, thinkingLevel: "low"
         )
     }
