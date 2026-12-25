@@ -15,7 +15,7 @@ const splitsAtPauseAfterMs = 240_000;
 const splitsAnywhereAfterMs = 265_000;
 const splitSearchBytes = 5 * sampleRate * 2;
 const frameBytes = (sampleRate / 10) * 2;
-const pauseFrames = 3;
+const pauseLengthBytes = 3 * frameBytes;
 const pauseEnergyRatio = 0.05;
 export const keptAudioSeconds = 600;
 export const keptAudioBudgetBytes = 128 * 1024 * 1024;
@@ -61,10 +61,10 @@ function quietestSplit(audio: Buffer) {
 class SpeechPauses {
   private energy = 0;
   private bytes = 0;
-  private quietFrames = 0;
+  private quietBytes = 0;
 
   get isPaused() {
-    return this.quietFrames >= pauseFrames;
+    return this.quietBytes >= pauseLengthBytes;
   }
 
   hear(audio: Buffer) {
@@ -73,7 +73,7 @@ class SpeechPauses {
       this.energy += energy * frame.length;
       this.bytes += frame.length;
       const quiet = energy <= (this.energy / this.bytes) * pauseEnergyRatio;
-      this.quietFrames = quiet ? this.quietFrames + 1 : 0;
+      this.quietBytes = quiet ? this.quietBytes + frame.length : 0;
     }
   }
 }

@@ -63,7 +63,6 @@ final class UnfinishedDictations {
     private let passing = DictationLibraryWork(background: AppDictationBackgroundExecution(), onExpiration: {})
     private let sleep: @MainActor (Duration) async throws -> Void
     private(set) lazy var retries = TranscriptionRetries(sleep: sleep) { [weak self] in await self?.pass() ?? false }
-    private var live: [UUID: LiveDictation] = [:]
     private var busy: Set<UUID> = []
     private var reported: Set<UUID> = []
     private var triggers: [Task<Void, Never>] = []
@@ -99,7 +98,7 @@ final class UnfinishedDictations {
             Task { [weak self, dataStore] in
                 for await owner in Observations({ dataStore.partitionOwner }) {
                     guard let self else { return }
-                    if let owner { accountConfirmed(owner) }
+                    if owner != nil { retries.retryNow() }
                 }
             },
             Task { [weak self, access] in
@@ -139,21 +138,22 @@ final class UnfinishedDictations {
         await retries.retryAndWait()
     }
 
-    func begin(id: UUID = UUID(), dictation makeDictation: @MainActor (DictationRequest, OnlyMyVoice?) -> GrantedDictation) async throws -> LiveDictation {
+    func begin(id: UUID = UUID(), dictation makeDictation: @MainActor (DictationRequest, Task<OnlyMyVoice?, Never>) -> GrantedDictation) async throws -> LiveDictation {
         let partition = dataStore.partitionID
         let owner = dataStore.partitionOwner
-        async let voice = voice()
+        let profile = Task { await self.voice() }
         let planned = await plannedCapture()
-        let resolvedVoice = await voice
+        let sessionOwner = owner == nil && dataStore.library != nil ? await access.sessionOwner : nil
         guard owner == nil || dataStore.partitionID == partition else { throw CancellationError() }
         let settings = settings()
         let request = planned.map { DictationRequest(plan: $0.plan, fallbackStyle: settings.style) } ?? settings
         let plan = try planned?.plan ?? .local(languages: settings.languages, dictionary: settings.vocabulary, style: settings.style)
         let entry = DictationEntry(
             id: id, startedAt: .now, archive: planned?.plan.archiveEnabled == true ? .library : .local,
-            owner: dataStore.partitionOwner ?? planned?.account.map(AccountPartition.name(ownerID:)), state: .writing, lease: .current(launch: launch)
+            owner: dataStore.partitionOwner ?? planned?.account.map(AccountPartition.name(ownerID:)) ?? sessionOwner,
+            state: .writing, lease: .current(launch: launch), uncertainDispatches: 1
         )
-        save(entry, in: app)
+        try app.inbox.save(entry)
         let original: OriginalAudioWriter
         do {
             original = try OriginalAudioWriter(DictationCaptureWriter.detached(
@@ -164,8 +164,7 @@ final class UnfinishedDictations {
             remove(entry, in: app)
             throw error
         }
-        let dictation = LiveDictation(entry: entry, original: original, dictation: makeDictation(request, resolvedVoice), request: request)
-        live[id] = dictation
+        let dictation = LiveDictation(entry: entry, original: original, dictation: makeDictation(request, profile), request: request)
         dictation.beat = Task { [weak self, weak dictation] in
             while true {
                 do { try await Task.sleep(for: Self.beatInterval) } catch { return }
@@ -184,12 +183,15 @@ final class UnfinishedDictations {
         dictation.entry.durationMilliseconds = Int(duration / .milliseconds(1))
         let isShort = duration < Self.shortestDictation
         let sealing = dictation.seal()
-        let outcome = await dictation.dictation.finish {
+        let outcome = await dictation.dictation.finish { sent in
             guard !isShort else { throw DictationLibraryError.noAudio }
-            return try await sealing.value
+            let url = try await sealing.value
+            guard !dictation.isClosed else { throw CancellationError() }
+            try dictation.entry.reserveSend(after: sent, in: self.app.inbox)
+            return url
         }
         guard !dictation.isClosed else { return nil }
-        apply(outcome, to: &dictation.entry)
+        dictation.entry.apply(outcome)
         if isShort, dictation.entry.result == nil { dictation.entry.disposition = .complete }
         save(dictation.entry, in: app)
         close(dictation)
@@ -215,7 +217,7 @@ final class UnfinishedDictations {
         if let source = sources.first(where: { $0.inbox.entry(id) != nil }), busy.insert(id).inserted {
             defer { busy.remove(id) }
             guard var entry = source.inbox.entry(id) else { return }
-            switch await settle(&entry, in: source) {
+            switch await settle(entry, in: source) {
             case .done: return
             case .later: throw DictationLibraryError.accountUnavailable
             case .needsText:
@@ -229,18 +231,10 @@ final class UnfinishedDictations {
         try await dataStore.retranscribe(id, request: settings()) { [access, voice] original, request in
             let outcome = await GrantedDictation.transcribe(original: original, request: request, grants: access, voice: await voice())
             if let failure = outcome.failure { throw failure }
-            guard let result = Self.spoken(outcome) else { throw AudioArchiveError.noSpeech }
+            guard let result = outcome.spoken else { throw AudioArchiveError.noSpeech }
             return result
         }
         onRecorded()
-    }
-
-    private func accountConfirmed(_ owner: String) {
-        for dictation in live.values where dictation.entry.owner == nil && !dictation.isClosed {
-            dictation.entry.owner = owner
-            save(dictation.entry, in: app)
-        }
-        retries.retryNow()
     }
 
     private func plannedCapture() async -> (plan: DictationPlan, account: String?)? {
@@ -266,13 +260,14 @@ final class UnfinishedDictations {
         Task {
             defer { work.end() }
             do { _ = try await dictation.seal().value } catch DictationLibraryError.noAudio {} catch {
+                if error is IncompleteLibraryCapture, dictation.entry.disposition != .canceled, dictation.entry.result == nil {
+                    dictation.entry.disposition = .incomplete
+                }
                 report("Original audio could not be sealed", error: error, entry: dictation.entry)
             }
             dictation.entry.state = .ready
             save(dictation.entry, in: app)
-            var entry = dictation.entry
-            let settlement = await settle(&entry, in: app)
-            live[dictation.id] = nil
+            let settlement = await settle(dictation.entry, in: app)
             busy.remove(dictation.id)
             if settlement != .done { retries.retryLater() }
         }
@@ -289,7 +284,7 @@ final class UnfinishedDictations {
             return !waiting.isEmpty
         }
         var stillWaiting = false
-        for (source, found) in waiting.sorted(by: { $0.entry.startedAt > $1.entry.startedAt }) where found.owner == nil || found.owner == owner {
+        for (source, found) in waiting.sorted(by: { $0.entry.startedAt > $1.entry.startedAt }) where found.owner == owner {
             guard DictationInbox.isAdoptable(found, launch: launch, after: source.abandonedAfter) else {
                 stillWaiting = true
                 continue
@@ -297,7 +292,7 @@ final class UnfinishedDictations {
             guard busy.insert(found.id).inserted else { continue }
             defer { busy.remove(found.id) }
             guard var entry = source.inbox.entry(found.id) else { continue }
-            switch await settle(&entry, in: source) {
+            switch await settle(entry, in: source) {
             case .done: continue
             case .later: stillWaiting = true
             case .needsText:
@@ -317,13 +312,8 @@ final class UnfinishedDictations {
         return stillWaiting
     }
 
-    private func settle(_ entry: inout DictationEntry, in source: DictationInboxSource) async -> Settlement {
-        guard dataStore.canSettleDictations else { return .later }
-        if entry.owner == nil, let owner = dataStore.partitionOwner {
-            entry.owner = owner
-            save(entry, in: source)
-        }
-        guard entry.owner == dataStore.partitionOwner else { return .later }
+    private func settle(_ entry: DictationEntry, in source: DictationInboxSource) async -> Settlement {
+        guard dataStore.canSettleDictations, entry.owner == dataStore.partitionOwner else { return .later }
         do {
             do { try await importAudio(of: entry, from: source) } catch DictationLibraryError.noAudio {
                 if let result = entry.result {
@@ -343,9 +333,9 @@ final class UnfinishedDictations {
                 } else {
                     dataStore.hideRecording(entry.id)
                 }
-            case .canceled: break
+            case .canceled, .incomplete: break
             case .neverDispatched, .uncertainDispatch, nil:
-                guard !dataStore.needsTranscript(entry.id) else { return .needsText }
+                guard try !dataStore.needsTranscript(entry.id) else { return .needsText }
             }
             remove(entry, in: source)
             return .done
@@ -359,7 +349,7 @@ final class UnfinishedDictations {
         let folder = source.inbox.captureFolder(entry.id)
         if FileManager.default.fileExists(atPath: folder.appending(path: "capture.json").path) {
             try await Self.seal(folder)
-        } else if entry.archive == .local, !dataStore.hasRecording(entry.id) {
+        } else if entry.archive == .local, try !dataStore.hasRecording(entry.id) {
             throw DictationLibraryError.noAudio
         }
         try await dataStore.importCapture(entry, folder: folder, source: source.name)
@@ -379,24 +369,24 @@ final class UnfinishedDictations {
         }
         let request = await currentRequest()
         let voice = await voice()
+        guard entry.owner == dataStore.partitionOwner else { return DictationLibraryError.accountChanged }
         let unsent = entry
-        let sent = Self.uncertainDispatches(of: entry)
-        entry.uncertainDispatches = sent + 1
-        entry.lastSentAt = .now
-        save(entry, in: source)
-        let outcome = await GrantedDictation.transcribe(original: original, request: request, grants: access, voice: voice)
-        entry = unsent
-        guard outcome.disposition != .canceled else {
-            save(entry, in: source)
-            return CancellationError()
+        let sent = entry.sends
+        do { try entry.reserveSend(after: sent, in: source.inbox) } catch {
+            report("Resend could not be saved", error: error, entry: entry)
+            return error
         }
-        apply(outcome, to: &entry)
+        let outcome = await GrantedDictation.transcribe(original: original, request: request, grants: access, voice: voice)
+        guard outcome.disposition != .canceled else { return CancellationError() }
+        entry = unsent
+        entry.apply(outcome)
+        if outcome.uncertainDispatches == 0 { entry.lastSentAt = unsent.lastSentAt }
         entry.uncertainDispatches = sent + outcome.uncertainDispatches
         save(entry, in: source)
         guard let failure = outcome.failure else {
             access.refreshInBackground()
             note("Saved dictation transcribed", entry: entry)
-            if await settle(&entry, in: source) != .done { retries.retryLater() }
+            if await settle(entry, in: source) != .done { retries.retryLater() }
             return nil
         }
         report("Saved dictation was not transcribed", error: failure, entry: entry)
@@ -416,27 +406,13 @@ final class UnfinishedDictations {
         }
     }
 
-    private static func uncertainDispatches(of entry: DictationEntry) -> Int {
-        entry.uncertainDispatches ?? (entry.disposition == .uncertainDispatch ? 1 : 0)
-    }
-
     private static func maySendAgain(_ entry: DictationEntry) -> Bool {
-        uncertainDispatches(of: entry) < maximumUncertainDispatches
+        entry.sends < maximumUncertainDispatches
     }
 
     private static func isBeforeLastSend(_ entry: DictationEntry) -> Bool {
-        guard uncertainDispatches(of: entry) == maximumUncertainDispatches - 1, let sentAt = entry.lastSentAt else { return false }
+        guard entry.sends == maximumUncertainDispatches - 1, let sentAt = entry.lastSentAt else { return false }
         return (0..<pauseBeforeLastSend).contains(Date.now.timeIntervalSince(sentAt))
-    }
-
-    private static func spoken(_ outcome: DictationOutcome) -> DictationEntry.Result? {
-        guard let transcript = outcome.transcript, TranscriptSoundEvents.containsSpeech(transcript.text) else { return nil }
-        return DictationEntry.Result(text: transcript.text, unfilteredText: transcript.unfilteredText, model: outcome.model)
-    }
-
-    private func apply(_ outcome: DictationOutcome, to entry: inout DictationEntry) {
-        entry.apply(outcome)
-        entry.result = Self.spoken(outcome)
     }
 
     private func save(_ entry: DictationEntry, in source: DictationInboxSource) {
@@ -451,7 +427,7 @@ final class UnfinishedDictations {
     private static func metadata(_ entry: DictationEntry?) -> [String: String] {
         guard let entry else { return [:] }
         return ["recording_id": entry.id.uuidString, "disposition": entry.disposition?.rawValue ?? "none", "archive": entry.archive.rawValue,
-                "uncertain_dispatches": String(uncertainDispatches(of: entry))]
+                "uncertain_dispatches": String(entry.sends)]
     }
 
     private func note(_ message: StaticString, entry: DictationEntry) {

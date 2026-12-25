@@ -24,7 +24,8 @@ speech model. The apps contain no provider credentials.
 
 - **Mac.** A menu bar app. Hold the Globe or Fn key to talk, or press it once
   to start and again to stop. Mumla puts the transcript on the clipboard and
-  pastes it, and can press Return for you. A setup wizard walks through the
+  pastes it, and can press Return if the same app is still in front.
+  A setup wizard walks through the
   Microphone, Input Monitoring and Accessibility permissions.
 - **iPhone.** After setup, the keyboard records through the built-in
   microphone, sends the audio to Mumla's transcription service and inserts

@@ -17,6 +17,7 @@ final class KeyboardBridgeClient {
         var recordingStartDate: Date?
         var recordingDeadline: Date?
         var level: Double
+        var isOpening = false
     }
 
     private(set) var phase: DictationPhase = .idle

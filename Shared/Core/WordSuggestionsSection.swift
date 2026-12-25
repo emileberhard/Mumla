@@ -25,7 +25,7 @@ struct WordSuggestionsSection: View {
     @State private var lastRefused: WordSuggestion?
 
     var body: some View {
-        if !suggestions.isEmpty {
+        if !suggestions.isEmpty || lastRefused != nil {
             Section {
                 ForEach(suggestions) { suggestion in
                     WordSuggestionRow(suggestion: suggestion) {

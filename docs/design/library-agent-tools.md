@@ -43,7 +43,7 @@ A producer finds words the transcriber mishears and hands them over; the user an
 
 It answers `kept`, `known` (already in the dictionary) and `refused` terms, and stores only the kept ones. A malformed or oversized file changes nothing. An empty array withdraws every suggestion. `suggestions` lists what is `pending` and every `refused` term, including words deleted from the dictionary, so a producer can avoid them.
 
-The set is versioned JSON under one iCloud key-value key, which only `suggest` writes; apps ignore a version they do not know. What is shown is derived: a suggestion whose normalized term has no dictionary entry, live or tombstone. Yes adds the word. No saves a tombstone with its outbox row, so the answer syncs through the existing `VocabularyEntry` records and the word is never suggested again, while adding it by hand revives it. There is no separate list of dismissed words to sync or merge.
+Only `suggest` writes the versioned JSON under the account’s iCloud key-value key. Apps ignore unscoped lists and unknown versions. Only terms without a live dictionary entry or tombstone appear. Yes adds the word. No syncs a tombstone through `VocabularyEntry`. Undo or adding the word by hand revives it.
 
 ## History integration
 

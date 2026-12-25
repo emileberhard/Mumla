@@ -119,11 +119,8 @@ struct KeyboardRecoveryTests {
         defer { fixture.cleanUp() }
         let inbox = DictationInbox(root: fixture.root)
         let record = try Self.record(in: inbox)
-        let (sealed, seal) = AsyncStream.makeStream(of: Bool.self)
-        let sealing = Task {
-            for await hasAudio in sealed { return hasAudio }
-            return false
-        }
+        let (sealed, seal) = AsyncStream.makeStream(of: Void.self)
+        let sealing = Task<Void, any Error> { for await _ in sealed {} }
         var atDelivery: DictationEntry?
 
         let completion = Task {
@@ -136,7 +133,7 @@ struct KeyboardRecoveryTests {
         #expect(atDelivery?.state == .writing)
         #expect(atDelivery?.result?.text == "Synthetic dictation.")
 
-        seal.yield(true)
+        seal.finish()
         await completion.value
         #expect(inbox.entries().first?.state == .ready)
     }
@@ -147,7 +144,7 @@ struct KeyboardRecoveryTests {
         let inbox = DictationInbox(root: fixture.root)
         let record = try Self.record(in: inbox)
 
-        await record.complete(with: Self.outcome(nil), duration: .zero, sealing: Task { false }) { _ in Issue.record("Nothing was said") }
+        await record.complete(with: Self.outcome(nil), duration: .zero, sealing: Task { throw DictationLibraryError.noAudio }) { _ in Issue.record("Nothing was said") }
         record.beat()
 
         #expect(inbox.entries().isEmpty)
@@ -160,7 +157,7 @@ struct KeyboardRecoveryTests {
         let record = try Self.record(in: inbox)
 
         record.cancel()
-        await record.complete(with: Self.outcome("Synthetic dictation."), duration: .seconds(2), sealing: Task { true }) { _ in
+        await record.complete(with: Self.outcome("Synthetic dictation."), duration: .seconds(2), sealing: Task {}) { _ in
             Issue.record("The dictation was canceled")
         }
 
@@ -175,7 +172,7 @@ struct KeyboardRecoveryTests {
         defer { fixture.cleanUp() }
         let inbox = DictationInbox(root: fixture.root)
         let record = try Self.record(in: inbox)
-        await record.complete(with: Self.outcome("Synthetic dictation."), duration: .seconds(2), sealing: Task { true }) { _ in }
+        await record.complete(with: Self.outcome("Synthetic dictation."), duration: .seconds(2), sealing: Task {}) { _ in }
 
         record.cancel()
 

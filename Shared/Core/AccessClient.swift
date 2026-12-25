@@ -92,6 +92,11 @@ actor AccessClient {
         return response.allowance.value
     }
 
+    var sessionOwner: String? {
+        guard accountVerified, let session = try? loadedSession(), session.expiresAt > .now else { return nil }
+        return session.account
+    }
+
     func accountToken() async throws -> UUID {
         try await currentSession(verifyingAccount: true).subject
     }

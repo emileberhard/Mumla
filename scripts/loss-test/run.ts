@@ -375,7 +375,8 @@ function judge(
   if (!history) return { passed: false, finding: "the app did not answer" };
   const count = `${history.length || "no"} transcript${history.length === 1 ? "" : "s"}`;
   if (history.length !== transcripts) return { passed: false, finding: count };
-  if (!end.recordings) return { passed: false, finding: "no recording" };
+  if (end.recordings !== Math.max(1, transcripts))
+    return { passed: false, finding: `${end.recordings ?? 0} recordings` };
   if (timesPasted > transcripts || (pasted ?? timesPasted) !== timesPasted)
     return { passed: false, finding: `pasted ${timesPasted} times` };
   const needed = spokenUntilKill ? spokenUntilKill - 1 : spoken.length;

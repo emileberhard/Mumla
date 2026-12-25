@@ -1,4 +1,5 @@
 import Foundation
+import SpeechKit
 
 nonisolated struct DictationEntry: Codable, Equatable, Sendable {
     enum Archive: String, Codable, Sendable {
@@ -20,7 +21,7 @@ nonisolated struct DictationEntry: Codable, Equatable, Sendable {
     let id: UUID
     let startedAt: Date
     let archive: Archive
-    var owner: String?
+    let owner: String?
     var state: State
     var lease: CaptureLease
     var durationMilliseconds: Int?
@@ -29,10 +30,27 @@ nonisolated struct DictationEntry: Codable, Equatable, Sendable {
     var uncertainDispatches: Int?
     var lastSentAt: Date?
 
+    var sends: Int { uncertainDispatches ?? (disposition == .uncertainDispatch ? 1 : 0) }
+
+    mutating func reserveSend(after sent: Int, in inbox: DictationInbox) throws {
+        guard disposition != .canceled else { throw CancellationError() }
+        uncertainDispatches = sent + 1
+        lastSentAt = .now
+        try inbox.save(self)
+    }
+
     mutating func apply(_ outcome: DictationOutcome) {
         disposition = outcome.disposition
         uncertainDispatches = outcome.uncertainDispatches
-        if outcome.uncertainDispatches > 0 { lastSentAt = .now }
+        lastSentAt = outcome.uncertainDispatches > 0 ? .now : nil
+        result = outcome.spoken
+    }
+}
+
+nonisolated extension DictationOutcome {
+    var spoken: DictationEntry.Result? {
+        guard let transcript, TranscriptSoundEvents.containsSpeech(transcript.text) else { return nil }
+        return .init(text: transcript.text, unfilteredText: transcript.unfilteredText, model: model)
     }
 }
 
@@ -47,23 +65,35 @@ nonisolated struct DictationInbox: Sendable {
     }
 
     func entryURL(_ id: UUID) -> URL {
-        root.appending(path: "\(id.uuidString).attempt.json")
+        let path = root.appending(path: "\(id.uuidString).attempt.json")
+        let canceled = path.appendingPathExtension("canceled")
+        return FileManager.default.fileExists(atPath: canceled.path) ? canceled : path
     }
 
     func save(_ entry: DictationEntry) throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try JSONEncoder().encode(entry).write(to: entryURL(entry.id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        let url = entryURL(entry.id)
+        do {
+            try JSONEncoder().encode(entry).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            if entry.disposition == .canceled, url.pathExtension != "canceled" {
+                try FileManager.default.moveItem(at: url, to: url.appendingPathExtension("canceled"))
+            }
+            throw error
+        }
     }
 
     func entry(_ id: UUID) -> DictationEntry? {
-        try? JSONDecoder().decode(DictationEntry.self, from: Data(contentsOf: entryURL(id)))
+        let url = entryURL(id)
+        guard var entry = try? JSONDecoder().decode(DictationEntry.self, from: Data(contentsOf: url)) else { return nil }
+        if url.pathExtension == "canceled" { entry.disposition = .canceled }
+        return entry
     }
 
     func entries() -> [DictationEntry] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        return names.filter { $0.hasSuffix(".attempt.json") }.compactMap { name in
-            try? JSONDecoder().decode(DictationEntry.self, from: Data(contentsOf: root.appending(path: name)))
-        }
+        return names.filter { $0.hasSuffix(".attempt.json") || $0.hasSuffix(".attempt.json.canceled") }
+            .compactMap { UUID(uuidString: String($0.prefix { $0 != "." })) }.compactMap(entry)
     }
 
     func remove(_ id: UUID) throws {

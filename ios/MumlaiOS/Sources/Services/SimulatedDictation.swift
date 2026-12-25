@@ -14,7 +14,7 @@ enum SimulatedDictation {
                           grant: Task<AccessGrant, any Error>) -> GrantedDictation? {
 #if DEBUG && targetEnvironment(simulator)
         guard let transcript else { return nil }
-        return GrantedDictation(id: id, request: request, grants: grants, voice: nil, grant: grant, session: nil,
+        return GrantedDictation(id: id, request: request, grants: grants, grant: grant, session: nil,
                                 realtime: RealtimeDictation(session: SimulatedRealtimeTranscriptionSession(transcript: transcript)))
 #else
         nil

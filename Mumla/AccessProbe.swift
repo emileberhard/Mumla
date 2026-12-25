@@ -246,7 +246,7 @@ enum AccessProbe {
                                      other: String) async throws -> Voices {
         let grant = Task { try await access.grant(maximumAudioSeconds: AccessGrant.maximumAudioSeconds) }
         let session = GrantedRealtimeTranscriptionSession(grant: grant, languageHints: languages, customVocabulary: vocabulary, style: .clean,
-                                                          voice: voice, onAudioLimitReached: {})
+                                                          voice: Task { voice }, onAudioLimitReached: {})
         let dictation = RealtimeDictation(session: session)
         let bytesPerSecond = dictation.sampleRate * 2
         let started = ContinuousClock.now
@@ -272,7 +272,7 @@ enum AccessProbe {
             dictation.append(speech.subdata(in: offset..<end))
         }
         let stopped = ContinuousClock.now
-        let outcome = await dictation.finish { original }
+        let outcome = await dictation.finish { _ in original }
         guard outcome.disposition == .complete else { throw outcome.failure ?? AccessFailure.serviceUnavailable }
         let text = outcome.text ?? ""
         let streamed = Double(speech.count) / Double(bytesPerSecond)

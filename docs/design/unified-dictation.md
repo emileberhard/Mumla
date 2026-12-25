@@ -25,12 +25,10 @@ CloudKit entitlements do not provide server-enforced per-app append-only
 access; the narrow publisher API is an application boundary.
 
 Account changes invalidate leases and isolate cached state and pending writes.
-SpeechKit assigns ownerless captures to the confirmed account on its own; a
-capture expected for another account waits for that account and is never
-adopted. Older local Mumla history has no proven owner, so
-it stays separate until it is inspected and explicitly reconciled; it is never
-assigned to the current account or included in that account's backup
-implicitly.
+Mumla binds each attempt to its partition, plan or active access session
+at capture time. Unowned attempts stay in the local inbox for explicit
+reconciliation. A later sign-in cannot claim them. Older local history
+also stays separate until inspected and explicitly reconciled.
 
 Producer storage is capped at 512 MiB. Each publication pass releases the
 oldest fully uploaded originals whose capture and chunks still exist in CloudKit
@@ -112,18 +110,15 @@ recoverable throughout sealing.
 `UnfinishedDictations` owns every dictation from start to History on both apps,
 with the library on or off. The order is what makes it safe:
 
-1. An entry in the partition root's `DictationInbox` (or the keyboard's) names
-   the dictation, its owner and its launch before the microphone starts.
-2. Audio goes to a detached `DictationCaptureWriter` journal beside it.
-3. At the stop, the stream's answer is saved in the entry before the text is
-   pasted. A failed stream resends the recording at once, with the stream's own
-   grant if no stream ever opened.
-4. The recording is saved (adopted by the library, or by the audio archive),
-   then the text, and only then does the entry go away.
+1. Save the ID, owner, launch and first send in `DictationInbox` before input.
+2. Journal audio with a detached `DictationCaptureWriter`.
+3. Persist the answer before pasting. A failed stream reserves its retry
+   before resending a complete original, reusing an unopened grant.
+4. Save the recording and any text to persistent history. Read failures
+   and a memory-only store leave the entry pending.
 
-A kill at any point therefore leaves an entry whose next step is known. An entry
-waits while its owner is unconfirmed or another account is active, while a live
-process holds its lease, or while the month's minutes are spent. Launch, a
+Recovery waits for a matching owner, an expired capture lease and available
+minutes. Launch, a
 confirmed account, new minutes, a regained network, wake and activation start a
 pass at once; otherwise `TranscriptionRetries` follows `DictationRetrySchedule`
 and then every ten minutes, and on iOS the background refresh task runs one pass.
@@ -133,7 +128,8 @@ counts each send before it leaves, takes the count back when the service never
 dispatched it, and stops at three. The recording then keeps its Transcribe Again
 button, as does one the service cannot take. The third send waits until ten
 minutes after the second, so one bad connection cannot use them all; Transcribe
-Again never waits. A cancel keeps the recording and ends the entry. A tap
+Again never waits. Cancellation keeps the recording. If replacing the entry
+fails, renaming it with a `.canceled` suffix records that decision. A tap
 shorter than half a second without text leaves no row. Text that arrives after a
 minute, with another app in front (Mac) or in another document (keyboard), goes
 to Transcripts without being pasted.

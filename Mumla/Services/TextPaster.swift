@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 enum TextPaster {
-    static func paste(_ text: String, autoSend: Bool) {
+    static func paste(_ text: String, autoSend: Bool, target: pid_t) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
@@ -29,6 +29,7 @@ enum TextPaster {
         if autoSend {
             Task {
                 try? await Task.sleep(for: .milliseconds(500))
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target else { return }
                 pressEnter()
             }
         }

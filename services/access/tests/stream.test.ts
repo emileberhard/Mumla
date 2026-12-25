@@ -478,10 +478,10 @@ test("a burst faster than the provider reads is paused, not dropped or timed out
 test("a dictation past four minutes continues in a new provider request at a pause", async () => {
   const second = Promise.withResolvers<void>();
   const before = pcm(120 * 16_000, 3000);
-  const pause = pcm(8000, 20);
+  const pause = Array.from({ length: 15 }, () => pcm(320, 20));
   const after = pcm(16_000, 2500);
   const { messages, parts, used } = await longDictation(
-    { ageMs: 240_000, before, after: [pcm(1600, 3000), pause, after] },
+    { ageMs: 240_000, before, after: [pcm(1600, 3000), ...pause, after] },
     async (index) => {
       if (index === 1) second.resolve();
       await second.promise;
@@ -494,12 +494,12 @@ test("a dictation past four minutes continues in a new provider request at a pau
     { type: "result", text: "First. Second.", id: expect.any(String) },
   ]);
   expect(parts.map((part) => part.length)).toEqual([
-    before.length + 3200 + pause.length,
+    before.length + 3200 + Buffer.concat(pause).length,
     after.length,
   ]);
   expect(
     Buffer.concat(parts).equals(
-      Buffer.concat([before, pcm(1600, 3000), pause, after]),
+      Buffer.concat([before, pcm(1600, 3000), ...pause, after]),
     ),
   ).toBe(true);
   expect(used).toMatchObject({ used_seconds: 122, in_flight_seconds: 0 });

@@ -77,7 +77,7 @@ enum LossTest {
                 return made
             },
             pasteTarget: { desk.frontmost },
-            deliver: { text, _ in report(Line(state: "text", text: text)) }
+            deliver: { text, _, _ in report(Line(state: "text", text: text)) }
         )
 
         let settledBy = ContinuousClock.now + .seconds(3)
@@ -132,7 +132,10 @@ enum LossTest {
     private static func contents(of store: MumlaDataStore) -> (history: [String], recordings: Int) {
         let context = ModelContext(store.container)
         let history = (try? context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden }))) ?? []
-        return (history.map(\.text), (try? context.fetchCount(FetchDescriptor<AudioRecording>())) ?? 0)
+        let recordings = (try? context.fetch(FetchDescriptor<AudioRecording>())) ?? []
+        let ids = Set(recordings.map(\.id))
+        let answered = Set(history.compactMap(\.audioRecordingID)).intersection(ids)
+        return (history.map(\.text), history.isEmpty ? ids.count : answered.count)
     }
 }
 
@@ -215,7 +218,7 @@ private nonisolated struct SyntheticICloud: AccessIdentity, LibraryCloud {
     }
 
     func accountStatus() async throws -> CKAccountStatus { status }
-    func accountID() async throws -> String { try reachable("synthetic-account") }
+    func accountID() async throws -> String { try reachable(AccountPartition.name(ownerID: "synthetic-account")) }
     func webAuthToken() async throws -> String { try reachable("synthetic-proof") }
 
     func accountIdentifier() async throws -> String? { try reachable(status == .available ? "synthetic-account" : nil) }

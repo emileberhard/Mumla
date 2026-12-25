@@ -74,9 +74,9 @@ that label, and anything else fails closed to the app. The hold then takes a
 non-mixable playback session so other audio pauses, and releases it with
 `notifyOthersOnDeactivation`. Each page open has a generation: audio that
 arrives while opening is buffered and kept only for the generation that
-opened, and an input-device change or ended track stops the recording. Stop
-or cancel while opening abandons the open; cancel while finishing stops the
-stream and any resend and marks the entry canceled, so the app never sends it.
+opened. Verified input goes straight to the journal while Only Mine loads.
+Stop flushes the opening audio. Cancel abandons the open or cancels pending
+delivery and resends. A device change or ended track stops recording.
 After 60 seconds of finishing the keyboard is free again and late text goes to
 Transcripts only.
 
@@ -85,20 +85,16 @@ Transcripts only.
 `<id>.attempt.json`, and streams 16 kHz PCM to `GrantedDictation`. The attempt
 record holds its partition owner, state (`writing`, `ready`), a lease of boot
 session, launch ID and uptime beat that continues through finishing, the
-disposition and the result. Only a spent allowance stops the recording. After any other
-failed grant, a rejected session included, it goes on and the app transcribes
-it.
+disposition and the result. A spent allowance stops recording. Other grant
+failures allow recording up to the same 30-minute limit, even offline.
 
 ## Shared dictation core
 
 `Shared/Dictation` holds what the keyboard shares with both apps: access wire
 types, `AccessStream`, the keychain store, original-audio decoding and
-`GrantedDictation`. `GrantedDictation` runs realtime first and falls back to a
-chunked batch upload decoded from the sealed original, never from a buffer in
-memory. Its outcome is `complete`, `canceled`, `neverDispatched` or
-`uncertainDispatch`, with the number of sends that may have been answered. A
-failed stream goes to the batch upload once; only an undispatched upload repeats
-at once.
+`GrantedDictation`. A failed stream falls back to a chunked batch upload
+from the sealed original. Only an undispatched upload repeats at once.
+Incomplete audio stays available for manual recovery.
 
 On iOS the access session lives in keychain service
 `emileberhard.WisprClone.access.shared` in access group

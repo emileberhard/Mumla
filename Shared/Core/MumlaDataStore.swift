@@ -258,7 +258,7 @@ final class MumlaDataStore {
 
     private func executeAgentRequest(_ request: LibraryAgentRequest) async throws -> Data {
         await accountTask?.value
-        guard container.configurations.allSatisfy({ !$0.isStoredInMemoryOnly }) else { throw LibraryAgentError.unavailable }
+        guard hasPersistentHistory else { throw LibraryAgentError.unavailable }
         guard let library, let session = library.accountSession else { throw LibraryAgentError.unavailable }
         try library.store.validateAccountSession(session)
         guard let lease = accountLease, lease.isActive, lease.ownerID == session.accountIdentifier,
@@ -408,6 +408,7 @@ final class MumlaDataStore {
             NotificationCenter.default.post(name: .mumlaAccountInvalidated, object: nil)
         }
         confirmedAccountID = ownerID
+        wordSuggestions.owner = partitionOwner
         cloudDeletionNeedsDecision = false
         cloudSync = nil
         let directory = AccountPartition.directory(root: rootDirectory, ownerID: ownerID)
@@ -672,7 +673,8 @@ final class MumlaDataStore {
         DictationInbox(root: rootDirectory.appending(path: "DictationInbox", directoryHint: .isDirectory))
     }
 
-    var canSettleDictations: Bool { !accountPartitioningEnabled || partitionOwner != nil }
+    private var hasPersistentHistory: Bool { container.configurations.allSatisfy { !$0.isStoredInMemoryOnly } }
+    var canSettleDictations: Bool { hasPersistentHistory && (!accountPartitioningEnabled || partitionOwner != nil) }
 
     func retranscribe(_ id: UUID, request: DictationRequest, transcribe: @MainActor (URL, DictationRequest) async throws -> DictationEntry.Result) async throws {
         let partition = partitionID
@@ -876,7 +878,7 @@ final class MumlaDataStore {
 
     func importCapture(_ entry: DictationEntry, folder: URL, source: String) async throws {
         guard entry.owner == partitionOwner else { throw DictationLibraryError.accountChanged }
-        guard !hasRecording(entry.id) else { return }
+        guard try !hasRecording(entry.id) else { return }
         let partition = partitionID
         switch entry.archive {
         case .library:
@@ -895,7 +897,7 @@ final class MumlaDataStore {
     }
 
     func recordTranscript(_ transcript: DictationEntry.Result, for entry: DictationEntry) async throws {
-        guard needsTranscript(entry.id) else { return }
+        guard try needsTranscript(entry.id) else { return }
         guard entry.archive == .library else {
             guard record(text: transcript.text, audioRecordingID: entry.id, unfilteredText: transcript.unfilteredText, createdAt: entry.startedAt) != nil else {
                 throw AudioArchiveError.transcriptNotSaved
@@ -908,19 +910,15 @@ final class MumlaDataStore {
                                                       unfilteredText: transcript.unfilteredText, lease: lease)
     }
 
-    func hasRecording(_ id: UUID) -> Bool {
-        (try? Self.recording(id, in: context)) != nil
+    func hasRecording(_ id: UUID) throws -> Bool {
+        try Self.recording(id, in: context) != nil
     }
 
-    func needsTranscript(_ id: UUID) -> Bool {
+    func needsTranscript(_ id: UUID) throws -> Bool {
+        guard let recording = try Self.recording(id, in: context) else { throw AudioArchiveError.invalidRecording }
+        guard !recording.isHidden else { return false }
         let recordingID: UUID? = id
-        do {
-            guard let recording = try Self.recording(id, in: context), !recording.isHidden else { return false }
-            return try context.fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.audioRecordingID == recordingID })) == 0
-        } catch {
-            onPersistenceError?(error)
-            return false
-        }
+        return try context.fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.audioRecordingID == recordingID })) == 0
     }
 
     func hideRecording(_ id: UUID) {

@@ -171,7 +171,7 @@ final class FlowCoordinator {
     let dataStore: MumlaDataStore
     private let makeMicrophone: MakeDictationMicrophone
     private let pasteTarget: @MainActor () -> pid_t?
-    private let deliver: @MainActor (_ text: String, _ autoSend: Bool) -> Void
+    private let deliver: @MainActor (_ text: String, _ autoSend: Bool, _ target: pid_t) -> Void
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     private let keyboardMonitor = KeyboardMonitor()
 
@@ -199,7 +199,7 @@ final class FlowCoordinator {
     @ObservationIgnored private var messageDismissTask: Task<Void, Never>?
 
     init(access: MumlaAccess, dataStore: MumlaDataStore, makeMicrophone: @escaping MakeDictationMicrophone,
-         pasteTarget: @escaping @MainActor () -> pid_t?, deliver: @escaping @MainActor (_ text: String, _ autoSend: Bool) -> Void) {
+         pasteTarget: @escaping @MainActor () -> pid_t?, deliver: @escaping @MainActor (_ text: String, _ autoSend: Bool, _ target: pid_t) -> Void) {
         self.access = access
         self.dataStore = dataStore
         self.makeMicrophone = makeMicrophone
@@ -624,7 +624,7 @@ final class FlowCoordinator {
     private func conclude(_ dictation: LiveDictation, outcome: DictationOutcome, isAwaited: Bool, target: pid_t?, stoppedAt: ContinuousClock.Instant) {
         let handedOffAt = ContinuousClock.now
         let measurements = DictationTiming.measurements(of: outcome.timing, stoppedAt: stoppedAt, handedOffAt: handedOffAt)
-        let reachesTarget = isAwaited && pasteTarget() == target
+        let reachesTarget = isAwaited && target != nil && pasteTarget() == target
         let metadata = [
             "recording_id": dictation.id.uuidString,
             "disposition": outcome.disposition.rawValue,
@@ -642,7 +642,9 @@ final class FlowCoordinator {
             }
             AppDiagnostics.error("Dictation has no text yet", category: "realtime", metadata: metadata, error: failure)
             guard isAwaited else { return }
-            if let refusal = AccessFailure(in: failure), refusal.refusesDictation {
+            if outcome.disposition == .incomplete {
+                showError(AudioArchiveError.invalidRecording.localizedDescription)
+            } else if let refusal = AccessFailure(in: failure), refusal.refusesDictation {
                 showError(TranscriptionFailureMessage.text(for: refusal, allowance: access.state))
             } else {
                 showSaved()
@@ -653,13 +655,13 @@ final class FlowCoordinator {
             AppDiagnostics.warning("Dictation text was slow to arrive", category: "realtime", metadata: metadata, measurements: measurements)
         }
         guard isAwaited else { return }
-        guard reachesTarget else {
+        guard reachesTarget, let target else {
             show(.notice(message: String(localized: "The text is in Transcripts.")), for: .seconds(4))
             return
         }
         state = .success
         transcript = result.text
-        deliver(result.text, autoSend)
+        deliver(result.text, autoSend, target)
         Task {
             try? await Task.sleep(for: .seconds(0.8))
             if state == .success { returnToIdle() }

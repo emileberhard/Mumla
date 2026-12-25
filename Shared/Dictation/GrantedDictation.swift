@@ -27,6 +27,7 @@ nonisolated protocol DictationGrants: Sendable {
 nonisolated enum DictationDisposition: String, Codable, Sendable {
     case complete
     case canceled
+    case incomplete
     case neverDispatched
     case uncertainDispatch
 }
@@ -55,8 +56,9 @@ nonisolated struct DictationOutcome: Sendable {
 
     fileprivate static func failed(_ error: any Error, model: String, uncertainDispatches: Int = 0, fallbackReason: String? = nil,
                                    timing: DictationTiming? = nil) -> Self {
-        Self(disposition: uncertainDispatches > 0 ? .uncertainDispatch : .neverDispatched, transcript: nil, model: model, failure: error,
-             fallbackReason: fallbackReason, timing: timing, uncertainDispatches: uncertainDispatches)
+        let disposition: DictationDisposition = uncertainDispatches > 0 ? .uncertainDispatch : .neverDispatched
+        return Self(disposition: error is IncompleteLibraryCapture ? .incomplete : disposition, transcript: nil, model: model, failure: error,
+                    fallbackReason: fallbackReason, timing: timing, uncertainDispatches: uncertainDispatches)
     }
 }
 
@@ -64,7 +66,6 @@ nonisolated final class GrantedDictation: Sendable {
     static let maximumBatchAttempts = 3
     static let latestDelivery: Duration = .seconds(60)
     private static let serviceMargin: Duration = .seconds(90)
-    private static let toleratedOverrunSamples = AccessGrant.sampleRate
 
     private struct Resend {
         var isCanceled = false
@@ -75,7 +76,6 @@ nonisolated final class GrantedDictation: Sendable {
     let grant: Task<AccessGrant, any Error>
     private let request: DictationRequest
     private let grants: any DictationGrants
-    private let voice: OnlyMyVoice?
     private let session: GrantedRealtimeTranscriptionSession?
     private let realtime: RealtimeDictation
     private let resend = Mutex(Resend())
@@ -84,20 +84,19 @@ nonisolated final class GrantedDictation: Sendable {
         Task { try await grants.grant(maximumAudioSeconds: AccessGrant.maximumAudioSeconds) }
     }
 
-    static func live(id: UUID, request: DictationRequest, grants: any DictationGrants, grant: Task<AccessGrant, any Error>, voice: OnlyMyVoice?,
+    static func live(id: UUID, request: DictationRequest, grants: any DictationGrants, grant: Task<AccessGrant, any Error>, voice: Task<OnlyMyVoice?, Never>?,
                      onAudioLimitReached: @escaping @Sendable () -> Void) -> GrantedDictation {
         let session = GrantedRealtimeTranscriptionSession(grant: grant, languageHints: request.languages, customVocabulary: request.vocabulary,
                                                           style: request.style, voice: voice, onAudioLimitReached: onAudioLimitReached)
-        return GrantedDictation(id: id, request: request, grants: grants, voice: voice, grant: grant, session: session,
+        return GrantedDictation(id: id, request: request, grants: grants, grant: grant, session: session,
                                 realtime: RealtimeDictation(session: session))
     }
 
-    init(id: UUID, request: DictationRequest, grants: any DictationGrants, voice: OnlyMyVoice?, grant: Task<AccessGrant, any Error>,
+    init(id: UUID, request: DictationRequest, grants: any DictationGrants, grant: Task<AccessGrant, any Error>,
          session: GrantedRealtimeTranscriptionSession?, realtime: RealtimeDictation) {
         self.id = id
         self.request = request
         self.grants = grants
-        self.voice = voice
         self.grant = grant
         self.session = session
         self.realtime = realtime
@@ -109,7 +108,7 @@ nonisolated final class GrantedDictation: Sendable {
         realtime.append(pcm16)
     }
 
-    func finish(original: @escaping @Sendable () async throws -> URL) async -> DictationOutcome {
+    func finish(original: @MainActor (Int) async throws -> URL) async -> DictationOutcome {
         let completion = await RealtimeDictationCompletion.finish(realtime)
         let timing = await session?.timing
         let model = TranscriptionProviderType.dictation.libraryModelID
@@ -126,8 +125,8 @@ nonisolated final class GrantedDictation: Sendable {
             return .failed(failure, model: model, uncertainDispatches: uncertain, fallbackReason: completion.fallbackReason, timing: timing)
         }
         let url: URL
-        do { url = try await original() } catch {
-            return .failed(failure, model: model, uncertainDispatches: uncertain, fallbackReason: completion.fallbackReason, timing: timing)
+        do { url = try await original(uncertain) } catch {
+            return .failed(error, model: model, uncertainDispatches: uncertain, fallbackReason: completion.fallbackReason, timing: timing)
         }
         let unclaimed = timing?.streamOpenedAt == nil ? try? await grant.value : nil
         guard let resent = await resend(url, unclaimed: unclaimed), resent.disposition != .canceled else { return .canceled(model: model) }
@@ -154,8 +153,8 @@ nonisolated final class GrantedDictation: Sendable {
         guard !Task.isCancelled else { return nil }
         let task = resend.withLock { state in
             guard !state.isCanceled else { return nil as Task<DictationOutcome, Never>? }
-            let task = Task { [request, grants, voice] in
-                await Self.transcribe(original: url, request: request, grants: grants, voice: voice, unclaimed: unclaimed)
+            let task = Task { [request, grants, session] in
+                await Self.transcribe(original: url, request: request, grants: grants, voice: session?.voice, unclaimed: unclaimed)
             }
             state.task = task
             return task
@@ -169,11 +168,9 @@ nonisolated final class GrantedDictation: Sendable {
         let model = TranscriptionProviderType.dictation.batchResultModelID
         let samples: Int
         do {
-            let recorded = try OriginalAudioReader(url: url).sampleCount
-            guard recorded > 0 else { throw AccessTranscriptionError.unsupportedAudio }
-            let longest = AccessGrant.maximumAudioSeconds * AccessGrant.sampleRate
-            guard recorded <= longest + toleratedOverrunSamples else { throw AccessTranscriptionError.recordingTooLong }
-            samples = min(recorded, longest)
+            samples = try OriginalAudioReader(url: url).sampleCount
+            guard samples > 0 else { throw AccessTranscriptionError.unsupportedAudio }
+            guard samples <= AccessGrant.maximumAudioSeconds * AccessGrant.sampleRate else { throw AccessTranscriptionError.recordingTooLong }
         } catch {
             return .failed(error, model: model)
         }
