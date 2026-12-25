@@ -1,15 +1,6 @@
 {
-  "originHash" : "d800fa6efc236b1b7400ac0064c91116e1ab1d4fd2eab75cfafc82ca3aee19cb",
+  "originHash" : "44a73c6be5d75d61f4863d70749bf4907927a4da2011430bd56041c8532cba85",
   "pins" : [
-    {
-      "identity" : "sentry-cocoa",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/getsentry/sentry-cocoa.git",
-      "state" : {
-        "revision" : "344d969872e431ccb9c5b4fc1d02fe6933436e9f",
-        "version" : "9.36.1"
-      }
-    },
     {
       "identity" : "speechkit",
       "kind" : "remoteSourceControl",
