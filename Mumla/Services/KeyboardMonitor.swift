@@ -33,7 +33,8 @@ final class KeyboardMonitor {
         gesture = .idle
     }
 
-    func setRecordingKeyHandlingEnabled(_ isEnabled: Bool) {
+    func update(for state: FlowState) {
+        let isEnabled = state == .recording || state == .processing
         guard isMonitoringRecordingKeys != isEnabled else { return }
         isMonitoringRecordingKeys = isEnabled
 
@@ -48,7 +49,7 @@ final class KeyboardMonitor {
         }
     }
 
-    private var eventMask: CGEventMask {
+    var eventMask: CGEventMask {
         var mask: CGEventMask = 1 << CGEventType.flagsChanged.rawValue
         if isMonitoringRecordingKeys {
             mask |= 1 << CGEventType.keyDown.rawValue

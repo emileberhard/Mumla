@@ -20,17 +20,17 @@ nonisolated struct DictationEntry: Codable, Equatable, Sendable {
 
     let id: UUID
     let startedAt: Date
-    let archive: Archive
-    let owner: String?
+    var archive: Archive
+    var owner: String?
     var state: State
     var lease: CaptureLease
     var durationMilliseconds: Int?
     var disposition: DictationDisposition?
     var result: Result?
-    var uncertainDispatches: Int?
+    var uncertainDispatches: Int? = 0
     var lastSentAt: Date?
 
-    var sends: Int { uncertainDispatches ?? (disposition == .uncertainDispatch ? 1 : 0) }
+    var sends: Int { uncertainDispatches ?? (disposition == nil || disposition == .uncertainDispatch ? 1 : 0) }
 
     mutating func reserveSend(after sent: Int, in inbox: DictationInbox) throws {
         guard disposition != .canceled else { throw CancellationError() }

@@ -23,7 +23,8 @@ speech model. The apps contain no provider credentials.
 ## How it works
 
 - **Mac.** A menu bar app. Hold the Globe or Fn key to talk, or press it once
-  to start and again to stop. Mumla puts the transcript on the clipboard and
+  to start and again to stop. Escape cancels while recording or waiting for
+  text and keeps the recording. Mumla puts the transcript on the clipboard and
   pastes it, and can press Return if the same app is still in front.
   A setup wizard walks through the
   Microphone, Input Monitoring and Accessibility permissions.
@@ -33,6 +34,9 @@ speech model. The apps contain no provider credentials.
   recordings with the app. If the keyboard can't record directly, it uses
   the app's session, opening Mumla if needed. Switch to your usual keyboard
   for letters.
+- **Offline recovery.** If Mumla couldn't identify your account, open
+  Transcripts after signing in and choose Recover Offline Dictation. Select
+  the recording by date to add it to your current iCloud account.
 - **Library.** Every dictation keeps its original audio, so a failed or poor
   transcription can be transcribed again. History, the dictionary
   and recordings sync through CloudKit, and settings and suggested words

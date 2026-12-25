@@ -57,6 +57,7 @@ nonisolated enum DictationBridge {
         static let sessionEndTimestamp = "session.endTimestamp"
         static let deliveryResult = "delivery.result"
         static let deliveryReceipt = "delivery.receipt"
+        static let withdrawnDelivery = "delivery.withdrawn"
         static let deliveryOwner = "delivery.owner"
         static let recentTranscripts = "dictation.recentTranscripts"
         static let errorMessage = "dictation.errorMessage"
@@ -156,8 +157,15 @@ nonisolated enum DictationBridge {
         guard let data = defaults.data(forKey: DefaultsKey.deliveryResult),
               let result = try? JSONDecoder().decode(DeliveryResult.self, from: data),
               result.isFresh(now: now),
+              defaults.string(forKey: DefaultsKey.withdrawnDelivery) != result.attempt.uuidString,
               defaults.string(forKey: DefaultsKey.deliveryReceipt) != result.attempt.uuidString else { return nil }
         return result
+    }
+
+    static func withdrawResult(for attempt: UUID, defaults: UserDefaults) {
+        guard undeliveredResult(defaults: defaults)?.attempt == attempt else { return }
+        defaults.set(attempt.uuidString, forKey: DefaultsKey.withdrawnDelivery)
+        defaults.synchronize()
     }
 
     static func hasReceipt(for attempt: UUID, defaults: UserDefaults) -> Bool {

@@ -34,7 +34,7 @@ final class FlowCoordinator {
     var state: FlowState = .idle {
         didSet {
             guard state != oldValue else { return }
-            keyboardMonitor.setRecordingKeyHandlingEnabled(state == .recording)
+            keyboardMonitor.update(for: state)
             AppDiagnostics.info(
                 "Flow state changed",
                 category: "state",
@@ -48,7 +48,7 @@ final class FlowCoordinator {
     var transcript = ""
     var settingsTab: SettingsTab = .general
     var recoveryError: String?
-    @ObservationIgnored private lazy var unfinished = UnfinishedDictations(
+    @ObservationIgnored private(set) lazy var unfinished = UnfinishedDictations(
         dataStore: dataStore, access: access,
         settings: { [unowned self] in DictationRequest(languages: dictationLanguages, vocabulary: customVocabulary, style: transcriptStyle) },
         voice: { [weak self] in await self?.onlyMyVoice() }
