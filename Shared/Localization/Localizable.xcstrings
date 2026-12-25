@@ -4,37 +4,6 @@
     "" : {
       "shouldTranslate" : false
     },
-    ", then " : {
-      "comment" : "Joins the steps of a path through Settings for VoiceOver.",
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : ", sedan "
-          }
-        }
-      }
-    },
-    "%@ · Retrying automatically" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Försöker igen automatiskt"
-          }
-        }
-      }
-    },
-    "%@ · Updated %@ · Retrying automatically" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Uppdaterat %@ · Försöker igen automatiskt"
-          }
-        }
-      }
-    },
     "%@ allowed" : {
       "localizations" : {
         "sv" : {
@@ -64,6 +33,37 @@
           }
         }
       }
+    },
+    "%@ · Retrying automatically" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Försöker igen automatiskt"
+          }
+        }
+      }
+    },
+    "%@ · Updated %@ · Retrying automatically" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Uppdaterat %@ · Försöker igen automatiskt"
+          }
+        }
+      }
+    },
+    "%@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@%2$@"
+          }
+        }
+      },
+      "shouldTranslate" : false
     },
     "%@, %@" : {
       "localizations" : {
@@ -216,46 +216,6 @@
         }
       }
     },
-    "%lld minutes left" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld minute left"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld minutes left"
-                }
-              }
-            }
-          }
-        },
-        "sv" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld minut kvar"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld minuter kvar"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld New Words?" : {
       "localizations" : {
         "en" : {
@@ -289,6 +249,46 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld nya ord?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld minutes left" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld minute left"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld minutes left"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld minut kvar"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld minuter kvar"
                 }
               }
             }
@@ -352,14 +352,19 @@
         }
       }
     },
-    "|" : {
-      "shouldTranslate" : false
+    ", then " : {
+      "comment" : "Joins the steps of a path through Settings for VoiceOver.",
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", sedan "
+          }
+        }
+      }
     },
-    "−%@" : {
+    "0:14" : {
       "shouldTranslate" : false
-    },
-    "0:00" : {
-
     },
     "1 hour" : {
       "localizations" : {
@@ -367,6 +372,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 timme"
+          }
+        }
+      }
+    },
+    "15 minutes" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "15 minuter"
           }
         }
       }
@@ -381,15 +396,8 @@
         }
       }
     },
-    "15 minutes" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "15 minuter"
-          }
-        }
-      }
+    "A" : {
+      "shouldTranslate" : false
     },
     "A different recording already has this recording ID." : {
       "localizations" : {
@@ -481,16 +489,6 @@
         }
       }
     },
-    "Add the Mumla Keyboard" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lägg till Mumla-tangentbordet"
-          }
-        }
-      }
-    },
     "Add Word" : {
       "localizations" : {
         "sv" : {
@@ -501,15 +499,18 @@
         }
       }
     },
-    "again when you're done" : {
+    "Add the Mumla Keyboard" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "igen när du är klar"
+            "value" : "Lägg till Mumla-tangentbordet"
           }
         }
       }
+    },
+    "Alex" : {
+      "shouldTranslate" : false
     },
     "Allow" : {
       "localizations" : {
@@ -572,27 +573,6 @@
         }
       }
     },
-    "and speak" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "och tala"
-          }
-        }
-      }
-    },
-    "Audio could not be archived: %@" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ljudet kunde inte arkiveras: %@"
-          }
-        }
-      }
-    },
     "Audio import failed: %@" : {
       "localizations" : {
         "sv" : {
@@ -643,17 +623,7 @@
         }
       }
     },
-    "Can't reach iCloud to load your languages." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kan inte nå iCloud för att läsa in dina språk."
-          }
-        }
-      }
-    },
-    "Can't reach Mumla" : {
+    "Can't Reach Mumla" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -663,7 +633,7 @@
         }
       }
     },
-    "Can't Reach Mumla" : {
+    "Can't reach Mumla" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -679,6 +649,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kan inte nå Mumla. Försök igen om en stund."
+          }
+        }
+      }
+    },
+    "Can't reach iCloud to load your languages." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan inte nå iCloud för att läsa in dina språk."
           }
         }
       }
@@ -699,17 +679,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Avbryt diktering"
-          }
-        }
-      }
-    },
-    "Canceled audio could not be archived: %@" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Avbrutet ljud kunde inte arkiveras: %@"
           }
         }
       }
@@ -755,7 +724,6 @@
       }
     },
     "Clear" : {
-      "extractionState" : "stale",
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -905,22 +873,22 @@
         }
       }
     },
-    "Couldn't forget your voice. Try again." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Det gick inte att glömma din röst. Försök igen."
-          }
-        }
-      }
-    },
     "Couldn't Restore Purchases" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunde inte återställa köp"
+          }
+        }
+      }
+    },
+    "Couldn't forget your voice. Try again." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det gick inte att glömma din röst. Försök igen."
           }
         }
       }
@@ -1256,112 +1224,11 @@
       }
     },
     "Host probe" : {
-      "extractionState" : "stale",
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Värdtest"
-          }
-        }
-      }
-    },
-    "iCloud check failed" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kontrollen av iCloud misslyckades"
-          }
-        }
-      }
-    },
-    "iCloud Is Restricted" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud är begränsat"
-          }
-        }
-      }
-    },
-    "iCloud is unavailable" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud är inte tillgängligt"
-          }
-        }
-      }
-    },
-    "iCloud Isn't Available" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud är inte tillgängligt"
-          }
-        }
-      }
-    },
-    "iCloud isn't available right now" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud är inte tillgängligt just nu"
-          }
-        }
-      }
-    },
-    "iCloud isn't available right now." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud är inte tillgängligt just nu."
-          }
-        }
-      }
-    },
-    "iCloud Isn't Responding" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud svarar inte"
-          }
-        }
-      }
-    },
-    "iCloud library deleted — sync paused" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud-biblioteket har raderats – synkningen är pausad"
-          }
-        }
-      }
-    },
-    "iCloud Unavailable" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud är inte tillgängligt"
-          }
-        }
-      }
-    },
-    "iCloud was reset; this original is not retained on this device. Restore it from an archival copy." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud har återställts och originalet finns inte kvar på den här enheten. Återställ det från en arkivkopia."
           }
         }
       }
@@ -1417,7 +1284,6 @@
       }
     },
     "Keyboard Host Test" : {
-      "extractionState" : "stale",
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -1428,7 +1294,6 @@
       }
     },
     "Keyboard Test" : {
-      "extractionState" : "stale",
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -1619,6 +1484,46 @@
         }
       }
     },
+    "Mumla Pro" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mumla Pro"
+          }
+        }
+      }
+    },
+    "Mumla Pro Belongs to Another iCloud Account" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mumla Pro tillhör ett annat iCloud-konto"
+          }
+        }
+      }
+    },
+    "Mumla Pro Isn't Active Yet" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mumla Pro är inte aktivt än"
+          }
+        }
+      }
+    },
+    "Mumla Pro belongs to another iCloud account." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mumla Pro tillhör ett annat iCloud-konto."
+          }
+        }
+      }
+    },
     "Mumla can't reach the keyboard yet. Check that Allow Full Access is on." : {
       "localizations" : {
         "sv" : {
@@ -1655,46 +1560,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mumla lyssnar bara medan du dikterar."
-          }
-        }
-      }
-    },
-    "Mumla Pro" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mumla Pro"
-          }
-        }
-      }
-    },
-    "Mumla Pro Belongs to Another iCloud Account" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mumla Pro tillhör ett annat iCloud-konto"
-          }
-        }
-      }
-    },
-    "Mumla Pro belongs to another iCloud account." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mumla Pro tillhör ett annat iCloud-konto."
-          }
-        }
-      }
-    },
-    "Mumla Pro Isn't Active Yet" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mumla Pro är inte aktivt än"
           }
         }
       }
@@ -1739,6 +1604,46 @@
         }
       }
     },
+    "No Minutes Left" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inga minuter kvar"
+          }
+        }
+      }
+    },
+    "No Mumla Pro Subscription Found" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen Mumla Pro-prenumeration hittades"
+          }
+        }
+      }
+    },
+    "No Transcripts" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inga transkriptioner"
+          }
+        }
+      }
+    },
+    "No Words" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inga ord"
+          }
+        }
+      }
+    },
     "No active session. Open Mumla to start one." : {
       "localizations" : {
         "sv" : {
@@ -1760,16 +1665,6 @@
       }
     },
     "No minutes left" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inga minuter kvar"
-          }
-        }
-      }
-    },
-    "No Minutes Left" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -1819,29 +1714,7 @@
         }
       }
     },
-    "No Mumla Pro Subscription Found" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ingen Mumla Pro-prenumeration hittades"
-          }
-        }
-      }
-    },
-    "No original audio was captured." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inget originalljud spelades in."
-          }
-        }
-      }
-    },
     "No probe records" : {
-      "extractionState" : "stale",
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -1867,26 +1740,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Inget tal hittades i inspelningen."
-          }
-        }
-      }
-    },
-    "No Transcripts" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inga transkriptioner"
-          }
-        }
-      }
-    },
-    "No Words" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inga ord"
           }
         }
       }
@@ -2012,22 +1865,11 @@
       }
     },
     "Open the Mumla keyboard in another app, then come back." : {
-      "extractionState" : "stale",
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Öppna Mumla-tangentbordet i en annan app och kom sedan tillbaka."
-          }
-        }
-      }
-    },
-    "Opens history. Touch and hold for recent transcriptions" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öppnar historiken. Håll ned för senaste transkriptionerna"
           }
         }
       }
@@ -2038,6 +1880,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Öppnar Mumla för att starta en dikteringssession"
+          }
+        }
+      }
+    },
+    "Opens history. Touch and hold for recent transcriptions" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öppnar historiken. Håll ned för senaste transkriptionerna"
           }
         }
       }
@@ -2058,6 +1910,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Andra röster utelämnade"
+          }
+        }
+      }
+    },
+    "PRO" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PRO"
           }
         }
       }
@@ -2098,16 +1960,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Integritetspolicy"
-          }
-        }
-      }
-    },
-    "PRO" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PRO"
           }
         }
       }
@@ -2203,7 +2055,14 @@
       }
     },
     "Recording saved. The text will be in Transcripts when Mumla can be reached." : {
-
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspelningen är sparad. Texten finns i Transkriptioner när Mumla går att nå."
+          }
+        }
+      }
     },
     "Recording: %@" : {
       "localizations" : {
@@ -2226,7 +2085,6 @@
       }
     },
     "Reload" : {
-      "extractionState" : "stale",
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -2516,7 +2374,7 @@
         }
       }
     },
-    "Search transcripts" : {
+    "Search Transcripts" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -2526,7 +2384,7 @@
         }
       }
     },
-    "Search Transcripts" : {
+    "Search transcripts" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -2626,6 +2484,16 @@
         }
       }
     },
+    "Sign In to iCloud to Dictate…" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logga in på iCloud för att diktera…"
+          }
+        }
+      }
+    },
     "Sign in to iCloud in Settings to dictate" : {
       "localizations" : {
         "sv" : {
@@ -2652,16 +2520,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Logga in på iCloud för att diktera."
-          }
-        }
-      }
-    },
-    "Sign In to iCloud to Dictate…" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Logga in på iCloud för att diktera…"
           }
         }
       }
@@ -2716,6 +2574,16 @@
         }
       }
     },
+    "Start Session" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starta session"
+          }
+        }
+      }
+    },
     "Start dictation" : {
       "localizations" : {
         "sv" : {
@@ -2746,18 +2614,7 @@
         }
       }
     },
-    "Start Session" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Starta session"
-          }
-        }
-      }
-    },
     "State" : {
-      "extractionState" : "stale",
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -2827,22 +2684,22 @@
         }
       }
     },
-    "Tap again when you're done." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tryck igen när du är klar."
-          }
-        }
-      }
-    },
     "Tap Dictate on the keyboard and speak." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tryck på Diktera på tangentbordet och tala."
+          }
+        }
+      }
+    },
+    "Tap again when you're done." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tryck igen när du är klar."
           }
         }
       }
@@ -2977,28 +2834,6 @@
         }
       }
     },
-    "The original audio could not be encoded (%d)." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Originalljudet kunde inte kodas (%d)."
-          }
-        }
-      }
-    },
-    "The original audio was already finished." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Originalljudet var redan avslutat."
-          }
-        }
-      }
-    },
     "The recording is stored in iCloud, which is unavailable." : {
       "localizations" : {
         "sv" : {
@@ -3040,7 +2875,14 @@
       }
     },
     "The text is in Transcripts." : {
-
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texten finns i Transkriptioner."
+          }
+        }
+      }
     },
     "The transcript could not be saved. Its original audio is retained." : {
       "localizations" : {
@@ -3143,7 +2985,6 @@
       }
     },
     "Transcript" : {
-      "extractionState" : "stale",
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -3219,16 +3060,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prova här"
-          }
-        }
-      }
-    },
-    "turn on %@" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "slå på %@"
           }
         }
       }
@@ -3313,16 +3144,6 @@
         }
       }
     },
-    "when you're done" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "när du är klar"
-          }
-        }
-      }
-    },
     "Word or phrase" : {
       "localizations" : {
         "sv" : {
@@ -3363,6 +3184,16 @@
         }
       }
     },
+    "Your Voice" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din röst"
+          }
+        }
+      }
+    },
     "Your local copy is retained. Restoring uploads the retained library to iCloud again." : {
       "localizations" : {
         "sv" : {
@@ -3383,16 +3214,6 @@
         }
       }
     },
-    "Your Voice" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Din röst"
-          }
-        }
-      }
-    },
     "Your words appear here" : {
       "localizations" : {
         "sv" : {
@@ -3402,6 +3223,152 @@
           }
         }
       }
+    },
+    "again when you're done" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "igen när du är klar"
+          }
+        }
+      }
+    },
+    "and speak" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "och tala"
+          }
+        }
+      }
+    },
+    "iCloud Is Restricted" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud är begränsat"
+          }
+        }
+      }
+    },
+    "iCloud Isn't Available" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud är inte tillgängligt"
+          }
+        }
+      }
+    },
+    "iCloud Isn't Responding" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud svarar inte"
+          }
+        }
+      }
+    },
+    "iCloud Unavailable" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud är inte tillgängligt"
+          }
+        }
+      }
+    },
+    "iCloud check failed" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontrollen av iCloud misslyckades"
+          }
+        }
+      }
+    },
+    "iCloud is unavailable" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud är inte tillgängligt"
+          }
+        }
+      }
+    },
+    "iCloud isn't available right now" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud är inte tillgängligt just nu"
+          }
+        }
+      }
+    },
+    "iCloud isn't available right now." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud är inte tillgängligt just nu."
+          }
+        }
+      }
+    },
+    "iCloud library deleted — sync paused" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud-biblioteket har raderats – synkningen är pausad"
+          }
+        }
+      }
+    },
+    "iCloud was reset; this original is not retained on this device. Restore it from an archival copy." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud har återställts och originalet finns inte kvar på den här enheten. Återställ det från en arkivkopia."
+          }
+        }
+      }
+    },
+    "turn on %@" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "slå på %@"
+          }
+        }
+      }
+    },
+    "when you're done" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "när du är klar"
+          }
+        }
+      }
+    },
+    "|" : {
+      "shouldTranslate" : false
+    },
+    "−%@" : {
+      "shouldTranslate" : false
     }
   },
   "version" : "1.0"
