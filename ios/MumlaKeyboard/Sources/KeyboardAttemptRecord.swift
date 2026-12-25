@@ -19,14 +19,18 @@ final class KeyboardAttemptRecord {
     }
 
     func cancel() {
+        guard attempt.result == nil else { return }
         attempt.disposition = .canceled
         save()
     }
 
     func complete(with outcome: DictationOutcome, duration: Duration, sealing: Task<Bool, Never>, deliver: (String) -> Void) async {
         attempt.durationMilliseconds = Int(duration / .milliseconds(1))
-        attempt.disposition = outcome.disposition
-        attempt.uncertainDispatches = outcome.uncertainDispatches
+        guard attempt.disposition != .canceled else {
+            await settle(sealing: sealing)
+            return
+        }
+        attempt.apply(outcome)
         if let text = outcome.text, TranscriptSoundEvents.containsSpeech(text) {
             attempt.result = .init(text: text, unfilteredText: outcome.transcript?.unfilteredText, model: outcome.model)
             save()

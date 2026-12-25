@@ -176,7 +176,10 @@ final class KeyboardRuntime {
             recordingStartDate = nil
             phase = .finishing
         case .finishing:
-            current?.delivers = false
+            guard let current else { return }
+            current.delivers = false
+            current.record.cancel()
+            Task { await current.dictation.cancel() }
         case .recording:
             guard let current else { return }
             discard(current)
@@ -209,7 +212,7 @@ final class KeyboardRuntime {
         for chunk in opening.early where chunk.generation == opened.generation {
             append(chunk, to: attempt)
         }
-        attempt.beat = Task { [weak self] in await self?.beat(attempt) }
+        attempt.beat = Task { await beat(attempt) }
         attempt.monitors = [
             Task { [weak self] in await self?.watch(attempt) },
             Task { [weak self] in await self?.watchGrant(attempt) },
@@ -243,8 +246,14 @@ final class KeyboardRuntime {
         CrashReporting.breadcrumb("Keyboard capture stopping", category: "keyboard_capture",
                                   metadata: ["attempt": attempt.id.uuidString, "reason": String(describing: reason)])
         let finished = Self.holdBackgroundTime()
+        let patience = Task {
+            do { try await Task.sleep(for: GrantedDictation.latestDelivery) } catch { return }
+            attempt.delivers = false
+            release(attempt)
+        }
         Task {
             await complete(attempt, duration: duration)
+            patience.cancel()
             finished.signal()
         }
     }
@@ -306,6 +315,11 @@ final class KeyboardRuntime {
     private func end(_ attempt: Attempt) {
         attempt.beat?.cancel()
         Self.removeVoice(attempt.id)
+        release(attempt)
+    }
+
+    private func release(_ attempt: Attempt) {
+        guard current === attempt else { return }
         current = nil
         attemptID = nil
         phase = .idle
@@ -354,7 +368,7 @@ final class KeyboardRuntime {
     private func beat(_ attempt: Attempt) async {
         while !Task.isCancelled {
             try? await Task.sleep(for: Self.beatInterval)
-            guard !Task.isCancelled, current === attempt else { return }
+            guard !Task.isCancelled else { return }
             attempt.record.beat()
         }
     }

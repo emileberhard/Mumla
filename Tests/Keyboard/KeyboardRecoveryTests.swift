@@ -118,9 +118,7 @@ struct KeyboardRecoveryTests {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
         let inbox = DictationInbox(root: fixture.root)
-        let id = UUID()
-        let record = try KeyboardAttemptRecord(.init(id: id, startedAt: .now, archive: .local, owner: "first", state: .writing,
-                                                     lease: CaptureLease(bootSession: "boot", launch: UUID(), beat: 0)), in: inbox)
+        let record = try Self.record(in: inbox)
         let (sealed, seal) = AsyncStream.makeStream(of: Bool.self)
         let sealing = Task {
             for await hasAudio in sealed { return hasAudio }
@@ -147,13 +145,47 @@ struct KeyboardRecoveryTests {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
         let inbox = DictationInbox(root: fixture.root)
-        let record = try KeyboardAttemptRecord(.init(id: UUID(), startedAt: .now, archive: .local, owner: "first", state: .writing,
-                                                     lease: CaptureLease(bootSession: "boot", launch: UUID(), beat: 0)), in: inbox)
+        let record = try Self.record(in: inbox)
 
         await record.complete(with: Self.outcome(nil), duration: .zero, sealing: Task { false }) { _ in Issue.record("Nothing was said") }
         record.beat()
 
         #expect(inbox.entries().isEmpty)
+    }
+
+    @Test func aDictationCanceledWhileFinishingIsNotDeliveredAndStaysCanceled() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let inbox = DictationInbox(root: fixture.root)
+        let record = try Self.record(in: inbox)
+
+        record.cancel()
+        await record.complete(with: Self.outcome("Synthetic dictation."), duration: .seconds(2), sealing: Task { true }) { _ in
+            Issue.record("The dictation was canceled")
+        }
+
+        let entry = try #require(inbox.entries().first)
+        #expect(entry.state == .ready)
+        #expect(entry.disposition == .canceled)
+        #expect(entry.result == nil)
+    }
+
+    @Test func cancelingAfterDeliveryKeepsTheText() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let inbox = DictationInbox(root: fixture.root)
+        let record = try Self.record(in: inbox)
+        await record.complete(with: Self.outcome("Synthetic dictation."), duration: .seconds(2), sealing: Task { true }) { _ in }
+
+        record.cancel()
+
+        #expect(inbox.entries().first?.disposition == .complete)
+        #expect(inbox.entries().first?.result?.text == "Synthetic dictation.")
+    }
+
+    private static func record(in inbox: DictationInbox) throws -> KeyboardAttemptRecord {
+        try KeyboardAttemptRecord(.init(id: UUID(), startedAt: .now, archive: .local, owner: "first", state: .writing,
+                                        lease: CaptureLease(bootSession: "boot", launch: UUID(), beat: 0)), in: inbox)
     }
 
     private static func outcome(_ text: String?) -> DictationOutcome {

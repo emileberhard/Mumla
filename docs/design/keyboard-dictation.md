@@ -74,8 +74,10 @@ non-mixable playback session so other audio pauses, and releases it with
 `notifyOthersOnDeactivation`. Each page open has a generation: audio that
 arrives while opening is buffered and kept only for the generation that
 opened, and an input-device change or ended track stops the recording. Stop
-or cancel while opening abandons the open; cancel while finishing only
-suppresses insertion.
+or cancel while opening abandons the open; cancel while finishing stops the
+stream and any resend and marks the entry canceled, so the app never sends it.
+After 60 seconds of finishing the keyboard is free again and late text goes to
+Transcripts only.
 
 `KeyboardRuntime` writes the PCM into a detached SpeechKit capture
 (`DictationCaptureWriter.detached`) inside `KeyboardCaptures/<id>/`, beside
