@@ -89,6 +89,7 @@ enum LossTest {
             while let line = readLine() { input.yield(line) }
             input.finish()
         }
+        var dictating = false
         let watch = Task {
             var transcripts = 0
             while !Task.isCancelled {
@@ -97,9 +98,9 @@ enum LossTest {
                     if microphone.progress >= 0.5 { report(Line(state: "half")) }
                     if microphone.progress >= 1 { coordinator.stopRecording() }
                 }
-                if let started = microphone, coordinator.state != .recording {
-                    report(Line(state: started.progress >= 1 ? "stopped" : "gaveUp"))
-                    microphone = nil
+                if dictating, coordinator.state != .recording {
+                    report(Line(state: (microphone?.progress ?? 0) >= 1 ? "stopped" : "gaveUp"))
+                    dictating = false
                 }
                 let (history, recordings) = contents(of: store)
                 if recordings > 0 { report(Line(state: "sealed")) }
@@ -113,7 +114,9 @@ enum LossTest {
             case "start":
                 while coordinator.state == .recording || coordinator.state == .processing { try? await Task.sleep(for: .milliseconds(5)) }
                 reported.subtract(["recording", "half", "stopped", "gaveUp"])
+                microphone = nil
                 coordinator.startRealtimeRecording()
+                dictating = true
             case "cancel": coordinator.cancel()
             default: break
             }
