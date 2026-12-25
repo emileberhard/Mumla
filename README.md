@@ -53,7 +53,8 @@ just test-keyboard  # keyboard delivery tests
 
 `just packages`, which these run first, anonymously checks out public GrantKit
 at the revision in `scripts/GrantKit.revision` into `.local/GrantKit`. Other packages
-resolve only to the versions in the committed `Package.resolved`. CI compiles
+resolve only to the versions in the committed `Package.resolved`, and
+`Packages/Sentry` pins the Sentry binary. CI compiles
 both apps unsigned and runs the keyboard and shared tests.
 
 To run Mumla on your own devices, replace the maintainer's values with yours.

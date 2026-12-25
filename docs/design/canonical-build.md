@@ -7,7 +7,11 @@ project and delivery contracts; the access-service design owns inference policy.
 The committed JSON Xcode project replaces Tuist. Shared xcconfigs own compiler
 settings; target settings own their distinct identities and entitlements.
 Synchronized source folders discover target-owned files; shared subsets retain
-explicit membership. Package.resolved pins remote packages; GrantKit stays a
+explicit membership. Package.resolved pins remote packages. `Packages/Sentry`
+names the one Sentry xcframework the apps link by URL and checksum, because
+Sentry's own package downloads all seven of its variants, 900 MB, in every clean
+build; a bump copies the version and the `Sentry` target's checksum from
+sentry-cocoa's `Package.swift` at that tag. GrantKit stays a
 local package hydrated at one recorded revision using anonymous HTTPS on hosted
 runners. For GrantKit development the same path can be a symlink to a working
 checkout.
