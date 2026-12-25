@@ -33,7 +33,6 @@ STATUS_BAR = ["--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active",
 
 
 def run(*args, timeout=None):
-    print(f"{time.monotonic():.1f}", *[str(arg)[-40:] for arg in args[:5]], flush=True)
     return subprocess.run([str(arg) for arg in args], check=True, text=True, capture_output=True, timeout=timeout).stdout.strip()
 
 
