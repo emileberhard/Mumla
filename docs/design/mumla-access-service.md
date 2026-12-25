@@ -305,11 +305,40 @@ it observed in the same run on SpeechKit's `DictationRetrySchedule` (10 s,
 30 s, 1, 5 and 10 minutes) through the Transcribe Again path, each attempt a new
 grant-backed request and one at a time per recording, skipping failures a retry
 cannot fix; nothing is persisted, so a failure from an earlier run keeps only
-the button. The service's own Azure leg stays one
-streamed HTTP request over loopback through the router, without Cloudflare;
-a 200-second paced upload and a 30-minute recording both finalized in about 3.4
-seconds there (observed 2026-11-04). Azure's streaming model was rejected: it is
-a preview without phrase lists or the clean style.
+the button. The service's own Azure leg is streamed HTTP over loopback through
+the router, without Cloudflare. Azure's streaming model was rejected: it is a
+preview without phrase lists or the clean style.
+
+#### Provider request limit
+
+Azure refuses a transcription request that stays open longer than five minutes,
+whatever audio it holds (measured 2026-12-25 through the router with real-time
+synthetic speech). Requests of 180, 220, 260 and 290 seconds were transcribed;
+320, 360 and 450 seconds got HTTP 408 after the last audio; and an 870- and a
+960-second request were cut off with 408 at ten minutes, before their audio
+ended. The same endpoint transcribed 1,800 seconds of audio sent in 31 seconds.
+
+The service therefore ends a live dictation's provider request and continues in
+a new one. From 4:00 it switches at the first 300 ms pause; without a pause, it
+holds five seconds of audio at 4:25 and switches at the quietest tenth of a
+second among them. The request's age decides, so a saved recording sent faster
+than real time stays whole, and no dictation under four minutes changes. The
+next request opens as soon as the previous one has its last sample, before that
+one answers. No sample is lost or sent twice, every part has the same languages,
+vocabulary and style, and the texts are joined with one space, because the apps
+read a line break as another speaker. One failed part fails the dictation with
+the usual error. Metering, the grant deadline, cancellation and the single
+result do not change.
+
+Diarized requests are never split, since each request numbers its speakers from
+zero; the apps send them only for recorded audio, faster than real time.
+
+Keeping the whole recording and sending it again after a refusal was rejected:
+it holds up to 57.6 MB per dictation and makes the user wait for a full upload.
+Parts also keep every request far below the router's 900-second request
+lifetime and within the five minutes an old router worker gets to finish.
+Bun ends a fetch without response bytes after five minutes by default, so these
+requests set `timeout: false` and leave the limit to the rules above.
 
 The authoritative unit is integer PCM samples. At 16,000 samples/second, the
 free month contains 57,600,000 samples. Report human-readable seconds in the

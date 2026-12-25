@@ -86,7 +86,7 @@ enum AccessProbe {
 
     private static let languages = ["en", "sv"]
     private static let vocabulary = (1...10_001).map { "T\($0)" }
-    private static let pacedSeconds = 150
+    private static let pacedSeconds = ProcessInfo.processInfo.environment["MUMLA_ACCESS_PROBE_PACED_SECONDS"].flatMap(Int.init) ?? 150
     private static let speakerTurnAttempts = 3
     private static let boundedGrantSeconds = 10
     private static let canceledAfterSeconds = 20
