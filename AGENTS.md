@@ -394,6 +394,7 @@ container `iCloud.emileberhard.WisprClone`.
 | `just build-mac` | Compile the macOS app, signing disabled |
 | `just build-sim` | Compile `MumlaiOS` and the keyboard for the simulator |
 | `just test-keyboard` | Keyboard delivery tests on macOS |
+| `just loss-test [scenario]` | Network cuts and app kills during synthetic dictations; each transcript must survive exactly once. Run it after changing capture, streaming, archiving or retries |
 | `just test-access-live` | Live access acceptance from the signed Debug Mac app: enrollment, proof replay, Transcribe Again, and paced, grant-bounded and canceled streams |
 | `just realtime-eval` | Resume the provider evaluation from completed atomic run logs with adaptive concurrency |
 | `just install-mac` | Build signed Debug, replace `/Applications/Mumla Dev.app`, install the `mumla` CLI and launch; stamped with the latest version tag |

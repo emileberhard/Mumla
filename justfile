@@ -342,7 +342,7 @@ _loss-test-app: packages
     xcodebuild -project Mumla.xcodeproj -scheme {{ mac_scheme }} \
         -configuration Debug -destination 'platform=macOS,arch=arm64' -jobs 4 \
         -derivedDataPath .local/loss-test/derived \
-        -quiet CODE_SIGNING_ALLOWED=NO build
+        -quiet CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
 
 # Generate any missing realtime transcription evaluation fixtures in parallel.
 realtime-eval-fixtures *args:
