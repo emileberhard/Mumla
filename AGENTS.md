@@ -417,6 +417,10 @@ Use the smallest relevant validation. Keyboard UI changes are checked on a
 physical iPhone unless asked otherwise. If a build cannot run, state the
 blocker and run the next best static check, such as `git diff --check`.
 
+For delivery tests, distinguish successive recordings and compare pasted text
+with the intended dictation. Count persisted rows before deduplicating by ID
+or text. Use the isolated loss harness for app exits and network failures.
+
 ### Live integration gate
 
 New functionality needs meaningful Swift Testing tests at the production
