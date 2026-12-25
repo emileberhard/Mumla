@@ -22,6 +22,15 @@ every target and configuration with `xcodebuild -showBuildSettings`, using
 non-secret markers in isolated copies of the configured xcconfigs. The probe
 reuses resolved packages and never reads local credential overrides.
 
+CI restores what pushes to main saved: each lane's package checkouts and Xcode
+compilation cache (`.github/compiler-cache.xcconfig`, applied through
+`XCODE_XCCONFIG_FILE`), and one simulator that has finished settling, which
+`capture app-store --keep-simulator` reuses because a new one spends most of a
+capture on its first boot and install. A cached module is keyed by its real
+inputs, so a miss only makes CI slower. Pull requests read these caches and never
+write them. The release restores none of them: everything it ships is compiled
+from the tag on a clean runner, and its screenshots use a new simulator.
+
 Push/PR CI compiles every shipping target and runs the existing macOS Swift
 Testing suites on hosted Xcode runners. The release's `tag` job first checks an
 annotated, highest plain SemVer tag on main. The build numbers and both archives
