@@ -55,7 +55,7 @@ enum LossTest {
     private static func run(_ options: Options) async {
         var reported: Set<String> = []
         func report(_ line: Line) {
-            guard reported.insert(line.state).inserted || line.state == "text" else { return }
+            guard reported.insert(line.state).inserted || line.state == "text" || line.state == "recorded" else { return }
             guard let data = try? JSONEncoder().encode(line) else { return }
             FileHandle.standardOutput.write(data + Data([10]))
             if options.killAt == line.state { kill(getpid(), SIGKILL) }
@@ -90,6 +90,7 @@ enum LossTest {
             input.finish()
         }
         let watch = Task {
+            var transcripts = 0
             while !Task.isCancelled {
                 if let microphone, coordinator.state == .recording {
                     if microphone.progress > 0 { report(Line(state: "recording")) }
@@ -102,7 +103,8 @@ enum LossTest {
                 }
                 let (history, recordings) = contents(of: store)
                 if recordings > 0 { report(Line(state: "sealed")) }
-                if !history.isEmpty { report(Line(state: "recorded")) }
+                if history.count > transcripts { report(Line(state: "recorded")) }
+                transcripts = history.count
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }

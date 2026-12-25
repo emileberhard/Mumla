@@ -2,7 +2,7 @@ import { Bench, isolatedCopy, type State } from "./bench";
 import { spoken } from "./tones";
 
 const parallel = 4;
-const retrySeconds = 16;
+const retrySeconds = 45;
 const recoverySeconds = 10;
 
 interface Scenario {
@@ -14,8 +14,12 @@ interface Scenario {
 
 type Launch = ReturnType<Bench["recover"]>;
 
-async function outcome(launch: Launch, seconds: number, settle = 1.5) {
-  await launch.until(["recorded"], seconds);
+async function outcome(
+  launch: Launch,
+  seconds: number,
+  { transcripts = 1, settle = 1.5 } = {},
+) {
+  await launch.until(["recorded"], seconds, transcripts);
   await Bun.sleep(settle * 1000);
   return launch.quit();
 }
@@ -144,7 +148,7 @@ const scenarios: Scenario[] = [
       bench.provider.release();
       await Bun.sleep(1000);
       await bench.network.restore();
-      return outcome(launch, retrySeconds, 3);
+      return outcome(launch, retrySeconds, { settle: 3 });
     },
   },
   {
@@ -161,8 +165,7 @@ const scenarios: Scenario[] = [
       await launch.until(["half"], 20, 2);
       await bench.network.restore();
       await stopped(launch, 2);
-      await Bun.sleep(retrySeconds * 1000);
-      return launch.quit();
+      return outcome(launch, retrySeconds, { transcripts: 2 });
     },
   },
   {
@@ -306,6 +309,7 @@ interface Result {
   passed: boolean;
   finding: string;
   requests: number;
+  waited: number | undefined;
   seconds: number;
   events: string[];
 }
@@ -332,6 +336,13 @@ function judge(
   return { passed: true, finding: count };
 }
 
+function secondsToText(bench: Bench) {
+  const lines = bench.launches.flatMap((launch) => launch.lines);
+  const stop = lines.find(({ state }) => ["stopped", "gaveUp"].includes(state));
+  const text = lines.findLast(({ state }) => state === "recorded");
+  return stop && text && (text.at - stop.at) / 1000;
+}
+
 async function measure(
   binary: string,
   scenario: Scenario,
@@ -352,6 +363,7 @@ async function measure(
     library,
     ...verdict,
     requests: bench.provider.requests,
+    waited: secondsToText(bench),
     seconds: (Date.now() - startedAt) / 1000,
     events: bench.events,
   };
@@ -386,7 +398,7 @@ try {
 }
 for (const result of results)
   print(
-    `${result.passed ? "kept" : "LOST"}  ${result.library ? "library   " : "no library"}  ${result.name}: ${result.finding} (${result.requests} sent, ${result.seconds.toFixed(0)} s)`,
+    `${result.passed ? "kept" : "LOST"}  ${result.library ? "library   " : "no library"}  ${result.name}: ${result.finding} ${result.waited === undefined ? "" : ` after ${result.waited.toFixed(1)} s`} (${result.requests} sent)`,
   );
 if (report) await Bun.write(report, JSON.stringify(results, null, 2));
 const lost = results.filter((result) => !result.passed).length;

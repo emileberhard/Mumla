@@ -131,6 +131,7 @@ export type State =
   | "history";
 
 interface Line {
+  at: number;
   state: State;
   text?: string;
   history?: string[];
@@ -169,7 +170,7 @@ class Launch {
     for await (const text of createInterface({ input })) {
       if (!text.startsWith('{"')) continue;
       log(text);
-      this.lines.push(JSON.parse(text));
+      this.lines.push({ ...JSON.parse(text), at: Date.now() });
       this.wake.resolve();
       this.wake = Promise.withResolvers();
     }
