@@ -78,7 +78,7 @@ class Provider {
   requests = 0;
   failures = 0;
   private gate: PromiseWithResolvers<void> | undefined;
-  private waiting: (() => void)[] = [];
+  private heard = Promise.withResolvers<void>();
 
   hold() {
     this.gate = Promise.withResolvers();
@@ -93,8 +93,11 @@ class Provider {
     this.gate = undefined;
   }
 
-  heardEverything() {
-    return new Promise<void>((resolve) => this.waiting.push(resolve));
+  async heardEverything(request = 1) {
+    if (this.requests < request)
+      await Promise.race([this.heard.promise, Bun.sleep(20_000)]);
+    if (this.requests < request)
+      throw new Error("The provider never received the recording");
   }
 
   async answer(request: Request) {
@@ -105,7 +108,8 @@ class Provider {
       return new Response(null, { status: 499 });
     }
     this.requests++;
-    for (const resolve of this.waiting.splice(0)) resolve();
+    this.heard.resolve();
+    this.heard = Promise.withResolvers();
     const { gate } = this;
     if (gate) {
       const abandoned = Promise.withResolvers<void>();
@@ -125,6 +129,8 @@ export type State =
   | "half"
   | "stopped"
   | "gaveUp"
+  | "canceled"
+  | "switched"
   | "sealed"
   | "text"
   | "recorded"
@@ -184,10 +190,12 @@ class Launch {
 
   cancel() {
     this.command("cancel");
+    return this.until(["canceled"], 5);
   }
 
   switchApp() {
     this.command("switch");
+    return this.until(["switched"], 5);
   }
 
   private command(name: string) {
@@ -201,10 +209,10 @@ class Launch {
       this.lines.filter((line) => states.includes(line.state)).length < times
     ) {
       const left = deadline - Date.now();
-      if (left <= 0 || this.ended) return false;
+      if (left <= 0 || this.ended)
+        throw new Error(`Missing ${states.join(" or ")} event ${times}`);
       await Promise.race([this.wake.promise, Bun.sleep(left)]);
     }
-    return true;
   }
 
   async kill() {
@@ -369,9 +377,12 @@ export class Bench {
       "2",
       ...(killAt ? ["--kill-at", killAt] : []),
     ]);
-    if (!(await launch.until(["ready"], 30)))
-      throw new Error("The app never became ready");
+    await launch.until(["ready"], 30);
     return launch;
+  }
+
+  speakNext(phrase: string[]) {
+    return Bun.write(join(this.directory, "speech.wav"), speech(phrase));
   }
 
   recover() {

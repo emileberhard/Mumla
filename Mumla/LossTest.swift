@@ -106,7 +106,9 @@ enum LossTest {
                 }
                 let (history, recordings) = contents(of: store)
                 if recordings > 0 { report(Line(state: "sealed")) }
-                if history.count > transcripts { report(Line(state: "recorded")) }
+                if history.count > transcripts {
+                    for _ in transcripts..<history.count { report(Line(state: "recorded")) }
+                }
                 transcripts = history.count
                 try? await Task.sleep(for: .milliseconds(5))
             }
@@ -119,8 +121,12 @@ enum LossTest {
                 microphone = nil
                 coordinator.startRealtimeRecording()
                 dictating = true
-            case "cancel": coordinator.cancel()
-            case "switch": desk.frontmost += 1
+            case "cancel":
+                coordinator.cancel()
+                report(Line(state: "canceled"))
+            case "switch":
+                desk.frontmost += 1
+                report(Line(state: "switched"))
             default: break
             }
         }

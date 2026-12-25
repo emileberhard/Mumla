@@ -5,11 +5,12 @@ const parallel = 4;
 const retrySeconds = 45;
 const recoverySeconds = 10;
 const outage = 3000;
+const second = spoken.toReversed();
 
 interface Scenario {
   name: string;
   spokenUntilKill?: number;
-  transcripts?: number;
+  expected?: string[][];
   pasted?: number;
   run(bench: Bench): Promise<Line | undefined>;
 }
@@ -27,19 +28,15 @@ async function outcome(
 }
 
 async function stopped(launch: Launch, times = 1) {
-  if (!(await launch.until(["stopped", "gaveUp"], 20, times)))
-    throw new Error("The recording never ended");
-}
-
-async function dies(launch: Launch) {
-  await launch.died();
+  await launch.until(["stopped"], 20, times);
 }
 
 function killedAt(state: State): Scenario["run"] {
   return async (bench) => {
     const launch = await bench.record(state);
     launch.start();
-    await dies(launch);
+    await launch.until([state], 20);
+    await launch.died();
     return outcome(bench.recover(), recoverySeconds);
   };
 }
@@ -59,6 +56,7 @@ const scenarios: Scenario[] = [
   },
   {
     name: "Nothing goes wrong",
+    pasted: 1,
     async run(bench) {
       const launch = await bench.record();
       launch.start();
@@ -155,7 +153,8 @@ const scenarios: Scenario[] = [
   },
   {
     name: "Second dictation while the first waits for the network",
-    transcripts: 2,
+    expected: [spoken, second],
+    pasted: 1,
     async run(bench) {
       const launch = await bench.record();
       launch.start();
@@ -163,6 +162,7 @@ const scenarios: Scenario[] = [
       bench.network.cut();
       await stopped(launch);
       await Bun.sleep(outage);
+      await bench.speakNext(second);
       launch.start();
       await launch.until(["half"], 20, 2);
       await bench.network.restore();
@@ -172,15 +172,14 @@ const scenarios: Scenario[] = [
   },
   {
     name: "Canceled while waiting for the text",
-    transcripts: 0,
+    expected: [],
     async run(bench) {
       const launch = await bench.record();
       bench.provider.hold();
       launch.start();
       await bench.provider.heardEverything();
       await stopped(launch);
-      launch.cancel();
-      await Bun.sleep(500);
+      await launch.cancel();
       bench.provider.release();
       await Bun.sleep(12_000);
       return launch.quit();
@@ -188,7 +187,7 @@ const scenarios: Scenario[] = [
   },
   {
     name: "Canceled while the recording is sent again",
-    transcripts: 0,
+    expected: [],
     pasted: 0,
     async run(bench) {
       const launch = await bench.record();
@@ -197,9 +196,8 @@ const scenarios: Scenario[] = [
       await bench.provider.heardEverything();
       bench.provider.hold();
       await stopped(launch);
-      await bench.provider.heardEverything();
-      launch.cancel();
-      await Bun.sleep(500);
+      await bench.provider.heardEverything(2);
+      await launch.cancel();
       bench.provider.release();
       await Bun.sleep(12_000);
       return launch.quit();
@@ -214,8 +212,7 @@ const scenarios: Scenario[] = [
       launch.start();
       await bench.provider.heardEverything();
       await stopped(launch);
-      launch.switchApp();
-      await Bun.sleep(500);
+      await launch.switchApp();
       bench.provider.release();
       return outcome(launch, retrySeconds);
     },
@@ -311,7 +308,7 @@ const scenarios: Scenario[] = [
       bench.network.cut();
       launch.start();
       await stopped(launch);
-      await Bun.sleep(1500);
+      await launch.until(["sealed"], 20);
       await launch.quit();
       await bench.network.restore();
       return outcome(bench.recover(), recoverySeconds);
@@ -324,7 +321,7 @@ const scenarios: Scenario[] = [
       bench.network.cut();
       launch.start();
       await stopped(launch);
-      await Bun.sleep(1500);
+      await launch.until(["sealed"], 20);
       await launch.quit();
       const next = bench.recover();
       await next.until(["ready"], 10);
@@ -339,13 +336,11 @@ const scenarios: Scenario[] = [
     async run(bench) {
       const launch = await bench.record("half");
       launch.start();
-      await dies(launch);
+      await launch.until(["half"], 20);
+      await launch.died();
       bench.provider.hold();
       const second = bench.recover();
-      await Promise.race([
-        bench.provider.heardEverything(),
-        Bun.sleep(recoverySeconds * 1000),
-      ]);
+      await bench.provider.heardEverything();
       await second.kill();
       bench.provider.release();
       return outcome(bench.recover(), recoverySeconds);
@@ -368,35 +363,36 @@ interface Result {
 
 function judge(
   end: Line | undefined,
-  timesPasted: number,
-  { spokenUntilKill, transcripts = 1, pasted }: Scenario,
+  pastes: (string | undefined)[],
+  { spokenUntilKill, expected = [spoken], pasted }: Scenario,
 ) {
   const history = end?.history;
   if (!history) return { passed: false, finding: "the app did not answer" };
   const count = `${history.length || "no"} transcript${history.length === 1 ? "" : "s"}`;
-  if (history.length !== transcripts) return { passed: false, finding: count };
-  if (end.recordings !== Math.max(1, transcripts))
+  if (history.length !== expected.length) return { passed: false, finding: count };
+  if (end.recordings !== Math.max(1, expected.length))
     return { passed: false, finding: `${end.recordings ?? 0} recordings` };
-  if (timesPasted > transcripts || (pasted ?? timesPasted) !== timesPasted)
-    return { passed: false, finding: `pasted ${timesPasted} times` };
-  const needed = spokenUntilKill ? spokenUntilKill - 1 : spoken.length;
-  for (const text of history) {
-    const heard = text.match(/[a-z]+/g) ?? [];
-    if (
-      heard.length < needed ||
-      heard.some((word, index) => word !== spoken[index])
-    )
-      return {
-        passed: false,
-        finding: `${heard.length} of ${spokenUntilKill ?? spoken.length} words: ${heard.join(" ")}`,
-      };
+  if (
+    pastes.length > Math.min(1, expected.length) ||
+    (pasted !== undefined && pasted !== pastes.length)
+  )
+    return { passed: false, finding: `pasted ${pastes.length} times` };
+
+  const remaining = [...history];
+  for (const phrase of expected) {
+    const index = remaining.findIndex((text) => {
+      const heard = text.match(/[a-z]+/gi) ?? [];
+      return (
+        heard.length >= (spokenUntilKill ? spokenUntilKill - 1 : phrase.length) &&
+        heard.every((word, i) => word === phrase[i])
+      );
+    });
+    if (index < 0) return { passed: false, finding: "missing or altered words" };
+    const [saved] = remaining.splice(index, 1);
+    if (!remaining.length && pastes.length && pastes[0] !== saved)
+      return { passed: false, finding: "pasted the wrong text" };
   }
   return { passed: true, finding: count };
-}
-
-function timesPasted(bench: Bench) {
-  const lines = bench.launches.flatMap((launch) => launch.lines);
-  return lines.filter(({ state }) => state === "text").length;
 }
 
 function secondsToText(bench: Bench) {
@@ -415,8 +411,13 @@ async function measure(
   const bench = await Bench.open(binary, library);
   let verdict: ReturnType<typeof judge>;
   let problems: string[] = [];
+  let pastes: (string | undefined)[] = [];
   try {
-    verdict = judge(await scenario.run(bench), timesPasted(bench), scenario);
+    const end = await scenario.run(bench);
+    pastes = bench.launches.flatMap((launch) =>
+      launch.lines.filter(({ state }) => state === "text").map(({ text }) => text),
+    );
+    verdict = judge(end, pastes, scenario);
   } catch (error) {
     verdict = { passed: false, finding: `bench error: ${error}` };
   } finally {
@@ -427,7 +428,7 @@ async function measure(
     name: scenario.name,
     library,
     ...verdict,
-    pasted: timesPasted(bench),
+    pasted: pastes.length,
     requests: bench.provider.requests,
     waited: secondsToText(bench),
     seconds: (Date.now() - startedAt) / 1000,
