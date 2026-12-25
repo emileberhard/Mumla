@@ -9,6 +9,7 @@ enum SharedPreferenceKey {
     static let voices = "voices"
     static let voiceForgottenAt = "voiceForgottenAt"
     static let transcriptStyle = "transcriptStyle"
+    static let wordSuggestions = "wordSuggestions"
 }
 
 @MainActor

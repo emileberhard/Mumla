@@ -76,6 +76,16 @@
       },
       "shouldTranslate" : false
     },
+    "%@, heard as %@" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, hördes som %@"
+          }
+        }
+      }
+    },
     "%lld free minutes every month." : {
       "localizations" : {
         "en" : {
@@ -202,6 +212,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld min kvar"
+          }
+        }
+      }
+    },
+    "%lld New Words?" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld New Word?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld New Words?"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld nytt ord?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld nya ord?"
+                }
+              }
+            }
           }
         }
       }
@@ -405,6 +455,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lägg till"
+          }
+        }
+      }
+    },
+    "Add %@" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lägg till %@"
+          }
+        }
+      }
+    },
+    "Add %@ After All" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lägg till %@ ändå"
           }
         }
       }
@@ -959,6 +1029,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dölj tangentbordet"
+          }
+        }
+      }
+    },
+    "Don't Add %@" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lägg inte till %@"
           }
         }
       }
@@ -1520,6 +1600,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Aldrig"
+          }
+        }
+      }
+    },
+    "New Words…" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nya ord…"
           }
         }
       }

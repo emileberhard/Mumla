@@ -54,6 +54,7 @@ struct MumlaApp: App {
     var body: some Scene {
         MenuBarExtra {
             MenuBarContent(coordinator: coordinator)
+                .modelContainer(coordinator.dataStore.container)
         } label: {
             MenuBarStatusLabel(coordinator: coordinator)
         }
@@ -118,6 +119,15 @@ struct MenuBarContent: View {
         .pickerStyle(.inline)
 
         Divider()
+
+        PendingWordSuggestions(coordinator.dataStore.wordSuggestions.all) { suggestions in
+            if !suggestions.isEmpty {
+                Button("New Words…") {
+                    showSettings(.dictionary, coordinator: coordinator, openSettings: openSettings)
+                }
+                .badge(suggestions.count)
+            }
+        }
 
         Button("Transcripts…") {
             showSettings(.transcripts, coordinator: coordinator, openSettings: openSettings)
@@ -189,7 +199,9 @@ struct SettingsView: View {
                 TranscriptsTab(coordinator: coordinator)
             }
             Tab("Dictionary", systemImage: "character.book.closed", value: .dictionary) {
-                DictionarySettingsTab(coordinator: coordinator)
+                PendingWordSuggestions(coordinator.dataStore.wordSuggestions.all) {
+                    DictionarySettingsTab(coordinator: coordinator, suggestions: $0)
+                }
             }
             Tab("General", systemImage: "gear", value: .general) {
                 GeneralSettingsTab(coordinator: coordinator)
@@ -424,9 +436,11 @@ private struct PermissionStatusRow: View {
 // MARK: - Dictionary Tab
 struct DictionarySettingsTab: View {
     @Bindable var coordinator: FlowCoordinator
+    let suggestions: [WordSuggestion]
     @Query(
         filter: #Predicate<VocabularyEntry> { !$0.isTombstone },
-        sort: [SortDescriptor(\VocabularyEntry.text, comparator: .localizedStandard), SortDescriptor(\VocabularyEntry.id)]
+        sort: [SortDescriptor(\VocabularyEntry.text, comparator: .localizedStandard), SortDescriptor(\VocabularyEntry.id)],
+        animation: .snappy
     ) private var entries: [VocabularyEntry]
     @State private var selection = Set<String>()
     @State private var newWord = ""
@@ -439,18 +453,28 @@ struct DictionarySettingsTab: View {
     var body: some View {
         VStack(spacing: 0) {
             List(selection: $selection) {
-                ForEach(entries, id: \.id) { entry in
-                    HStack {
-                        if editingID == entry.id {
-                            TextField("Word or phrase", text: $editingText)
-                                .textFieldStyle(.plain)
-                                .focused($isEditingFocused)
-                                .onSubmit { saveEdit(entry) }
-                                .onExitCommand { editingID = nil }
-                        } else {
-                            Text(entry.text)
+                WordSuggestionsSection(suggestions: suggestions) {
+                    coordinator.addVocabularyTerm($0.term)
+                } refuse: {
+                    coordinator.dataStore.refuseVocabularyTerm($0.term)
+                }
+                .selectionDisabled()
+                Section {
+                    ForEach(entries, id: \.id) { entry in
+                        HStack {
+                            if editingID == entry.id {
+                                TextField("Word or phrase", text: $editingText)
+                                    .textFieldStyle(.plain)
+                                    .focused($isEditingFocused)
+                                    .onSubmit { saveEdit(entry) }
+                                    .onExitCommand { editingID = nil }
+                            } else {
+                                Text(entry.text)
+                            }
                         }
                     }
+                } header: {
+                    if !suggestions.isEmpty { Text("Dictionary") }
                 }
             }
             .contextMenu(forSelectionType: String.self) { ids in
@@ -463,7 +487,7 @@ struct DictionarySettingsTab: View {
             }
             .onDeleteCommand { delete(selection) }
             .overlay {
-                if entries.isEmpty && !isAddingWord {
+                if entries.isEmpty && suggestions.isEmpty && !isAddingWord {
                     ContentUnavailableView("No Words", systemImage: "character.book.closed")
                 }
             }
