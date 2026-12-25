@@ -19,6 +19,7 @@ mumla list --limit 20
 mumla search 'an idea' --limit 20
 mumla audio --id RECORDING_UUID --output /tmp/original.caf
 mumla dictionary list
+mumla dictionary --account ACCOUNT_HASH list
 mumla dictionary add 'a name' 'another term'
 mumla dictionary remove 'a name'
 mumla legacy inspect
@@ -26,6 +27,8 @@ mumla legacy reconcile --account ACCOUNT_HASH_FROM_INSPECTION
 mumla --device EXACT_HARDWARE_UDID legacy inspect
 mumla --device EXACT_HARDWARE_UDID legacy reconcile --account ACCOUNT_HASH_FROM_INSPECTION
 ```
+
+Use `--account` after `list`, `search` or `dictionary` to keep a sequence of operations on the same account. Pass the `accountHash` from the first response. The app rejects the request if the active account has changed.
 
 The app must have a confirmed iCloud account. History reads catch up metadata and include legacy transcripts plus shared result versions, retaining their provider and model provenance. List and search never fetch archive audio. Original export verifies length and SHA-256 and refuses to overwrite an existing output. Reconciliation reports remaining outbox counts separately from successful local import. Source files are retained, not deleted. A failed account check, catch-up, malformed persistent store, content conflict or missing original is an error rather than an empty library.
 

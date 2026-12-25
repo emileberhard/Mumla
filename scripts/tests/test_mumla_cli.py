@@ -51,7 +51,7 @@ def test_private_request_round_trip_and_result_readback(
     assert len(requests) == 1
 
 
-def test_dictionary_add_sends_every_term(cli, monkeypatch, tmp_path):
+def test_history_and_dictionary_requests_keep_the_account(cli, monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     requests = []
 
@@ -61,9 +61,12 @@ def test_dictionary_add_sends_every_term(cli, monkeypatch, tmp_path):
         return {"ok": True}
 
     monkeypatch.setattr(cli, "dispatch_and_wait", dispatch)
-    assert cli.main(["dictionary", "add", "Mumla", "Södra Sandby"]) == 0
+    terms = ["Mumla", "Södra Sandby"]
+    assert cli.main(["dictionary", "--account", "a" * 64, "add", *terms]) == 0
     assert requests[0]["operation"] == "dictionary-add"
-    assert requests[0]["terms"] == ["Mumla", "Södra Sandby"]
+    assert requests[0]["terms"] == terms
+    assert cli.main(["list", "--account", "a" * 64, "--offset", "200"]) == 0
+    assert [r["accountHash"] for r in requests] == ["a" * 64, "a" * 64]
 
 
 def test_pending_result_does_not_repeat_operation(cli, monkeypatch, tmp_path, capsys):
