@@ -122,7 +122,10 @@ struct KeyboardRecoveryTests {
         let record = try KeyboardAttemptRecord(.init(id: id, startedAt: .now, archive: .local, owner: "first", state: .writing,
                                                      lease: CaptureLease(bootSession: "boot", launch: UUID(), beat: 0)), in: inbox)
         let (sealed, seal) = AsyncStream.makeStream(of: Bool.self)
-        let sealing = Task { await sealed.first { _ in true } ?? false }
+        let sealing = Task {
+            for await hasAudio in sealed { return hasAudio }
+            return false
+        }
         var atDelivery: DictationEntry?
 
         let completion = Task {

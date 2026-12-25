@@ -1,4 +1,5 @@
 import Foundation
+import SpeechKit
 
 @MainActor
 final class KeyboardAttemptRecord {
