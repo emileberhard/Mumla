@@ -196,9 +196,9 @@ final class KeyboardViewController: UIInputViewController {
         Task { @MainActor in
             do throws(KeyboardRuntime.StartFailure) {
                 try await runtime.start(in: view, attempt: attempt.id, documentIdentifier: attempt.documentIdentifier)
-            } catch .microphone {
-                bridge.microphoneFailed(attempt: attempt)
-            } catch .blocked {}
+            } catch {
+                if error == .microphone { bridge.microphoneFailed(attempt: attempt) }
+            }
             mirrorRuntime()
         }
     }
