@@ -48,6 +48,23 @@ struct KeyboardDictationRoutingTests {
         #expect(attempts.newestClaimed() == nil)
     }
 
+    @Test func startingTheNewestLaunchDoesNotBringBackAnOlderOne() throws {
+        let attempts = try Self.attempts()
+        defer { try? FileManager.default.removeItem(at: attempts.root) }
+        let now = Date(timeIntervalSince1970: 1_000)
+        let first = LaunchAttempt(id: UUID(), documentIdentifier: UUID(), createdAt: now - 1)
+        let retry = LaunchAttempt(id: UUID(), documentIdentifier: UUID(), createdAt: now)
+        for request in [first, retry] {
+            try attempts.request(request)
+            #expect(attempts.claim(request.id, now: now) == request)
+        }
+
+        let newest = try #require(attempts.newestClaimed(now: now))
+        #expect(attempts.start(newest.id, now: now) == retry)
+        #expect(attempts.newestClaimed(now: now) == nil)
+        #expect(attempts.start(first.id, now: now) == nil)
+    }
+
     @Test(arguments: [-1.0, LaunchAttempts.claimWindow])
     func aRequestedLaunchKeepsItsDocumentAndOnlyStartsWithinTheClaimWindow(age: TimeInterval) throws {
         let attempts = try Self.attempts()

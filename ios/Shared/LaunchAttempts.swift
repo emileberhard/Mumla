@@ -46,16 +46,23 @@ nonisolated struct LaunchAttempts: Sendable {
     }
 
     func newestClaimed(now: Date = Date()) -> LaunchAttempt? {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: claimed.path)) ?? []
-        return names.compactMap { freshAttempt(at: claimed.appending(path: $0), now: now) }
-            .max { $0.createdAt < $1.createdAt }
+        func newest(in folder: URL) -> LaunchAttempt? {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            return names.compactMap { freshAttempt(at: folder.appending(path: $0), now: now) }
+                .max { $0.createdAt < $1.createdAt }
+        }
+
+        guard let attempt = newest(in: claimed) else { return nil }
+        if let last = newest(in: started), last.createdAt >= attempt.createdAt { return nil }
+        return attempt
     }
 
     func start(_ id: UUID, now: Date = Date()) -> LaunchAttempt? {
+        guard let attempt = newestClaimed(now: now), attempt.id == id else { return nil }
         try? FileManager.default.createDirectory(at: started, withIntermediateDirectories: true)
         let destination = started.appending(path: id.uuidString)
         guard rename(claimed.appending(path: id.uuidString).path, destination.path) == 0 else { return nil }
-        return freshAttempt(at: destination, now: now)
+        return attempt
     }
 
     func isExpired(_ id: UUID, now: Date = Date()) -> Bool {
