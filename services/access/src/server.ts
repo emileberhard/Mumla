@@ -871,6 +871,7 @@ export class AccessService {
           body: prepared.body,
           signal: uploadSignal,
           redirect: "error",
+          timeout: false,
         },
       );
       phases.mark("upstream");

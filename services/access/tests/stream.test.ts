@@ -851,6 +851,29 @@ test("router connection failure releases the hold without charging", async () =>
   expect(await used()).toMatchObject({ used_seconds: 0, in_flight_seconds: 0 });
 });
 
+test("a provider that never answers is ended by the grant deadline without charging", async () => {
+  const silent = Promise.withResolvers<Response>();
+  const { store, grant, used, open } = await setup(async (request) => {
+    await request.arrayBuffer();
+    return silent.promise;
+  });
+  const claim = store.claim.bind(store);
+  spyOn(store, "claim").mockImplementation((token, now) => ({
+    ...claim(token, now),
+    deadline: now + 500,
+  }));
+  expect(await dictate(open, (await grant(10)).token)).toEqual([
+    {
+      type: "error",
+      status: 502,
+      code: "transcription_failed",
+      id: expect.any(String),
+    },
+  ]);
+  expect(await used()).toMatchObject({ used_seconds: 0, in_flight_seconds: 0 });
+  silent.resolve(new Response());
+});
+
 test("early upstream rejection ends an unfinished stream and releases the hold", async () => {
   const { grant, used, open } = await setup(
     async () => new Response(null, { status: 429 }),

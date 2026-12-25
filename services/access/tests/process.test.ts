@@ -12,11 +12,15 @@ const main = new URL("../src/main.ts", import.meta.url).pathname;
 const preload = new URL("fixtures/cloudkit-preload.ts", import.meta.url)
   .pathname;
 
-async function fixture(upstream: (request: Request) => Promise<Response>) {
+async function fixture(
+  upstream: (request: Request) => Promise<Response>,
+  environment: Record<string, string> = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), "mumla-process-test-"));
   const router = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     fetch(request) {
       if (new URL(request.url).pathname === "/health")
         return Response.json({ service: "llm-router", status: "ok" });
@@ -39,7 +43,7 @@ async function fixture(upstream: (request: Request) => Promise<Response>) {
     routerOrigin: router.url.origin,
     routerKey: "synthetic-router-key",
     operatorToken: "synthetic-operator-token-with-32-characters",
-    freeMonthlySeconds: 60,
+    freeMonthlySeconds: 600,
     subjectOverrides: {},
     ...syntheticPolicy,
   };
@@ -60,7 +64,11 @@ async function fixture(upstream: (request: Request) => Promise<Response>) {
         "--config",
         configPath,
       ],
-      { stdout: "pipe", stderr: "pipe" },
+      {
+        env: { ...process.env, ...environment },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
     );
     processes.push(child);
     const stderr = new Response(child.stderr).text();
@@ -226,3 +234,54 @@ test("failed settlement COMMIT fences, exits nonzero and recovers without a stuc
     await state.close();
   }
 });
+
+async function streamPaced(seconds: number, environment = {}) {
+  const state = await fixture(async (request) => {
+    const form = await request.formData();
+    const audio = form.get("audio") as File;
+    return Response.json({
+      combinedPhrases: [{ text: `${audio.size - 44} bytes` }],
+    });
+  }, environment);
+  try {
+    await state.start();
+    expect((await state.open()).status).toBe(200);
+    const grant = await (
+      await state.call("/v1/dictations", "POST", {
+        maximum_audio_seconds: seconds,
+      })
+    ).json();
+    const { socket, closed } = streamDictation(
+      `http://127.0.0.1:${state.config.listenPort}`,
+      grant.token,
+      [start],
+    );
+    await new Promise((resolve) => socket.addEventListener("open", resolve));
+    const started = performance.now();
+    for (let frame = 1; frame <= seconds * 10; frame++) {
+      await Bun.sleep(started + frame * 100 - performance.now());
+      if (socket.readyState !== WebSocket.OPEN) break;
+      socket.send(pcm(1600));
+    }
+    if (socket.readyState === WebSocket.OPEN) socket.send(finish);
+    expect(await closed).toEqual([
+      {
+        type: "result",
+        text: `${seconds * 32_000} bytes`,
+        id: expect.any(String),
+      },
+    ]);
+  } finally {
+    await state.close();
+  }
+}
+
+test("a dictation outlasts Bun's idle timeout on the silent provider response", async () => {
+  await streamPaced(10, { BUN_CONFIG_HTTP_IDLE_TIMEOUT: "4" });
+}, 20_000);
+
+test.if(process.env.MUMLA_LONG_STREAM === "1")(
+  "a seven-minute dictation outlasts Bun's default idle timeout",
+  () => streamPaced(420),
+  480_000,
+);
