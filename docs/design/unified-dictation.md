@@ -129,11 +129,14 @@ pass at once; otherwise `TranscriptionRetries` follows `DictationRetrySchedule`
 and then every ten minutes, and on iOS the background refresh task runs one pass.
 
 A resend after an unanswered send can charge the same speech twice, so an entry
-counts its uncertain sends and stops at three. The recording then keeps its
-Transcribe Again button, as does one the service cannot take. A cancel keeps the
-recording and ends the entry. A tap shorter than half a second without text
-leaves no row. Text that arrives after a minute, with another app in front (Mac)
-or in another document (keyboard), goes to Transcripts without being pasted.
+counts each send before it leaves, takes the count back when the service never
+dispatched it, and stops at three. The recording then keeps its Transcribe Again
+button, as does one the service cannot take. The third send waits until ten
+minutes after the second, so one bad connection cannot use them all; Transcribe
+Again never waits. A cancel keeps the recording and ends the entry. A tap
+shorter than half a second without text leaves no row. Text that arrives after a
+minute, with another app in front (Mac) or in another document (keyboard), goes
+to Transcripts without being pasted.
 
 The implementation follows Apple's [Task lifetime contract](https://developer.apple.com/documentation/swift/task)
 and [structured-concurrency guidance](https://developer.apple.com/videos/play/wwdc2023/10170/).

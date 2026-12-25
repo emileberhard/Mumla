@@ -21,13 +21,6 @@ nonisolated enum AccessStreamFailure: Error, Equatable, StructuredDiagnosticErro
         }
     }
 
-    static func isCancellation(_ error: any Error) -> Bool {
-        switch error {
-        case is CancellationError, RealtimeDictationError.connectionFailed(is CancellationError): true
-        default: false
-        }
-    }
-
     var diagnosticCode: Int? {
         guard case .refused(let status, _) = self else { return nil }
         return status

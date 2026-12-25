@@ -64,6 +64,11 @@ struct UnfinishedDictationsTests {
         #expect(bench.store.needsTranscript(live.id))
 
         bench.clock.advance()
+        await bench.clock.untilSleeping(2)
+        #expect(bench.finishes == 2)
+
+        try bench.passTheLastPause(live.id, in: bench.inbox)
+        bench.clock.advance()
         #expect(await bench.settled())
         #expect(bench.finishes == UnfinishedDictations.maximumUncertainDispatches)
         #expect(bench.store.needsTranscript(live.id))
@@ -78,7 +83,8 @@ struct UnfinishedDictationsTests {
         #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .neverDispatched)
         for pause in 1...2 {
             await bench.clock.untilSleeping(pause)
-            #expect(bench.inbox.entry(live.id) != nil)
+            #expect(bench.inbox.entry(live.id)?.uncertainDispatches == 0)
+            #expect(bench.inbox.entry(live.id)?.lastSentAt == nil)
             bench.clock.advance()
         }
         await bench.clock.untilSleeping(3)
@@ -87,6 +93,53 @@ struct UnfinishedDictationsTests {
         #expect(await bench.settled())
         #expect(bench.history == ["Synthetic text. "])
         #expect(bench.clock.requested == [.seconds(10), .seconds(30), .seconds(60)])
+    }
+
+    @Test func aGrantCanceledByAnAccountNoticeIsNotACanceledDictation() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let live = try await bench.record(grants: SyntheticGrants([.failure(CancellationError()), .failure(CancellationError())]))
+
+        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .neverDispatched)
+        await bench.clock.untilSleeping(1)
+        #expect(bench.inbox.entry(live.id)?.disposition == .neverDispatched)
+        bench.clock.advance()
+
+        #expect(await bench.settled())
+        #expect(bench.history == ["Synthetic text. "])
+    }
+
+    @Test func anAppKilledDuringEverySendStopsAfterThreeAndKeepsTheRecording() async throws {
+        let bench = try await RecoveryBench(answers: [.silence])
+        let id = try await bench.leave(.neverSent, in: bench.inbox)
+        for launch in 1...UnfinishedDictations.maximumUncertainDispatches {
+            bench.relaunch()
+            bench.unfinished.retries.retryNow()
+            #expect(await eventually { bench.finishes == launch })
+            #expect(bench.inbox.entry(id)?.uncertainDispatches == launch)
+            try bench.passTheLastPause(id, in: bench.inbox)
+        }
+
+        bench.relaunch()
+        bench.unfinished.retries.retryNow()
+
+        #expect(await bench.settled())
+        #expect(bench.finishes == UnfinishedDictations.maximumUncertainDispatches)
+        #expect(bench.store.needsTranscript(id))
+    }
+
+    @Test func aDictationCanceledInTheKeyboardIsNeverSent() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let id = try await bench.leave(.neverSent, in: bench.keyboard)
+        var entry = try #require(bench.keyboard.entry(id))
+        entry.disposition = .canceled
+        try bench.keyboard.save(entry)
+
+        await bench.unfinished.retries.retryAndWait()
+
+        #expect(bench.keyboard.entry(id) == nil)
+        #expect(bench.store.hasRecording(id))
+        #expect(bench.history.isEmpty)
+        #expect(bench.finishes == 0)
     }
 
     @Test func aCanceledDictationKeepsItsRecordingAndAsksForNothingMore() async throws {
@@ -176,7 +229,13 @@ struct UnfinishedDictationsTests {
 
     @Test func transcribeAgainSendsAWaitingDictationAtOnce() async throws {
         let bench = try await RecoveryBench(answers: [.text])
-        let id = try await bench.leave(.neverSent, in: bench.inbox)
+        let id = try await bench.leave(.sentWithoutAnswer, in: bench.inbox)
+        var entry = try #require(bench.inbox.entry(id))
+        entry.uncertainDispatches = UnfinishedDictations.maximumUncertainDispatches - 1
+        entry.lastSentAt = .now
+        try bench.inbox.save(entry)
+        await bench.unfinished.retries.retryAndWait()
+        #expect(bench.finishes == 0)
 
         try await bench.unfinished.transcribeAgain(id)
 
@@ -217,9 +276,12 @@ struct UnfinishedDictationsTests {
 
         await bench.unfinished.retries.retryAndWait()
 
-        #expect(bench.inbox.entry(id) != nil)
+        let entry = try #require(bench.inbox.entry(id))
         #expect(!bench.store.hasRecording(id))
         #expect(bench.finishes == 0)
+        await #expect(throws: DictationLibraryError.accountChanged) {
+            try await bench.store.importCapture(entry, folder: bench.inbox.captureFolder(id), source: "synthetic")
+        }
     }
 
     @Test func anEntryFromTheEarlierFormatCountsItsUncertainSend() async throws {
@@ -235,6 +297,7 @@ struct UnfinishedDictationsTests {
         await bench.unfinished.retries.retryAndWait()
         #expect(bench.keyboard.entry(id)?.uncertainDispatches == 2)
 
+        try bench.passTheLastPause(id, in: bench.keyboard)
         await bench.unfinished.retries.retryAndWait()
         #expect(bench.keyboard.entry(id) == nil)
         #expect(bench.store.needsTranscript(id))
@@ -290,7 +353,7 @@ private final class RecoveryBench {
     let access: MumlaAccess
     let clock = ManualClock()
     let keyboard: DictationInbox
-    let unfinished: UnfinishedDictations
+    private(set) var unfinished: UnfinishedDictations
     var inbox: DictationInbox { store.unfinishedDictations }
 
     init(archive: DictationEntry.Archive = .local, answers: [UnfinishedDictationsTests.Answer], usedSeconds: Int = 0, accountReachable: Bool = true) async throws {
@@ -311,7 +374,6 @@ private final class RecoveryBench {
         service = StubAccessService(origin: streams.origin)
         service.alwaysReply("POST /v1/dictations", 201, StubAccessService.grant("synthetic-grant", samples: AccessGrant.maximumAudioSeconds * AccessGrant.sampleRate))
         let session = StoredAccessSession(token: "s0", expiresAt: .now + 20 * 86_400, account: FakeAccessIdentity.account, subject: FakeAccessIdentity.subject)
-        let clock = clock
         access = MumlaAccess(client: service.client(store: MemoryAccessSessionStore(session)), sleep: { _ in try await Task.sleep(for: .seconds(600)) })
         await cloud.setReachable(accountReachable)
         let cloud = cloud
@@ -322,10 +384,7 @@ private final class RecoveryBench {
                 makeArchive: { try DictationArchive(directory: $0.appending(path: "archive"), capacityBytes: 64 * 1_024 * 1_024, cloud: cloud) }
             ))
         keyboard = DictationInbox(root: root.appending(path: "KeyboardCaptures"))
-        unfinished = UnfinishedDictations(
-            dataStore: store, access: access, keyboard: keyboard,
-            settings: { DictationRequest(languages: ["en"], vocabulary: [], style: .clean) }, voice: { nil }, sleep: { try await clock.sleep($0) }
-        )
+        unfinished = Self.launch(store: store, access: access, keyboard: keyboard, clock: clock)
         setUsedSeconds(usedSeconds)
         guard archive == .library, accountReachable else { return }
         let store = store
@@ -336,6 +395,23 @@ private final class RecoveryBench {
     deinit {
         streams.stop()
         try? FileManager.default.removeItem(at: root)
+    }
+
+    private static func launch(store: MumlaDataStore, access: MumlaAccess, keyboard: DictationInbox, clock: ManualClock) -> UnfinishedDictations {
+        UnfinishedDictations(
+            dataStore: store, access: access, keyboard: keyboard,
+            settings: { DictationRequest(languages: ["en"], vocabulary: [], style: .clean) }, voice: { nil }, sleep: { try await clock.sleep($0) }
+        )
+    }
+
+    func relaunch() {
+        unfinished = Self.launch(store: store, access: access, keyboard: keyboard, clock: clock)
+    }
+
+    func passTheLastPause(_ id: UUID, in inbox: DictationInbox) throws {
+        var entry = try #require(inbox.entry(id))
+        entry.lastSentAt = .now - UnfinishedDictations.pauseBeforeLastSend
+        try inbox.save(entry)
     }
 
     var finishes: Int { finished.value }
@@ -359,16 +435,17 @@ private final class RecoveryBench {
         await eventually { inbox.entries().isEmpty && keyboard.entries().isEmpty }
     }
 
-    func begin() async throws -> LiveDictation {
+    func begin(grants: (any DictationGrants)? = nil) async throws -> LiveDictation {
         let id = UUID()
-        let grant = GrantedDictation.requestGrant(from: access)
-        return try await unfinished.begin(id: id) { [access] request, voice in
-            GrantedDictation.live(id: id, request: request, grants: access, grant: grant, voice: voice, onAudioLimitReached: {})
+        let grants = grants ?? access
+        let grant = GrantedDictation.requestGrant(from: grants)
+        return try await unfinished.begin(id: id) { request, voice in
+            GrantedDictation.live(id: id, request: request, grants: grants, grant: grant, voice: voice, onAudioLimitReached: {})
         }
     }
 
-    func record() async throws -> LiveDictation {
-        let live = try await begin()
+    func record(grants: (any DictationGrants)? = nil) async throws -> LiveDictation {
+        let live = try await begin(grants: grants)
         live.original.write(try SyntheticCapture.audio(frames: 96_000))
         live.dictation.append(Data(repeating: 1, count: 64_000))
         return live

@@ -62,6 +62,7 @@ nonisolated struct DictationOutcome: Sendable {
 
 nonisolated final class GrantedDictation: Sendable {
     static let maximumBatchAttempts = 3
+    static let latestDelivery: Duration = .seconds(60)
     private static let serviceMargin: Duration = .seconds(90)
     private static let toleratedOverrunSamples = AccessGrant.sampleRate
 
@@ -120,7 +121,6 @@ nonisolated final class GrantedDictation: Sendable {
             }
             return .complete(transcript, model: model, fallbackReason: completion.fallbackReason, timing: timing)
         }
-        guard !AccessStreamFailure.isCancellation(failure) else { return .canceled(model: model) }
         let uncertain = timing?.streamOpenedAt != nil && !AccessStreamFailure.isUndispatched(failure) ? 1 : 0
         if AccessFailure(in: failure)?.refusesDictation == true {
             return .failed(failure, model: model, uncertainDispatches: uncertain, fallbackReason: completion.fallbackReason, timing: timing)
@@ -206,7 +206,7 @@ nonisolated final class GrantedDictation: Sendable {
                 return .complete(pasteable.map { AccessTranscript(text: $0, voices: transcript.voices, unfilteredText: transcript.unfilteredText) },
                                  model: model)
             } catch {
-                guard !Task.isCancelled, !(error is CancellationError) else { return .canceled(model: model) }
+                guard !Task.isCancelled else { return .canceled(model: model) }
                 let undispatched = AccessStreamFailure.isUndispatched(error)
                 if undispatched, attempt < maximumBatchAttempts {
                     attempt += 1

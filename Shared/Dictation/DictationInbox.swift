@@ -27,6 +27,13 @@ nonisolated struct DictationEntry: Codable, Equatable, Sendable {
     var disposition: DictationDisposition?
     var result: Result?
     var uncertainDispatches: Int?
+    var lastSentAt: Date?
+
+    mutating func apply(_ outcome: DictationOutcome) {
+        disposition = outcome.disposition
+        uncertainDispatches = outcome.uncertainDispatches
+        if outcome.uncertainDispatches > 0 { lastSentAt = .now }
+    }
 }
 
 nonisolated struct DictationInbox: Sendable {

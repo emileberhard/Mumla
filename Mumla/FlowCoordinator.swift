@@ -496,6 +496,13 @@ final class FlowCoordinator {
         stopRecording()
     }
 
+    private func stopRefused(_ captureID: UUID, _ refusal: AccessFailure) {
+        guard self.captureID == captureID else { return }
+        guard capture == nil else { return stopRecording(captureID: captureID) }
+        endDictation { $0.cancel($1) }
+        showError(TranscriptionFailureMessage.text(for: refusal, allowance: access.state))
+    }
+
     func cancel() {
         AppDiagnostics.info("Cancel realtime recording requested", category: "recording")
         endDictation { $0.cancel($1) }
@@ -559,9 +566,10 @@ final class FlowCoordinator {
             case .success(let reserved) where self?.captureID == captureID:
                 self?.recordingLimit = reserved.audioLimit
                 self?.scheduleRecordingStop(captureID: captureID)
-            case .failure(let error) where AccessFailure(in: error)?.refusesDictation == true:
-                self?.stopRecording(captureID: captureID)
-            default:
+            case .failure(let error):
+                guard let refusal = AccessFailure(in: error), refusal.refusesDictation else { return }
+                self?.stopRefused(captureID, refusal)
+            case .success:
                 break
             }
         }
@@ -615,7 +623,7 @@ final class FlowCoordinator {
         finishing = dictation
         state = .processing
         let patience = Task { [weak self] in
-            do { try await Task.sleep(for: UnfinishedDictations.latestDelivery) } catch { return }
+            do { try await Task.sleep(for: GrantedDictation.latestDelivery) } catch { return }
             guard let self, finishing === dictation else { return }
             finishing = nil
             showSaved()

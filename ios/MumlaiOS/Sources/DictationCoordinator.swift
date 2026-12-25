@@ -966,7 +966,7 @@ final class DictationCoordinator {
             ])
         )
         let patience = Task {
-            do { try await Task.sleep(for: UnfinishedDictations.latestDelivery) } catch { return }
+            do { try await Task.sleep(for: GrantedDictation.latestDelivery) } catch { return }
             guard finishingDictation === dictation else { return }
             finishingDictation = nil
             savedNotice = TranscriptionFailureMessage.saved

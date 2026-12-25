@@ -41,7 +41,7 @@ final class LiveDictation {
 final class UnfinishedDictations {
     static let maximumUncertainDispatches = 3
     static let shortestDictation: Duration = .milliseconds(500)
-    static let latestDelivery: Duration = .seconds(60)
+    static let pauseBeforeLastSend: TimeInterval = 600
     private static let beatInterval: Duration = .seconds(20)
     private static let accountWait: Duration = .seconds(10)
 
@@ -60,6 +60,7 @@ final class UnfinishedDictations {
     private let voice: @MainActor () async -> OnlyMyVoice?
     private let onRecorded: @MainActor () -> Void
     private let work = DictationLibraryWork(background: AppDictationBackgroundExecution(), onExpiration: {})
+    private let passing = DictationLibraryWork(background: AppDictationBackgroundExecution(), onExpiration: {})
     private let sleep: @MainActor (Duration) async throws -> Void
     private(set) lazy var retries = TranscriptionRetries(sleep: sleep) { [weak self] in await self?.pass() ?? false }
     private var live: [UUID: LiveDictation] = [:]
@@ -278,6 +279,8 @@ final class UnfinishedDictations {
     }
 
     private func pass() async -> Bool {
+        passing.begin()
+        defer { passing.end() }
         let owner = dataStore.partitionOwner
         let waiting = sources.flatMap { source in source.inbox.entries().map { (source: source, entry: $0) } }
             .filter { $0.entry.lease.launch != launch || $0.entry.state == .ready }
@@ -302,7 +305,7 @@ final class UnfinishedDictations {
                     remove(entry, in: source)
                     continue
                 }
-                guard hasMinutes(for: entry) else {
+                guard hasMinutes(for: entry), !Self.isBeforeLastSend(entry) else {
                     stillWaiting = true
                     continue
                 }
@@ -374,9 +377,19 @@ final class UnfinishedDictations {
             report("Saved dictation could not be read", error: error, entry: entry)
             return error
         }
-        let outcome = await GrantedDictation.transcribe(original: original, request: await currentRequest(), grants: access, voice: await voice())
-        guard outcome.disposition != .canceled else { return CancellationError() }
+        let request = await currentRequest()
+        let voice = await voice()
+        let unsent = entry
         let sent = Self.uncertainDispatches(of: entry)
+        entry.uncertainDispatches = sent + 1
+        entry.lastSentAt = .now
+        save(entry, in: source)
+        let outcome = await GrantedDictation.transcribe(original: original, request: request, grants: access, voice: voice)
+        entry = unsent
+        guard outcome.disposition != .canceled else {
+            save(entry, in: source)
+            return CancellationError()
+        }
         apply(outcome, to: &entry)
         entry.uncertainDispatches = sent + outcome.uncertainDispatches
         save(entry, in: source)
@@ -411,14 +424,18 @@ final class UnfinishedDictations {
         uncertainDispatches(of: entry) < maximumUncertainDispatches
     }
 
+    private static func isBeforeLastSend(_ entry: DictationEntry) -> Bool {
+        guard uncertainDispatches(of: entry) == maximumUncertainDispatches - 1, let sentAt = entry.lastSentAt else { return false }
+        return (0..<pauseBeforeLastSend).contains(Date.now.timeIntervalSince(sentAt))
+    }
+
     private static func spoken(_ outcome: DictationOutcome) -> DictationEntry.Result? {
         guard let transcript = outcome.transcript, TranscriptSoundEvents.containsSpeech(transcript.text) else { return nil }
         return DictationEntry.Result(text: transcript.text, unfilteredText: transcript.unfilteredText, model: outcome.model)
     }
 
     private func apply(_ outcome: DictationOutcome, to entry: inout DictationEntry) {
-        entry.disposition = outcome.disposition
-        entry.uncertainDispatches = outcome.uncertainDispatches
+        entry.apply(outcome)
         entry.result = Self.spoken(outcome)
     }
 

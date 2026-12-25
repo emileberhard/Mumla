@@ -871,6 +871,7 @@ final class MumlaDataStore {
     }
 
     func importCapture(_ entry: DictationEntry, folder: URL, source: String) async throws {
+        guard entry.owner == partitionOwner else { throw DictationLibraryError.accountChanged }
         guard !hasRecording(entry.id) else { return }
         let partition = partitionID
         switch entry.archive {

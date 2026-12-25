@@ -217,8 +217,9 @@ A grant binds subject, account period, fixed transcription contract, reservation
 and deadlines. Its opaque token is also 256 random bits, stored only by hash.
 An unused grant expires after 30 seconds and frees its attempt slot. First
 claim is an atomic transition; a second upload with it fails. A dispatched grant
-is not reusable even if its client never receives the response. Do not retry an
-uncertain inference send automatically. A new, explicitly requested attempt has
+is not reusable even if its client never receives the response. An
+uncertain inference send is repeated only within the apps'
+[limit of three](unified-dictation.md#no-dictation-is-lost), and every attempt has
 its own grant and charge. A lost grant response can hold one of the account's
 two attempt slots until its short claim deadline; it cannot produce upstream
 work twice.
