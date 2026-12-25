@@ -14,16 +14,20 @@ nonisolated struct LibraryAgentRequest: Codable, Sendable {
     let offset: Int?
     let id: UUID?
     let terms: [String]?
+    var suggestions: [WordSuggestion]?
 
     func validate(now: Date) throws {
         guard formatVersion == 1, abs(createdAt.timeIntervalSince(now)) < 600,
               ["status", "list", "search", "audio", "export", "legacy-inspect", "legacy-reconcile",
-               "dictionary-list", "dictionary-add", "dictionary-remove"].contains(operation),
+               "dictionary-list", "dictionary-add", "dictionary-remove", "dictionary-suggest", "dictionary-suggestions"].contains(operation),
               (1...200).contains(limit ?? 50), (offset ?? 0) >= 0,
               (text?.utf8.count ?? 0) <= 4_096 else { throw LibraryAgentError.invalidRequest }
         if operation == "search", text?.isEmpty != false { throw LibraryAgentError.invalidRequest }
         if operation == "dictionary-add" || operation == "dictionary-remove" {
             guard let terms, !terms.isEmpty, terms.allSatisfy({ VocabularyTerm.identifier(for: $0) != nil }) else { throw LibraryAgentError.invalidRequest }
+        }
+        if operation == "dictionary-suggest" {
+            guard let suggestions, WordSuggestion.areValid(suggestions) else { throw LibraryAgentError.invalidRequest }
         }
         if operation == "audio", id == nil { throw LibraryAgentError.invalidRequest }
         if operation == "legacy-reconcile", accountHash?.count != 64 { throw LibraryAgentError.invalidRequest }
@@ -79,7 +83,9 @@ final class LibraryAgentInbox {
             guard size <= 16_384 else { throw LibraryAgentError.invalidRequest }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .secondsSince1970
-            let request = try decoder.decode(LibraryAgentRequest.self, from: Data(contentsOf: requestURL))
+            guard let request = try? decoder.decode(LibraryAgentRequest.self, from: Data(contentsOf: requestURL)) else {
+                throw LibraryAgentError.invalidRequest
+            }
             try request.validate(now: .now)
             runningID = id
             #if os(iOS)

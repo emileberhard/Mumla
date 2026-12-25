@@ -66,6 +66,31 @@ def test_dictionary_add_sends_every_term(cli, monkeypatch, tmp_path):
     assert requests[0]["terms"] == ["Mumla", "Södra Sandby"]
 
 
+def test_dictionary_suggest_sends_the_file_within_the_request_limit(
+    cli, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    requests = []
+
+    def dispatch(args, identifier, temporary):
+        request = tmp_path / cli.RELATIVE_ROOT / identifier / "request.json"
+        requests.append(json.loads(request.read_text()))
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "dispatch_and_wait", dispatch)
+    words = tmp_path / "words.json"
+    suggestions = [{"term": "Zephyrine", "heard": ["zeffer één"], "count": 12}]
+    words.write_text(json.dumps(suggestions))
+    assert cli.main(["dictionary", "suggest", "--file", str(words)]) == 0
+    assert requests[0]["operation"] == "dictionary-suggest"
+    assert requests[0]["suggestions"] == suggestions
+
+    words.write_text(json.dumps(suggestions * 400))
+    with pytest.raises(cli.Failure, match="16 KiB"):
+        cli.main(["dictionary", "suggest", "--file", str(words)])
+    assert len(requests) == 1
+
+
 def test_pending_result_does_not_repeat_operation(cli, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(

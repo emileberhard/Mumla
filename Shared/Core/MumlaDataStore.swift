@@ -164,6 +164,7 @@ final class MumlaDataStore {
     private var libraryReceiver: DictationLibraryReceiver?
     private var recentFeed: RecentDictationFeed?
     let activity = LibraryActivity()
+    let wordSuggestions: WordSuggestions
     private var cloudSync: AppCloudSyncCoordinator?
     private(set) var partitionID = UUID()
     private(set) var confirmedAccountID: String?
@@ -219,6 +220,7 @@ final class MumlaDataStore {
         let directory = accountPartitioningEnabled ? AccountPartition.directory(root: root, ownerID: nil) : root
         self.onPersistenceError = onPersistenceError
         syncsHistory = libraryBackend.syncsHistory
+        self.wordSuggestions = WordSuggestions(preferences: cloudSyncEnabled ? CloudPreferenceStore() : nil)
         let initialContainer = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
         let initialArchive = AudioArchive(
             directory: directory,
@@ -295,6 +297,15 @@ final class MumlaDataStore {
             output["changed"] = changed
             output["termCount"] = try activeVocabularyEntries().count
             output["pendingDictionaryChanges"] = try context.fetchCount(FetchDescriptor<VocabularySyncChange>())
+        case "dictionary-suggest":
+            guard let suggestions = request.suggestions else { throw LibraryAgentError.invalidRequest }
+            let outcome = try suggestWords(suggestions)
+            output["kept"] = outcome.kept
+            output["known"] = outcome.known
+            output["refused"] = outcome.refused
+        case "dictionary-suggestions":
+            output["pending"] = try JSONSerialization.jsonObject(with: encoder.encode(pendingWordSuggestions()))
+            output["refused"] = try refusedVocabularyTerms()
         case "list", "search":
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let catalog = try await library.fullCatalog()
@@ -1032,6 +1043,19 @@ final class MumlaDataStore {
             entry.isTombstone = true
             entry.modifiedAt = now
             return true
+        }
+    }
+
+    func refuseVocabularyTerm(_ rawText: String, now: Date = .now) {
+        do {
+            let refused = try changeVocabulary([rawText]) { term, entry in
+                guard entry == nil else { return false }
+                context.insert(VocabularyEntry(id: term.id, text: term.text, normalizedText: term.normalizedText, createdAt: now, modifiedAt: now, isTombstone: true))
+                return true
+            }
+            if !refused.isEmpty { try saveAndSync() }
+        } catch {
+            onPersistenceError?(error)
         }
     }
 

@@ -34,8 +34,8 @@ speech model. The apps contain no provider credentials.
   for letters.
 - **Library.** Every dictation keeps its original audio, so a failed or poor
   transcription can be transcribed again. History, the dictionary
-  and recordings sync through CloudKit, and settings through iCloud key-value
-  storage.
+  and recordings sync through CloudKit, and settings and suggested words
+  through iCloud key-value storage.
 
 [PRIVACY.md](PRIVACY.md) describes exactly what goes where.
 

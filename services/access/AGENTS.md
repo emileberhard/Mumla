@@ -32,7 +32,13 @@ to SpeechKit or llm-router.
   mono PCM16 frames, `finish`, then one `result` or `error` message. The
   service builds the MAI-Transcribe-2.5 definition, streams one multipart
   request to the router, meters actual samples and propagates cancellation to
-  both sides. `style` is `clean` (the default) or `verbatim`, which keeps
+  both sides. The provider refuses a request open longer than five minutes, so a
+  longer live dictation continues in a new request, from 4:00 at the first pause
+  and by 4:30 at the quietest moment. Decide by the request's age, never audio
+  length; lose and repeat no sample; join the texts with one space, since the
+  apps read a line break as another speaker; and fail the whole dictation when
+  one part fails. `diarize` and the kept-audio request stay whole, because
+  speaker labels start over in each request, and are sent faster than real time. `style` is `clean` (the default) or `verbatim`, which keeps
   fillers and repetitions; profanity is never masked in either. Vocabulary is
   capped at the provider's 10,000 terms of at most 50 characters. No other
   upgrades, URLs, arbitrary prompts or generic proxy routes.

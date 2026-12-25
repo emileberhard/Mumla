@@ -151,6 +151,80 @@ function reading(minimumBytes: number) {
   return { reached: reached.promise, upstream };
 }
 
+async function partAudio(request: Request, onAudio: (bytes: number) => void) {
+  const reader = request.body?.getReader();
+  if (!reader) throw new Error("Missing upstream body");
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  while (true) {
+    const next = await reader.read();
+    if (next.done) break;
+    chunks.push(Buffer.from(next.value));
+    bytes += next.value.length;
+    onAudio(bytes);
+  }
+  return (
+    await multipartAudio(
+      new Request("http://router.example", {
+        method: "POST",
+        headers: request.headers,
+        body: new Uint8Array(Buffer.concat(chunks)),
+      }),
+    )
+  ).pcm;
+}
+
+function shiftableClock() {
+  const now = performance.now.bind(performance);
+  let shift = 0;
+  const clock = spyOn(performance, "now").mockImplementation(
+    () => now() + shift,
+  );
+  resources.push(() => clock.mockRestore());
+  return (ms: number) => {
+    shift += ms;
+  };
+}
+
+async function longDictation(
+  options: {
+    ageMs: number;
+    before: Buffer<ArrayBuffer>;
+    after: Buffer<ArrayBuffer>[];
+    start?: Record<string, unknown>;
+  },
+  answer: (index: number, parts: Buffer[]) => Promise<Response>,
+) {
+  const advance = shiftableClock();
+  const parts: Buffer[] = [];
+  let opened = 0;
+  const forwarded = Promise.withResolvers<void>();
+  const { grant, used, open } = await setup(async (request) => {
+    const index = opened++;
+    parts[index] = await partAudio(request, (bytes) => {
+      if (bytes >= options.before.length) forwarded.resolve();
+    });
+    return answer(index, parts);
+  });
+  const stream = open((await grant(300)).token);
+  await stream.opened;
+  stream.socket.send(
+    JSON.stringify({
+      type: "start",
+      languages: ["sv"],
+      vocabulary: ["Mumla"],
+      ...options.start,
+    }),
+  );
+  for (let offset = 0; offset < options.before.length; offset += 32_000)
+    stream.socket.send(options.before.subarray(offset, offset + 32_000));
+  await forwarded.promise;
+  advance(options.ageMs);
+  for (const audio of options.after) stream.socket.send(audio);
+  stream.socket.send(JSON.stringify({ type: "finish" }));
+  return { messages: await stream.closed, parts, used: await used() };
+}
+
 function pcm(samples: number, value = 1) {
   const audio = Buffer.alloc(samples * 2);
   for (let index = 0; index < samples; index++)
@@ -399,6 +473,91 @@ test("a burst faster than the provider reads is paused, not dropped or timed out
     { type: "result", text: "Burst.", id: expect.any(String) },
   ]);
   expect(forwarded.includes(audio)).toBe(true);
+});
+
+test("a dictation past four minutes continues in a new provider request at a pause", async () => {
+  const second = Promise.withResolvers<void>();
+  const before = pcm(120 * 16_000, 3000);
+  const pause = pcm(8000, 20);
+  const after = pcm(16_000, 2500);
+  const { messages, parts, used } = await longDictation(
+    { ageMs: 240_000, before, after: [pcm(1600, 3000), pause, after] },
+    async (index) => {
+      if (index === 1) second.resolve();
+      await second.promise;
+      return Response.json({
+        combinedPhrases: [{ text: index === 0 ? "First.\n" : " Second." }],
+      });
+    },
+  );
+  expect(messages).toEqual([
+    { type: "result", text: "First. Second.", id: expect.any(String) },
+  ]);
+  expect(parts.map((part) => part.length)).toEqual([
+    before.length + 3200 + pause.length,
+    after.length,
+  ]);
+  expect(
+    Buffer.concat(parts).equals(
+      Buffer.concat([before, pcm(1600, 3000), pause, after]),
+    ),
+  ).toBe(true);
+  expect(used).toMatchObject({ used_seconds: 122, in_flight_seconds: 0 });
+});
+
+test("a dictation without pauses continues at the quietest moment before four and a half minutes", async () => {
+  const before = pcm(150 * 16_000, 3000);
+  const quietest = pcm(1600, 2000);
+  const after = [
+    pcm(32_000, 3000),
+    quietest,
+    pcm(46_400, 3000),
+    pcm(16_000, 3000),
+  ];
+  const { messages, parts } = await longDictation(
+    { ageMs: 265_000, before, after },
+    async (index) =>
+      Response.json({ combinedPhrases: [{ text: `Part ${index}.` }] }),
+  );
+  expect(messages).toMatchObject([{ type: "result", text: "Part 0. Part 1." }]);
+  expect(Buffer.concat(parts).equals(Buffer.concat([before, ...after]))).toBe(
+    true,
+  );
+  expect(parts[1]?.length).toBe(2 * (46_400 + 16_000));
+});
+
+test("one failed part fails the whole dictation without charging", async () => {
+  const { messages, parts, used } = await longDictation(
+    {
+      ageMs: 240_000,
+      before: pcm(120 * 16_000, 3000),
+      after: [pcm(8000, 20), pcm(16_000, 3000)],
+    },
+    async (index) =>
+      index === 0
+        ? Response.json({ combinedPhrases: [{ text: "First." }] })
+        : new Response(null, { status: 500 }),
+  );
+  expect(parts.length).toBe(2);
+  expect(messages).toMatchObject([
+    { type: "error", status: 502, code: "transcription_failed" },
+  ]);
+  expect(used).toMatchObject({ used_seconds: 0, in_flight_seconds: 0 });
+});
+
+test("a diarized dictation stays one provider request", async () => {
+  const { messages, parts } = await longDictation(
+    {
+      ageMs: 300_000,
+      before: pcm(150 * 16_000, 3000),
+      after: [pcm(8000, 20), pcm(16_000, 3000)],
+      start: { speakers: "diarize" },
+    },
+    async () =>
+      Response.json({ combinedPhrases: [{ text: "All." }], phrases: [] }),
+  );
+  expect(parts.length).toBe(1);
+  expect(messages).toMatchObject([{ type: "voices", text: "All." }]);
 });
 
 test("a settlement failure after dispatch is never reported as retryable", async () => {
@@ -849,6 +1008,29 @@ test("router connection failure releases the hold without charging", async () =>
     },
   ]);
   expect(await used()).toMatchObject({ used_seconds: 0, in_flight_seconds: 0 });
+});
+
+test("a provider that never answers is ended by the grant deadline without charging", async () => {
+  const silent = Promise.withResolvers<Response>();
+  const { store, grant, used, open } = await setup(async (request) => {
+    await request.arrayBuffer();
+    return silent.promise;
+  });
+  const claim = store.claim.bind(store);
+  spyOn(store, "claim").mockImplementation((token, now) => ({
+    ...claim(token, now),
+    deadline: now + 500,
+  }));
+  expect(await dictate(open, (await grant(10)).token)).toEqual([
+    {
+      type: "error",
+      status: 502,
+      code: "transcription_failed",
+      id: expect.any(String),
+    },
+  ]);
+  expect(await used()).toMatchObject({ used_seconds: 0, in_flight_seconds: 0 });
+  silent.resolve(new Response());
 });
 
 test("early upstream rejection ends an unfinished stream and releases the hold", async () => {
