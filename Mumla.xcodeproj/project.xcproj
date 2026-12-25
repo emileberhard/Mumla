@@ -441,19 +441,51 @@
     {
       "path": "ios/Shared/DictationBridge.swift",
       "target-membership": [
-        "MumlaKeyboardTests/compile-sources"
+        "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
       ]
     },
     {
       "path": "ios/Shared/DarwinNotifications.swift",
       "target-membership": [
-        "MumlaKeyboardTests/compile-sources"
+        "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
       ]
     },
     {
       "path": "ios/Shared/KeyboardHostRecord.swift",
       "target-membership": [
         "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
+      "path": "ios/Shared/KeyboardInbox.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
+      "path": "ios/Shared/KeyboardSnapshotStore.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
+      "path": "ios/MumlaKeyboard/Sources/KeyboardAccess.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
+      "path": "ios/MumlaKeyboard/Sources/KeyboardRequirements.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
+      "path": "ios/MumlaiOS/Sources/Services/KeyboardSnapshotPublisher.swift",
+      "target-membership": [
         "MumlaSharedTests/compile-sources"
       ]
     },
@@ -466,14 +498,16 @@
     {
       "path": "ios/Shared/CaptureLease.swift",
       "target-membership": [
-        "MumlaKeyboardTests/compile-sources"
+        "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
       ]
     },
     {
       "path": "ios/MumlaKeyboard/Sources/DictationRoute.swift",
       "target-membership": [
         "MumlaiOS/compile-sources",
-        "MumlaKeyboardTests/compile-sources"
+        "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
       ]
     },
     {

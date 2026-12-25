@@ -1,5 +1,4 @@
 import CloudKit
-import CryptoKit
 import Foundation
 
 nonisolated struct AccessConfiguration: Sendable {
@@ -40,8 +39,7 @@ nonisolated struct CloudKitAccessIdentity: AccessIdentity {
     }
 
     func accountID() async throws -> String {
-        let recordName = try await container.userRecordID().recordName
-        return SHA256.hash(data: Data(recordName.utf8)).map { String(format: "%02x", $0) }.joined()
+        AccountPartition.name(ownerID: try await container.userRecordID().recordName)
     }
 
     func webAuthToken() async throws -> String {
@@ -66,6 +64,7 @@ actor AccessClient {
     private var loaded = false
     private var refresh: Task<StoredAccessSession, any Error>?
     private var generation = 0
+    private var accountVerified = true
 
     init(
         origin: URL,
@@ -114,15 +113,16 @@ actor AccessClient {
         return (AccessGrant(token: response.token, audioLimitSamples: response.audioLimitSamples, origin: origin), response.allowance.value)
     }
 
-    func endSession() async {
+    func accountMayHaveChanged() {
         generation += 1
         refresh?.cancel()
         refresh = nil
-        let previous = try? loadedSession()
-        cached = nil
-        try? store.delete()
-        guard let previous else { return }
-        _ = try? await transport.data(for: request("DELETE", "/v1/session", bearer: previous.token), delegate: RejectRedirects.shared)
+        accountVerified = false
+    }
+
+    func endSession() async {
+        accountMayHaveChanged()
+        if let previous = try? loadedSession() { await end(previous) }
     }
 
     private func authorized<Response: Decodable>(
@@ -141,23 +141,32 @@ actor AccessClient {
     }
 
     private func currentSession(verifyingAccount: Bool) async throws -> StoredAccessSession {
-        if let refresh { return try await refresh.value }
-        let stored: StoredAccessSession?
-        do { stored = try loadedSession() } catch { stored = nil; try? store.delete() }
-        if let stored, !verifyingAccount, stored.expiresAt > .now { return stored }
         let generation = generation
-        let task = Task { try await self.refreshedSession(stored, generation: generation, renewing: verifyingAccount) }
-        refresh = task
+        let running: Task<StoredAccessSession, any Error>
+        if let refresh {
+            running = refresh
+        } else {
+            let stored: StoredAccessSession?
+            do { stored = try loadedSession() } catch { stored = nil; try? store.delete() }
+            if let stored, !verifyingAccount, accountVerified, stored.expiresAt > .now { return stored }
+            running = Task { try await self.refreshedSession(stored, generation: generation, renewing: verifyingAccount) }
+            refresh = running
+        }
         defer { if self.generation == generation { refresh = nil } }
-        return try await task.value
+        let session = try await running.value
+        guard self.generation == generation else { throw CancellationError() }
+        accountVerified = true
+        return session
     }
 
     private func refreshedSession(_ stored: StoredAccessSession?, generation: Int, renewing: Bool) async throws -> StoredAccessSession {
-        let status: CKAccountStatus
-        do { status = try await identity.accountStatus() } catch { throw AccessFailure.iCloudUnavailable(.couldNotDetermine) }
-        guard status == .available else { throw AccessFailure.iCloudUnavailable(status) }
         let account: String
-        do { account = try await identity.accountID() } catch { throw Self.failure(fromCloudKit: error) }
+        do {
+            account = try await verifiedAccount()
+        } catch let failure as AccessFailure where failure.refusesDictation {
+            if let stored { await end(stored) }
+            throw failure
+        }
         if let stored, stored.account == account, stored.expiresAt > .now {
             guard renewing, stored.expiresAt.timeIntervalSinceNow < Self.renewalWindow else { return stored }
             do {
@@ -170,10 +179,19 @@ actor AccessClient {
             } catch {
                 return stored
             }
+        } else if let stored, stored.account != account {
+            await end(stored)
         } else if let stored {
             discard(stored)
         }
         return try await enroll(account: account, generation: generation)
+    }
+
+    private func verifiedAccount() async throws -> String {
+        let status: CKAccountStatus
+        do { status = try await identity.accountStatus() } catch { throw AccessFailure.iCloudUnavailable(.couldNotDetermine) }
+        guard status == .available else { throw AccessFailure.iCloudUnavailable(status) }
+        do { return try await identity.accountID() } catch { throw Self.failure(fromCloudKit: error) }
     }
 
     private func enroll(account: String, generation: Int) async throws -> StoredAccessSession {
@@ -209,6 +227,11 @@ actor AccessClient {
         guard cached == session else { return }
         cached = nil
         try? store.delete()
+    }
+
+    private func end(_ session: StoredAccessSession) async {
+        discard(session)
+        _ = try? await transport.data(for: request("DELETE", "/v1/session", bearer: session.token), delegate: RejectRedirects.shared)
     }
 
     private func loadedSession() throws -> StoredAccessSession? {
@@ -267,7 +290,7 @@ actor AccessClient {
     nonisolated private static func failure(fromCloudKit error: any Error) -> any Error {
         if error is CancellationError { return error }
         return switch (error as? CKError)?.code {
-        case .notAuthenticated: AccessFailure.iCloudUnavailable(.noAccount)
+        case .notAuthenticated: AccessFailure.iCloudUnavailable(.couldNotDetermine)
         case .managedAccountRestricted: AccessFailure.iCloudUnavailable(.restricted)
         case .accountTemporarilyUnavailable: AccessFailure.iCloudUnavailable(.temporarilyUnavailable)
         default: AccessFailure.serviceUnavailable

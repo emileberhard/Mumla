@@ -1,16 +1,4 @@
-import DictationLibrary
 import Foundation
-
-nonisolated struct KeyboardDictationSnapshot: Codable, Equatable, Sendable {
-    let account: String
-    let owner: String
-    let request: DictationRequest
-    let plan: DictationPlan
-    let archive: KeyboardCaptureArchive
-    let expectedAccount: String?
-    let source: String
-    let voices: VoiceSelection
-}
 
 nonisolated struct KeyboardAttempt: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable {
@@ -71,11 +59,6 @@ nonisolated struct KeyboardInbox: Sendable {
         try? FileManager.default.removeItem(at: attemptURL(id))
     }
 
-    func freeBytes() -> Int64? {
-        let base = FileManager.default.fileExists(atPath: root.path) ? root : root.deletingLastPathComponent()
-        return (try? base.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
-    }
-
     static func isOrphaned(_ attempt: KeyboardAttempt, launch: UUID, bootSession: String? = BootSession.current,
                            uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         attempt.state == .writing && attempt.lease.isAbandoned(by: launch, bootSession: bootSession, uptime: uptime)
@@ -83,38 +66,5 @@ nonisolated struct KeyboardInbox: Sendable {
 
     static func isAdoptable(_ attempt: KeyboardAttempt, bootSession: String? = BootSession.current) -> Bool {
         attempt.state == .ready || attempt.lease.isFromEarlierBoot(than: bootSession)
-    }
-}
-
-nonisolated struct KeyboardSnapshotStore: Sendable {
-    let directory: URL
-
-    static var shared: KeyboardSnapshotStore? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: DictationBridge.appGroupID)
-            .map { KeyboardSnapshotStore(directory: $0.appending(path: "KeyboardDictation", directoryHint: .isDirectory)) }
-    }
-
-    var snapshotURL: URL { directory.appending(path: "snapshot.json") }
-    var voiceProfileURL: URL { directory.appending(path: "VoiceProfile.json") }
-
-    func load() -> KeyboardDictationSnapshot? {
-        try? JSONDecoder().decode(KeyboardDictationSnapshot.self, from: Data(contentsOf: snapshotURL))
-    }
-
-    func publish(_ snapshot: KeyboardDictationSnapshot?, voiceProfile: URL?) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let profile = snapshot?.voices == .onlyMine ? voiceProfile.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } : nil
-        if let profile {
-            let staged = directory.appending(path: "VoiceProfile.json.staged")
-            try? FileManager.default.removeItem(at: staged)
-            try FileManager.default.copyItem(at: profile, to: staged)
-            _ = try FileManager.default.replaceItemAt(voiceProfileURL, withItemAt: staged)
-        }
-        if let snapshot {
-            try JSONEncoder().encode(snapshot).write(to: snapshotURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } else {
-            try? FileManager.default.removeItem(at: snapshotURL)
-        }
-        if profile == nil { try? FileManager.default.removeItem(at: voiceProfileURL) }
     }
 }

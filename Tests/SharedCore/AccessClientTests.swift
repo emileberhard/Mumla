@@ -71,7 +71,7 @@ struct AccessClientTests {
         #expect(store.current == nil)
     }
 
-    @Test func aSessionFromAnotherAccountIsNeverSent() async throws {
+    @Test func aSessionFromAnotherAccountIsRevokedAndReplaced() async throws {
         let service = StubAccessService()
         service.reply("POST /v1/sessions", 201, StubAccessService.session("s1", days: 30))
         service.reply("GET /v1/access", 200, StubAccessService.allowance)
@@ -79,7 +79,7 @@ struct AccessClientTests {
 
         _ = try await service.client(store: store).allowance()
 
-        #expect(service.requests.map(\.route) == ["POST /v1/sessions", "GET /v1/access"])
+        #expect(service.requests.map(\.route) == ["DELETE /v1/session", "POST /v1/sessions", "GET /v1/access"])
         #expect(service.requests.last?.authorization == "Bearer s1")
         #expect(store.current?.account == FakeAccessIdentity.account)
     }
@@ -166,6 +166,46 @@ struct AccessClientTests {
         #expect(service.requests.isEmpty)
     }
 
+    @Test func anAccountNotificationKeepsTheSessionUntilAnotherAccountIsConfirmed() async throws {
+        let service = StubAccessService()
+        service.reply("POST /v1/dictations", 201, StubAccessService.grant("g1", samples: 16_000))
+        service.reply("POST /v1/sessions", 201, StubAccessService.session("s1", days: 30))
+        service.reply("GET /v1/access", 200, StubAccessService.allowance)
+        let session = StoredAccessSession(token: "s0", expiresAt: .now + 20 * 86_400, account: FakeAccessIdentity.account, subject: FakeAccessIdentity.subject)
+        let store = MemoryAccessSessionStore(session)
+        let identity = FakeAccessIdentity(status: .couldNotDetermine)
+        let client = service.client(identity: identity, store: store)
+
+        await client.accountMayHaveChanged()
+        await #expect(throws: AccessFailure.iCloudUnavailable(.couldNotDetermine)) { try await client.reserve(maximumAudioSeconds: 110) }
+        #expect(store.current == session)
+        #expect(service.requests.isEmpty)
+
+        identity.change(to: .available)
+        _ = try await client.reserve(maximumAudioSeconds: 110)
+        #expect(store.current == session)
+        #expect(service.requests.map(\.authorization) == ["Bearer s0"])
+
+        identity.change(to: .available, account: "another-account")
+        await client.accountMayHaveChanged()
+        _ = try await client.allowance()
+        #expect(store.current?.token == "s1")
+        #expect(store.current?.account == "another-account")
+    }
+
+    @Test(arguments: [CKAccountStatus.noAccount, .restricted])
+    func aConfirmedSignOutForgetsAndRevokesTheSession(status: CKAccountStatus) async throws {
+        let service = StubAccessService()
+        let store = MemoryAccessSessionStore(.init(token: "s0", expiresAt: .now + 20 * 86_400, account: FakeAccessIdentity.account, subject: FakeAccessIdentity.subject))
+
+        await #expect(throws: AccessFailure.iCloudUnavailable(status)) {
+            try await service.client(identity: FakeAccessIdentity(status: status), store: store).allowance()
+        }
+
+        #expect(store.current == nil)
+        #expect(service.requests.map(\.route) == ["DELETE /v1/session"])
+    }
+
     @Test func endingTheSessionForgetsAndRevokesIt() async throws {
         let service = StubAccessService()
         service.reply("DELETE /v1/session", 204, "")
@@ -195,15 +235,19 @@ nonisolated final class MemoryAccessSessionStore: AccessSessionStore {
 nonisolated final class FakeAccessIdentity: AccessIdentity {
     static let account = "synthetic-account"
     static let subject = UUID(uuidString: "6F9619FF-8B86-4011-B42D-00C04FC964FF")!
-    private let status: CKAccountStatus
+    private let current: Mutex<(status: CKAccountStatus, account: String)>
     private let proofs = Mutex(0)
 
     init(status: CKAccountStatus = .available) {
-        self.status = status
+        current = Mutex((status, Self.account))
     }
 
-    func accountStatus() async throws -> CKAccountStatus { status }
-    func accountID() async throws -> String { Self.account }
+    func change(to status: CKAccountStatus, account: String = FakeAccessIdentity.account) {
+        current.withLock { $0 = (status, account) }
+    }
+
+    func accountStatus() async throws -> CKAccountStatus { current.withLock { $0.status } }
+    func accountID() async throws -> String { current.withLock { $0.account } }
     func webAuthToken() async throws -> String {
         "proof-\(proofs.withLock { $0 += 1; return $0 })"
     }

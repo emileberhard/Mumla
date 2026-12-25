@@ -245,7 +245,13 @@ final class DictationCoordinator {
     private var notificationObservers: [any NSObjectProtocol] = []
     private var livenessTask: Task<Void, Never>?
     private var adoptionTask: Task<Void, Never>?
-    private var keyboardSnapshotTask: Task<Void, Never>?
+    private var keyboardAccountTask: Task<Void, Never>?
+    @ObservationIgnored private lazy var keyboardSnapshots = KeyboardSnapshotStore.shared.map { store in
+        KeyboardSnapshotPublisher(store: store, snapshot: { [weak self] owner in
+            guard let self else { throw CancellationError() }
+            return try await keyboardSnapshot(owner: owner)
+        }, voiceProfile: { [weak self] in self?.dataStore.voiceProfileFile })
+    }
     private var currentAttempt: LaunchAttempt?
     private var sessionEndTask: Task<Void, Never>?
     private var levelPublishTask: Task<Void, Never>?
@@ -299,6 +305,7 @@ final class DictationCoordinator {
                 self?.publishAccessState(state)
             }
         }
+        followKeyboardAccount()
         CrashReporting.breadcrumb(
             "Dictation coordinator initialized",
             category: "diagnostics",
@@ -1170,34 +1177,26 @@ final class DictationCoordinator {
         await adoptionTask?.value
     }
 
-    private func publishKeyboardSnapshot() {
-        guard !CloudKitEnvironment.isIsolated, let store = KeyboardSnapshotStore.shared else { return }
-        keyboardSnapshotTask?.cancel()
-        keyboardSnapshotTask = Task { [weak self] in
-            guard let self else { return }
-            let snapshot: KeyboardDictationSnapshot?
-            do {
-                snapshot = try await keyboardSnapshot()
-            } catch {
-                guard !Task.isCancelled else { return }
-                CrashReporting.capture(message: "Keyboard dictation snapshot unavailable", context: "keyboard_capture", error: error)
-                return
-            }
-            guard !Task.isCancelled else { return }
-            do {
-                try store.publish(snapshot, voiceProfile: dataStore.voiceProfileFile)
-            } catch {
-                CrashReporting.capture(message: "Keyboard dictation snapshot not published", context: "keyboard_capture", error: error)
+    private func followKeyboardAccount() {
+        guard !CloudKitEnvironment.isIsolated else { return }
+        keyboardAccountTask = Task { [weak self, access, dataStore] in
+            let changes = Observations { (KeyboardAccount(access: access.state, owner: dataStore.partitionOwner), dataStore.library?.profile) }
+            for await (account, profile) in changes {
+                self?.keyboardSnapshots?.follow(account, profile: profile)
             }
         }
     }
 
-    private func keyboardSnapshot() async throws -> KeyboardDictationSnapshot? {
-        guard let account = try KeychainAccessSessionStore().load()?.account, let owner = dataStore.partitionOwner else { return nil }
-        if let library = dataStore.library, let prepared = try await library.capturePlan(context: .prose) {
-            guard dataStore.partitionOwner == owner else { throw CancellationError() }
+    private func publishKeyboardSnapshot() {
+        keyboardSnapshots?.publish()
+    }
+
+    private func keyboardSnapshot(owner: String) async throws -> KeyboardDictationSnapshot {
+        let prepared = try await dataStore.library?.capturePlan(context: .prose)
+        guard dataStore.partitionOwner == owner else { throw CancellationError() }
+        if let prepared {
             return KeyboardDictationSnapshot(
-                account: account, owner: owner,
+                owner: owner,
                 request: DictationRequest(languages: prepared.plan.languages, vocabulary: prepared.plan.dictionary,
                                           style: TranscriptStyle(plan: prepared.plan, fallback: transcriptStyle)),
                 plan: prepared.plan, archive: prepared.plan.archiveEnabled ? .library : .local, expectedAccount: prepared.account,
@@ -1207,7 +1206,7 @@ final class DictationCoordinator {
         let plan = DictationPlan(unverifiedProfile: DictationProfile(languages: dictationLanguages, dictionary: customVocabulary),
                                  context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: transcriptStyle))
         return KeyboardDictationSnapshot(
-            account: account, owner: owner,
+            owner: owner,
             request: DictationRequest(languages: dictationLanguages, vocabulary: customVocabulary, style: transcriptStyle),
             plan: plan, archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: voices
         )
@@ -1260,14 +1259,7 @@ final class DictationCoordinator {
 
     private func publishAccessState(_ state: MumlaAccess.State) {
         guard let defaults = DictationBridge.sharedDefaults else { return }
-        let keyboardState: KeyboardAccessState = switch state {
-        case .checking: .checking
-        case .available(let allowance) where allowance.isExhausted: .allowanceSpent(resetsAt: allowance.resetsAt)
-        case .available: .available
-        case .iCloudUnavailable(.noAccount): .iCloudSignedOut
-        case .iCloudUnavailable: .iCloudUnavailable
-        case .serviceUnavailable: .serviceUnavailable
-        }
+        guard let keyboardState = KeyboardAccessState(state) else { return }
         keyboardState.write(to: defaults)
         DarwinNotifications.post(DictationBridge.Event.stateChanged)
     }
@@ -1418,7 +1410,6 @@ final class DictationCoordinator {
             Task { @MainActor in
                 self?.transcriptionTask?.cancel()
                 audioCommands.yield(.cancelDictation)
-                self?.publishKeyboardSnapshot()
             }
         }
         notificationObservers = [interruption, mediaReset, routeChange, willTerminate, accountChanged]

@@ -316,6 +316,12 @@ nonisolated enum KeyboardAccessState: Equatable, Sendable {
     case iCloudUnavailable
     case serviceUnavailable
 
+    static func spentThisMonth(now: Date = Date()) -> Self {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return .allowanceSpent(resetsAt: calendar.dateInterval(of: .month, for: now)!.end)
+    }
+
     func write(to defaults: UserDefaults) {
         let (name, resetsAt): (String, Date?) = switch self {
         case .checking: ("checking", nil)

@@ -41,13 +41,7 @@ final class KeyboardRuntime {
     private var opening: Opening?
     private var current: Attempt?
     private var hiddenStop: Task<Void, Never>?
-    private var refusal: (session: String, reason: DictationRoute.LaunchReason)?
-
-    private struct Requirements {
-        let grants: KeyboardGrants
-        let snapshot: KeyboardDictationSnapshot
-        let inbox: KeyboardInbox
-    }
+    private var rejectedSession: String?
 
     private struct Chunk {
         let generation: Int
@@ -73,6 +67,7 @@ final class KeyboardRuntime {
         let writer: DictationCaptureWriter
         let dictation: GrantedDictation
         let format: AVAudioFormat
+        let session: String
         let converter = StreamingAudioConverter(outputFormat: KeyboardRuntime.streamFormat)
         let started = ContinuousClock.now
         var nextSequence = 0
@@ -84,7 +79,7 @@ final class KeyboardRuntime {
         var beat: Task<Void, Never>?
 
         init(id: UUID, generation: Int, documentIdentifier: UUID?, inbox: KeyboardInbox, record: KeyboardAttempt,
-             writer: DictationCaptureWriter, dictation: GrantedDictation, format: AVAudioFormat) {
+             writer: DictationCaptureWriter, dictation: GrantedDictation, format: AVAudioFormat, session: String) {
             self.id = id
             self.generation = generation
             self.documentIdentifier = documentIdentifier
@@ -93,6 +88,7 @@ final class KeyboardRuntime {
             self.writer = writer
             self.dictation = dictation
             self.format = format
+            self.session = session
         }
     }
 
@@ -116,14 +112,14 @@ final class KeyboardRuntime {
             _ = try requirements()
             return nil
         } catch {
-            guard case .blocked(let reason) = error else { return .microphone }
-            return reason
+            return error
         }
     }
 
     func start(in host: UIView, attempt id: UUID, documentIdentifier: UUID?) async throws(StartFailure) {
         guard phase == .idle else { return }
-        let requirements = try requirements()
+        let requirements: KeyboardRequirements
+        do { requirements = try self.requirements() } catch { throw .blocked(error) }
         let opening = Opening(id: id)
         self.opening = opening
         attemptID = id
@@ -188,16 +184,11 @@ final class KeyboardRuntime {
         }
     }
 
-    private func requirements() throws(StartFailure) -> Requirements {
-        guard let grants = KeyboardGrants.current() else { throw .blocked(.noSession) }
-        if let refusal, refusal.session == grants.session.token { throw .blocked(refusal.reason) }
-        guard let snapshot = KeyboardSnapshotStore.shared?.load() else { throw .blocked(.noSnapshot) }
-        guard snapshot.account == grants.session.account else { throw .blocked(.accountChanged) }
-        guard let inbox = KeyboardInbox.shared, (inbox.freeBytes() ?? 0) >= KeyboardInbox.capacityBytes else { throw .blocked(.storage) }
-        return Requirements(grants: grants, snapshot: snapshot, inbox: inbox)
+    private func requirements() throws(DictationRoute.LaunchReason) -> KeyboardRequirements {
+        try KeyboardRequirements(grants: .current(), rejectedSession: rejectedSession, snapshots: .shared, inbox: .shared)
     }
 
-    private func begin(_ opening: Opening, opened: PageMicrophone.Opened, requirements: Requirements, voice: OnlyMyVoice?,
+    private func begin(_ opening: Opening, opened: PageMicrophone.Opened, requirements: KeyboardRequirements, voice: OnlyMyVoice?,
                        documentIdentifier: UUID?) throws {
         let id = opening.id
         let snapshot = requirements.snapshot
@@ -213,17 +204,16 @@ final class KeyboardRuntime {
             Task { @MainActor in self?.stop(id, reason: "audio_limit") }
         }
         let attempt = Attempt(id: id, generation: opened.generation, documentIdentifier: documentIdentifier, inbox: requirements.inbox,
-                              record: record, writer: writer, dictation: dictation, format: format)
+                              record: record, writer: writer, dictation: dictation, format: format, session: requirements.grants.session.token)
         self.opening = nil
         current = attempt
         for chunk in opening.early where chunk.generation == opened.generation {
             append(chunk, to: attempt)
         }
-        let session = requirements.grants.session.token
         attempt.beat = Task { [weak self] in await self?.beat(attempt) }
         attempt.monitors = [
             Task { [weak self] in await self?.watch(attempt) },
-            Task { [weak self] in await self?.watchGrant(attempt, session: session) },
+            Task { [weak self] in await self?.watchGrant(attempt) },
         ]
         phase = .recording
         scheduleHiddenStopIfNeeded()
@@ -301,15 +291,16 @@ final class KeyboardRuntime {
             guard FileManager.default.fileExists(atPath: url.path) else { throw DictationLibraryError.noAudio }
             return url
         }
-        await original.value
-        attempt.record.state = .ready
         attempt.record.durationMilliseconds = Int(duration / .milliseconds(1))
         attempt.record.disposition = outcome.disposition
         if let text = outcome.text, TranscriptSoundEvents.containsSpeech(text) {
             attempt.record.result = .init(text: text, unfilteredText: outcome.transcript?.unfilteredText, model: outcome.model)
         }
-        if attempt.delivers, let result = attempt.record.result {
-            DictationBridge.publishResult(DeliveryResult(attempt: attempt.id, text: result.text, documentIdentifier: attempt.documentIdentifier, createdAt: .now))
+        if let result = attempt.record.result {
+            try? attempt.inbox.save(attempt.record)
+            if attempt.delivers {
+                DictationBridge.publishResult(DeliveryResult(attempt: attempt.id, text: result.text, documentIdentifier: attempt.documentIdentifier, createdAt: .now))
+            }
         }
         CrashReporting.breadcrumb("Keyboard dictation finished", category: "keyboard_capture",
                                   metadata: ["attempt": attempt.id.uuidString, "disposition": outcome.disposition.rawValue,
@@ -317,7 +308,10 @@ final class KeyboardRuntime {
         if let failure = outcome.failure, outcome.disposition != .canceled {
             CrashReporting.capture(message: "Keyboard dictation did not complete", context: "keyboard_capture", error: failure,
                                    metadata: ["attempt": attempt.id.uuidString, "disposition": outcome.disposition.rawValue])
+            remember(failure, session: attempt.session)
         }
+        await original.value
+        attempt.record.state = .ready
         settle(attempt)
     }
 
@@ -396,16 +390,17 @@ final class KeyboardRuntime {
         }
     }
 
-    private func watchGrant(_ attempt: Attempt, session: String) async {
+    private func watchGrant(_ attempt: Attempt) async {
         guard case .failure(let error) = await attempt.dictation.grant.result else { return }
-        if error as? KeyboardAccessError == .sessionRejected {
-            refusal = (session, .sessionRejected)
-        } else if error as? AccessFailure == .allowanceExhausted {
-            refusal = (session, .allowanceExhausted)
-        } else {
-            return
-        }
-        stop(attempt.id, reason: "grant_refused")
+        remember(error, session: attempt.session)
+        if AccessFailure(in: error)?.refusesDictation == true { stop(attempt.id, reason: "grant_refused") }
+    }
+
+    private func remember(_ failure: any Error, session: String) {
+        if failure as? KeyboardAccessError == .sessionRejected { rejectedSession = session }
+        guard AccessFailure(in: failure) == .allowanceExhausted, let defaults = DictationBridge.sharedDefaults else { return }
+        KeyboardAccessState.spentThisMonth().write(to: defaults)
+        DarwinNotifications.post(DictationBridge.Event.stateChanged)
     }
 
     private func scheduleHiddenStopIfNeeded() {

@@ -140,7 +140,7 @@ final class MumlaAccess {
         refreshTask?.cancel()
         refreshTask = nil
         state = .checking
-        await client?.endSession()
+        await client?.accountMayHaveChanged()
         refreshInBackground()
     }
 
