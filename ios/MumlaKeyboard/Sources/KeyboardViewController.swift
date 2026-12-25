@@ -194,7 +194,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func startLocalDictation(_ attempt: LaunchAttempt) {
         Task { @MainActor in
-            do {
+            do throws(KeyboardRuntime.StartFailure) {
                 try await runtime.start(in: view, attempt: attempt.id, documentIdentifier: attempt.documentIdentifier)
             } catch .microphone {
                 bridge.microphoneFailed(attempt: attempt)
