@@ -76,13 +76,17 @@ struct WordSuggestionsTests {
         let suite = "WordSuggestions-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(payload, forKey: SharedPreferenceKey.wordSuggestions)
+        defaults.set(payload, forKey: "\(SharedPreferenceKey.wordSuggestions).first")
 
         let suggestions = WordSuggestions(preferences: CloudPreferenceStore(defaults: defaults))
+        suggestions.owner = "first"
         #expect(suggestions.all.isEmpty)
 
         try suggestions.replace(with: [zephyrine])
-        #expect(WordSuggestions(preferences: CloudPreferenceStore(defaults: defaults)).all == [zephyrine])
+        suggestions.owner = "second"
+        #expect(suggestions.all.isEmpty)
+        suggestions.owner = "first"
+        #expect(suggestions.all == [zephyrine])
     }
 
     @Test func requestsAcceptOnlyBoundedDistinctWords() throws {

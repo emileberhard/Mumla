@@ -47,23 +47,25 @@ nonisolated struct WordSuggestionPayload: Codable {
 final class WordSuggestions {
     private(set) var all: [WordSuggestion] = []
     @ObservationIgnored private let preferences: CloudPreferenceStore?
+    var owner: String? { didSet { reload() } }
+    private var key: String? { owner.map { "\(SharedPreferenceKey.wordSuggestions).\($0)" } }
 
     init(preferences: CloudPreferenceStore?) {
         self.preferences = preferences
-        reload()
         preferences?.observeRemoteChanges { [weak self] changedKeys in
-            if changedKeys?.contains(SharedPreferenceKey.wordSuggestions) ?? true { self?.reload() }
+            guard let self, let key = self.key, changedKeys?.contains(key) ?? true else { return }
+            reload()
         }
     }
 
     func replace(with suggestions: [WordSuggestion]) throws {
-        preferences?.set(try WordSuggestionPayload.encode(suggestions), forKey: SharedPreferenceKey.wordSuggestions)
+        if let key { preferences?.set(try WordSuggestionPayload.encode(suggestions), forKey: key) }
         all = suggestions
     }
 
     private func reload() {
-        guard let preferences else { return }
-        all = WordSuggestionPayload.decode(preferences.string(forKey: SharedPreferenceKey.wordSuggestions))
+        guard let preferences, let key else { all = []; return }
+        all = WordSuggestionPayload.decode(preferences.string(forKey: key))
     }
 }
 

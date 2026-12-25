@@ -407,6 +407,7 @@ final class MumlaDataStore {
             NotificationCenter.default.post(name: .mumlaAccountInvalidated, object: nil)
         }
         confirmedAccountID = ownerID
+        wordSuggestions.owner = partitionOwner
         cloudDeletionNeedsDecision = false
         cloudSync = nil
         let directory = AccountPartition.directory(root: rootDirectory, ownerID: ownerID)
