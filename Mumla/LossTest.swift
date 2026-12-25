@@ -218,7 +218,7 @@ private nonisolated struct SyntheticICloud: AccessIdentity, LibraryCloud {
     }
 
     func accountStatus() async throws -> CKAccountStatus { status }
-    func accountID() async throws -> String { try reachable("synthetic-account") }
+    func accountID() async throws -> String { try reachable(AccountPartition.name(ownerID: "synthetic-account")) }
     func webAuthToken() async throws -> String { try reachable("synthetic-proof") }
 
     func accountIdentifier() async throws -> String? { try reachable(status == .available ? "synthetic-account" : nil) }
