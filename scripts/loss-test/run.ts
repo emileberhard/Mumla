@@ -1,4 +1,4 @@
-import { Bench, isolatedCopy, type State } from "./bench";
+import { Bench, isolatedCopy, type Line, type State } from "./bench";
 import { spoken } from "./tones";
 
 const parallel = 4;
@@ -10,7 +10,8 @@ interface Scenario {
   name: string;
   spokenUntilKill?: number;
   transcripts?: number;
-  run(bench: Bench): Promise<string[] | undefined>;
+  pasted?: number;
+  run(bench: Bench): Promise<Line | undefined>;
 }
 
 type Launch = ReturnType<Bench["recover"]>;
@@ -186,6 +187,54 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: "Canceled while the recording is sent again",
+    transcripts: 0,
+    pasted: 0,
+    async run(bench) {
+      const launch = await bench.record();
+      bench.provider.failures = 1;
+      launch.start();
+      await bench.provider.heardEverything();
+      bench.provider.hold();
+      await stopped(launch);
+      await bench.provider.heardEverything();
+      launch.cancel();
+      await Bun.sleep(500);
+      bench.provider.release();
+      await Bun.sleep(12_000);
+      return launch.quit();
+    },
+  },
+  {
+    name: "Another app is in front when the text arrives",
+    pasted: 0,
+    async run(bench) {
+      const launch = await bench.record();
+      bench.provider.hold();
+      launch.start();
+      await bench.provider.heardEverything();
+      await stopped(launch);
+      launch.switchApp();
+      await Bun.sleep(500);
+      bench.provider.release();
+      return outcome(launch, retrySeconds);
+    },
+  },
+  {
+    name: "The text arrives after more than a minute",
+    pasted: 0,
+    async run(bench) {
+      const launch = await bench.record();
+      bench.provider.hold();
+      launch.start();
+      await bench.provider.heardEverything();
+      await stopped(launch);
+      await Bun.sleep(62_000);
+      bench.provider.release();
+      return outcome(launch, retrySeconds);
+    },
+  },
+  {
     name: "Provider fails once",
     async run(bench) {
       const launch = await bench.record();
@@ -309,6 +358,7 @@ interface Result {
   library: boolean;
   passed: boolean;
   finding: string;
+  pasted: number;
   requests: number;
   waited: number | undefined;
   seconds: number;
@@ -317,12 +367,17 @@ interface Result {
 }
 
 function judge(
-  history: string[] | undefined,
-  { spokenUntilKill, transcripts = 1 }: Scenario,
+  end: Line | undefined,
+  timesPasted: number,
+  { spokenUntilKill, transcripts = 1, pasted }: Scenario,
 ) {
+  const history = end?.history;
   if (!history) return { passed: false, finding: "the app did not answer" };
   const count = `${history.length || "no"} transcript${history.length === 1 ? "" : "s"}`;
   if (history.length !== transcripts) return { passed: false, finding: count };
+  if (!end.recordings) return { passed: false, finding: "no recording" };
+  if (timesPasted > transcripts || (pasted ?? timesPasted) !== timesPasted)
+    return { passed: false, finding: `pasted ${timesPasted} times` };
   const needed = spokenUntilKill ? spokenUntilKill - 1 : spoken.length;
   for (const text of history) {
     const heard = text.match(/[a-z]+/g) ?? [];
@@ -336,6 +391,11 @@ function judge(
       };
   }
   return { passed: true, finding: count };
+}
+
+function timesPasted(bench: Bench) {
+  const lines = bench.launches.flatMap((launch) => launch.lines);
+  return lines.filter(({ state }) => state === "text").length;
 }
 
 function secondsToText(bench: Bench) {
@@ -355,7 +415,7 @@ async function measure(
   let verdict: ReturnType<typeof judge>;
   let problems: string[] = [];
   try {
-    verdict = judge(await scenario.run(bench), scenario);
+    verdict = judge(await scenario.run(bench), timesPasted(bench), scenario);
   } catch (error) {
     verdict = { passed: false, finding: `bench error: ${error}` };
   } finally {
@@ -366,6 +426,7 @@ async function measure(
     name: scenario.name,
     library,
     ...verdict,
+    pasted: timesPasted(bench),
     requests: bench.provider.requests,
     waited: secondsToText(bench),
     seconds: (Date.now() - startedAt) / 1000,
@@ -403,7 +464,7 @@ try {
 }
 for (const result of results)
   print(
-    `${result.passed ? "kept" : "LOST"}  ${result.library ? "library   " : "no library"}  ${result.name}: ${result.finding} ${result.waited === undefined ? "" : ` after ${result.waited.toFixed(1)} s`} (${result.requests} sent)`,
+    `${result.passed ? "kept" : "LOST"}  ${result.library ? "library   " : "no library"}  ${result.name}: ${result.finding} ${result.waited === undefined ? "" : ` after ${result.waited.toFixed(1)} s`} (${result.requests} sent, ${result.pasted ? "pasted" : "not pasted"})`,
   );
 if (report) await Bun.write(report, JSON.stringify(results, null, 2));
 const lost = results.filter((result) => !result.passed).length;

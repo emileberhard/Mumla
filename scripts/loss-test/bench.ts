@@ -130,7 +130,7 @@ export type State =
   | "recorded"
   | "history";
 
-interface Line {
+export interface Line {
   at: number;
   state: State;
   text?: string;
@@ -186,6 +186,10 @@ class Launch {
     this.command("cancel");
   }
 
+  switchApp() {
+    this.command("switch");
+  }
+
   private command(name: string) {
     this.child.stdin.write(`${name}\n`);
     this.child.stdin.flush();
@@ -218,7 +222,7 @@ class Launch {
     const timer = setTimeout(() => this.child.kill("SIGKILL"), 5000);
     await this.died();
     clearTimeout(timer);
-    return this.lines.find((line) => line.state === "history")?.history;
+    return this.lines.find((line) => line.state === "history");
   }
 }
 
