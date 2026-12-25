@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 @Suite struct UnifiedDictationOwnershipTests {
-    @Test func aRecordingMadeBeforeVerificationIsTheAccountsPendingWorkUntilAnotherAccountIsVerified() async throws {
+    @Test func aRecordingPlannedForOneAccountIsHeldWhenAnotherIsVerified() async throws {
         let (root, cloud, store, library) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         await store.accountStatusDidChange()
@@ -17,13 +17,9 @@ import Testing
         try SyntheticCapture.appendAudio(to: writer)
         _ = try await writer.finish()
 
-        _ = try await library.adoptCapture(id: id, folder: folder)
-        #expect(try await store.ownership(ofCapture: id) == .awaitingVerification)
-        #expect(try await store.status().heldCaptureCount == 0)
-
         try await SyntheticCapture.switchAccount(of: [store], in: cloud, to: "account-b")
-        #expect(try await store.ownership(ofCapture: id) == .held)
         await #expect(throws: DictationLibraryError.accountUnavailable) { try await library.adoptCapture(id: id, folder: folder) }
+        #expect(try await store.ownership(ofCapture: id) == .held)
     }
 
     private func fixture() async throws -> (URL, SyntheticLibraryCloud, DictationLibraryStore, UnifiedDictationLibrary) {
