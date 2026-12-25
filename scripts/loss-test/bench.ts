@@ -313,6 +313,17 @@ export class Bench {
     );
   }
 
+  async problems() {
+    const log = Bun.file(
+      join(this.directory, "home/Library/Logs/WisprClone/diagnostics.log"),
+    );
+    if (!(await log.exists())) return [];
+    return (await log.text())
+      .split("\n")
+      .filter((line) => /\[(WARNING|ERROR)\]/.test(line))
+      .map((line) => line.replace(/ network_path_\w+=\S*/g, ""));
+  }
+
   iCloud(status: "available" | "unknown") {
     return Bun.write(join(this.directory, "icloud"), status);
   }
