@@ -211,6 +211,7 @@ final class MumlaDataStore {
     init(
         directoryURL: URL? = nil,
         cloudSyncEnabled: Bool = true,
+        libraryBackend: DictationLibraryBackend = .iCloud,
         onPersistenceError: (@MainActor @Sendable (Error) -> Void)? = nil
     ) {
         let root = directoryURL ?? Self.defaultDirectoryURL()
@@ -238,7 +239,7 @@ final class MumlaDataStore {
         initialContainer.mainContext.autosaveEnabled = false
         if accountPartitioningEnabled {
             do {
-                library = UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root, recent: UnifiedDictationLibrary.hostRecentSharing),
+                library = UnifiedDictationLibrary(store: try libraryBackend.makeStore(root), makeArchive: libraryBackend.makeArchive,
                     rootDirectory: root, background: AppDictationBackgroundExecution(),
                     languages: { DictationLanguages.stored(in: CloudPreferenceStore()) },
                     vocabulary: { [weak self] in self?.vocabularyTerms ?? [] },

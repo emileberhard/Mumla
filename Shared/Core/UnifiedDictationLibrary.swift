@@ -44,10 +44,26 @@ enum SpokenLanguagesEdit: Equatable {
     case ignored
 }
 
+struct DictationLibraryBackend {
+    let makeStore: @MainActor (_ rootDirectory: URL) throws -> DictationLibraryStore
+    let makeArchive: @MainActor (_ rootDirectory: URL) throws -> DictationArchive
+
+    static let iCloud = DictationLibraryBackend(
+        makeStore: { try UnifiedDictationLibrary.makeStore(rootDirectory: $0, recent: UnifiedDictationLibrary.hostRecentSharing) },
+        makeArchive: { root in
+            try DictationArchive(
+                directory: root.appendingPathComponent("UnifiedDictationArchive", isDirectory: true),
+                capacityBytes: 64 * 1_024 * 1_024 * 1_024, containerIdentifier: MumlaDataStore.cloudContainerIdentifier
+            )
+        }
+    )
+}
+
 @MainActor
 @Observable
 final class UnifiedDictationLibrary {
     let store: DictationLibraryStore
+    private let makeArchive: @MainActor (URL) throws -> DictationArchive
     let rootDirectory: URL
     private(set) var profile: DictationProfile?
     private(set) var profileState: DictationProfileState = .unverified
@@ -97,6 +113,7 @@ final class UnifiedDictationLibrary {
     }
 
     init(store: DictationLibraryStore,
+         makeArchive: @escaping @MainActor (URL) throws -> DictationArchive = DictationLibraryBackend.iCloud.makeArchive,
          rootDirectory: URL,
          background: any DictationBackgroundExecution,
          languages: @escaping @MainActor () -> [String],
@@ -106,6 +123,7 @@ final class UnifiedDictationLibrary {
          onCapturesChanged: @escaping @MainActor () -> Void) {
         self.background = background
         self.store = store
+        self.makeArchive = makeArchive
         self.rootDirectory = rootDirectory
         self.languages = languages
         self.vocabulary = vocabulary
@@ -637,10 +655,7 @@ final class UnifiedDictationLibrary {
 
     func archive() throws -> DictationArchive {
         if let reader { return reader }
-        let reader = try DictationArchive(
-            directory: rootDirectory.appendingPathComponent("UnifiedDictationArchive", isDirectory: true),
-            capacityBytes: 64 * 1_024 * 1_024 * 1_024, containerIdentifier: MumlaDataStore.cloudContainerIdentifier
-        )
+        let reader = try makeArchive(rootDirectory)
         self.reader = reader
         return reader
     }

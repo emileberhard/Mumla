@@ -18,6 +18,9 @@ struct MumlaApp: App {
             DictationLibraryCommand.runAndExit()
         }
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--loss-test") {
+            LossTest.runAndExit()
+        }
         if ProcessInfo.processInfo.environment["MUMLA_LIBRARY_PROBE"] == "1" {
             DictationLibraryCloudProbe.runAndExit()
         }
@@ -33,6 +36,7 @@ struct MumlaApp: App {
         #endif
         Self.handleTestStateArguments()
         _coordinator = State(initialValue: FlowCoordinator.shared)
+        FlowCoordinator.shared.startInterface()
         AppDiagnostics.bootstrap()
     }
 
