@@ -180,6 +180,8 @@ private struct DictationBar: View {
             )
         } else if bridge.accessBlocksDictation {
             AccessStatusPill(access: bridge.access)
+        } else if bridge.local.isOpening {
+            ProgressView().accessibilityLabel("Start dictation")
         } else if bridge.canDictateNow {
             MicButton(
                 bridge: bridge,

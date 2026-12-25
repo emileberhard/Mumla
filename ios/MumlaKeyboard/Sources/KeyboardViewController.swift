@@ -216,8 +216,8 @@ final class KeyboardViewController: UIInputViewController {
     private func mirrorRuntime() {
         let phase: DictationPhase = switch runtime.phase {
         case .idle: .idle
-        case .opening, .recording: .recording
-        case .finishing: .processing
+        case .recording: .recording
+        case .opening, .finishing: .processing
         }
         if runtime.phase != mirroredPhase {
             mirroredPhase = runtime.phase
@@ -225,7 +225,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         bridge.local = .init(phase: phase, recordingStartDate: runtime.recordingStartDate,
                              recordingDeadline: runtime.recordingStartDate?.addingTimeInterval(TimeInterval(AccessGrant.maximumAudioSeconds)),
-                             level: runtime.level)
+                             level: runtime.level, isOpening: runtime.phase == .opening)
         if runtime.phase == .idle { bridge.preflight = runtime.preflight() }
     }
 
