@@ -391,12 +391,12 @@ container `iCloud.emileberhard.WisprClone`.
 | Command | Use |
 | --- | --- |
 | `just packages` | Check out GrantKit at its pinned revision; other recipes run it first |
-| `just build-mac` | Compile the macOS app, signing disabled |
+| `just build-mac` | Compile the macOS app unsigned |
 | `just build-sim` | Compile `MumlaiOS` and the keyboard for the simulator |
-| `just test-keyboard` | Keyboard delivery tests on macOS |
-| `just loss-test [scenario]` | Network cuts and app kills during synthetic dictations; each transcript must survive exactly once. Run it after changing capture, streaming, archiving or retries |
+| `just test-keyboard` | Keyboard delivery tests |
+| `just loss-test` | Cut networks and killed apps during synthetic dictations |
 | `just test-access-live` | Live access acceptance from the signed Debug Mac app: enrollment, proof replay, Transcribe Again, and paced, grant-bounded and canceled streams |
-| `just realtime-eval` | Resume the provider evaluation from completed atomic run logs with adaptive concurrency |
+| `just realtime-eval` | Resume the provider evaluation |
 | `just install-mac` | Build signed Debug, replace `/Applications/Mumla Dev.app`, install the `mumla` CLI and launch; stamped with the latest version tag |
 | `just build-iphone`, `just install-iphone`, `just deliver-iphone <app>` | Signed development checkpoint for a physical iPhone and its delivery; development builds use marketing version `0.0.0` |
 | `just ui-previews [--locale sv] [id…]` | All iOS screens in `.local/ui-previews/sheet.jpg` ([docs](docs/ui-previews.md)) |
