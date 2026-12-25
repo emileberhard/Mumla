@@ -4,13 +4,6 @@ import Testing
 
 @MainActor
 struct KeyboardMonitorTests {
-    @Test func switchingConversationsInTheSameAppInvalidatesThePaste() {
-        let target = PasteTarget(process: 1, clicks: 2, keys: 3)
-        #expect(target == PasteTarget(process: 1, clicks: 2, keys: 3))
-        #expect(target != PasteTarget(process: 1, clicks: 3, keys: 3))
-        #expect(target != PasteTarget(process: 1, clicks: 2, keys: 4))
-    }
-
     @Test func escapeRemainsAvailableUntilTextArrives() async throws {
         let monitor = KeyboardMonitor()
         var canceled = false

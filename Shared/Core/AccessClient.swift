@@ -64,7 +64,7 @@ actor AccessClient {
     private var loaded = false
     private var refresh: Task<StoredAccessSession, any Error>?
     private var generation = 0
-    private var accountVerified = false
+    private var accountVerified = true
 
     init(
         origin: URL,

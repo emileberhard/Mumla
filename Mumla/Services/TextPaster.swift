@@ -1,21 +1,8 @@
 import AppKit
 
-struct PasteTarget: Equatable {
-    let process: pid_t
-    let clicks: UInt32
-    let keys: UInt32
-
-    @MainActor static func current() -> Self? {
-        guard let process = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
-        return Self(process: process,
-                    clicks: CGEventSource.counterForEventType(.hidSystemState, eventType: .leftMouseDown),
-                    keys: CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown))
-    }
-}
-
 @MainActor
 enum TextPaster {
-    static func paste(_ text: String, autoSend: Bool, target: PasteTarget) {
+    static func paste(_ text: String, autoSend: Bool, target: pid_t) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
@@ -25,7 +12,7 @@ enum TextPaster {
             metadata: ["length": String(text.count), "auto_send": autoSend.description]
         )
 
-        let source = CGEventSource(stateID: .privateState)
+        let source = CGEventSource(stateID: .hidSystemState)
         let cmdDown = CGEvent(keyboardEventSource: source, virtualKey: 0x37, keyDown: true)
         cmdDown?.flags = .maskCommand
         let vDown = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true)
@@ -42,7 +29,7 @@ enum TextPaster {
         if autoSend {
             Task {
                 try? await Task.sleep(for: .milliseconds(500))
-                guard PasteTarget.current() == target else { return }
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target else { return }
                 pressEnter()
             }
         }

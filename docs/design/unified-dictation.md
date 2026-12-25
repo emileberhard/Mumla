@@ -26,10 +26,9 @@ access; the narrow publisher API is an application boundary.
 
 Account changes invalidate leases and isolate cached state and pending writes.
 Mumla binds each attempt to its partition, plan or active access session
-at capture time. A stored access session can supply the owner only after
-verification in this launch. Sign-in alone never claims an unowned attempt.
-Transcripts offers those recordings by date. Selecting one binds it to the
-displayed account before the ordinary recovery pass runs. A change of partition
+at capture time. Sign-in alone never claims an unowned attempt. Transcripts
+offers those recordings by date. Selecting one binds it to the displayed
+account before the ordinary recovery pass runs. A change of partition
 invalidates the choice. Recovery uses Mumla's own history and iCloud sync because
 there was no confirmed account for cross-app sharing when recording began.
 Older local history stays separate until inspected and explicitly reconciled.
@@ -137,10 +136,8 @@ Again never waits. Cancellation keeps the recording, including when Escape is
 pressed while waiting for text on Mac. If replacing the entry
 fails, renaming it with a `.canceled` suffix records that decision. A tap
 shorter than half a second without text leaves no row. Text that arrives after a
-minute or in another document on the keyboard goes to Transcripts without
-being pasted. On Mac, both paste and automatic Return require the same frontmost
-process and unchanged hardware click and key-down counts since stop. This also
-covers switching chats in an app that reuses its text field.
+minute, with another app in front (Mac) or in another document (keyboard), goes
+to Transcripts without being pasted.
 
 The implementation follows Apple's [Task lifetime contract](https://developer.apple.com/documentation/swift/task)
 and [structured-concurrency guidance](https://developer.apple.com/videos/play/wwdc2023/10170/).

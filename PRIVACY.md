@@ -113,8 +113,7 @@ on, it then presses Return. The transcript stays on the clipboard afterwards,
 where other apps can read it and, with Handoff on, your other Apple devices can
 paste it through Universal Clipboard. Mumla watches modifier keys for the
 dictation key, Escape and Space while recording, and Escape while waiting for
-text. It compares system counts of clicks and key presses before pasting or
-pressing Return. It does not record or send what you type.
+text. It does not record or send what you type.
 
 On iPhone, the app copies each transcript to the clipboard without an
 expiration, where other apps can read it and Universal Clipboard can share it,

@@ -24,9 +24,8 @@ speech model. The apps contain no provider credentials.
 
 - **Mac.** A menu bar app. Hold the Globe or Fn key to talk, or press it once
   to start and again to stop. Escape cancels while recording or waiting for
-  text and keeps the recording. Mumla copies and pastes the transcript and can
-  press Return. Switching apps, clicking or typing while waiting stops automatic
-  delivery. The text stays in Transcripts.
+  text and keeps the recording. Mumla puts the transcript on the clipboard and
+  pastes it, and can press Return if the same app is still in front.
   A setup wizard walks through the
   Microphone, Input Monitoring and Accessibility permissions.
 - **iPhone.** After setup, the keyboard records through the built-in
