@@ -152,7 +152,7 @@ struct FloatingIndicatorView: View {
         .animation(.spring(response: 0.18, dampingFraction: 0.75), value: isHovering)
         .animation(.spring(response: 0.15, dampingFraction: 0.8), value: isLocked)
         .onChange(of: coordinator.state) {
-            FloatingWindowController.shared.refreshMouseEventHandling()
+            FloatingWindowController.shared.updateMouseEventHandling()
         }
     }
 
@@ -162,12 +162,6 @@ struct FloatingIndicatorView: View {
         } else if isRecording {
             coordinator.stopRecording()
         }
-    }
-
-    private func formatDuration(_ interval: TimeInterval) -> String {
-        let seconds = Int(interval) % 60
-        let minutes = Int(interval) / 60
-        return String(format: "%d:%02d", minutes, seconds)
     }
 
     @ViewBuilder
@@ -180,7 +174,7 @@ struct FloatingIndicatorView: View {
                 .matchedGeometryEffect(id: "icon", in: animationNamespace)
 
         case .recording:
-            SpeechWaveformView(isActive: true)
+            SpeechWaveformView()
                 .frame(height: Self.activeHeight * 0.8)
                 .transition(.opacity)
 

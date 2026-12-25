@@ -1,20 +1,14 @@
 import SwiftUI
 
 struct SpeechWaveformView: View {
-    var isActive: Bool
-
     var body: some View {
         TimelineView(.animation) { context in
-            ScrollingWaveformCanvas(
-                isActive: isActive,
-                date: context.date
-            )
+            ScrollingWaveformCanvas(date: context.date)
         }
     }
 }
 
-struct ScrollingWaveformCanvas: View {
-    let isActive: Bool
+private struct ScrollingWaveformCanvas: View {
     let date: Date
 
     @State private var samples: [CGFloat] = Array(repeating: 0, count: 120)
@@ -24,7 +18,6 @@ struct ScrollingWaveformCanvas: View {
     private let barWidth: CGFloat = 1.5
     private let barSpacing: CGFloat = 1.0
     private let updateInterval: TimeInterval = 0.025  // 40 updates per second
-    private let maxBars = 120
 
     var body: some View {
         Canvas { context, size in
@@ -33,12 +26,11 @@ struct ScrollingWaveformCanvas: View {
             let height = size.height
 
             // Draw bars from right (newest) to left (oldest)
-            for (index, level) in samples.enumerated().reversed() {
-                let reverseIndex = samples.count - 1 - index
+            for (reverseIndex, level) in samples.reversed().enumerated() {
                 let xPos = size.width - (CGFloat(reverseIndex) * totalBarWidth)
 
                 // Optimization: stop drawing if off-screen
-                if xPos < -totalBarWidth { continue }
+                if xPos < -totalBarWidth { break }
 
                 let barHeight = max(4, level * height * 0.8)
                 let rect = CGRect(
@@ -50,12 +42,11 @@ struct ScrollingWaveformCanvas: View {
 
                 context.fill(
                     Path(roundedRect: rect, cornerRadius: 0.75),
-                    with: .color(.white.opacity(isActive ? 0.9 : 0.3))
+                    with: .color(.white.opacity(0.9))
                 )
             }
         }
         .onChange(of: date) {
-            // Throttle: only update every 100ms instead of every frame
             guard date.timeIntervalSince(lastUpdateTime) >= updateInterval else { return }
 
             DispatchQueue.main.async {
@@ -66,20 +57,11 @@ struct ScrollingWaveformCanvas: View {
     }
 
     private func updateSamples() {
-        let rawLevel = isActive ? CGFloat(AudioAnalyzer.shared.currentLevel) : 0.0
+        let rawLevel = CGFloat(AudioAnalyzer.currentLevel)
+        let last = samples[samples.count - 1]
 
         // Smooth interpolation to prevent jitter
-        let processedLevel: CGFloat
-        if let last = samples.last {
-            processedLevel = last + (rawLevel - last) * 0.5
-        } else {
-            processedLevel = rawLevel
-        }
-
-        samples.append(processedLevel)
-
-        if samples.count > maxBars {
-            samples.removeFirst(samples.count - maxBars)
-        }
+        samples.removeFirst()
+        samples.append(last + (rawLevel - last) * 0.5)
     }
 }
