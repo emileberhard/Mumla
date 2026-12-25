@@ -478,7 +478,7 @@ test("a burst faster than the provider reads is paused, not dropped or timed out
 test("a dictation past four minutes continues in a new provider request at a pause", async () => {
   const second = Promise.withResolvers<void>();
   const before = pcm(120 * 16_000, 3000);
-  const pause = Array<Buffer>(15).fill(pcm(320, 20));
+  const pause = Array.from({ length: 15 }, () => pcm(320, 20));
   const after = pcm(16_000, 2500);
   const { messages, parts, used } = await longDictation(
     { ageMs: 240_000, before, after: [pcm(1600, 3000), ...pause, after] },
