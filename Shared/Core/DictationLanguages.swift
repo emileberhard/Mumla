@@ -18,7 +18,7 @@ enum DictationLanguages {
         let codes = stored
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { $0.isEmpty == false }
+            .filter { !$0.isEmpty }
         return codes.isEmpty ? nil : codes
     }
 
