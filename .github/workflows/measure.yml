@@ -14,6 +14,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
+          - lane: simcache
+            run: python3 .github/measure/simcache.py
           - lane: ios
             run: .github/measure/archive.sh ios
     steps:
