@@ -146,7 +146,7 @@ struct UnfinishedDictationsTests {
     @Test func aCanceledDictationKeepsItsRecordingAndAsksForNothingMore() async throws {
         let bench = try await RecoveryBench(answers: [.text])
         let live = try await bench.record()
-        let requested = bench.grantRequests.count
+        #expect(await eventually { bench.grantRequests.count == 1 })
 
         bench.unfinished.cancel(live)
 
@@ -155,7 +155,7 @@ struct UnfinishedDictationsTests {
         #expect(try bench.store.hasRecording(live.id))
         #expect(bench.history.isEmpty)
         #expect(bench.finishes == 0)
-        #expect(bench.grantRequests.count == requested)
+        #expect(bench.grantRequests.count == 1)
     }
 
     @Test(arguments: [Answer.refusal, .drop])
