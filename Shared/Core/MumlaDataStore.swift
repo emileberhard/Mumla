@@ -267,6 +267,7 @@ final class MumlaDataStore {
         if let expected = request.accountHash, hash != expected { throw LibraryAgentError.accountChanged }
         try await sync.catchUpForArchive()
         try await receiveLibrary()
+        try Task.checkCancellation()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -462,6 +463,9 @@ final class MumlaDataStore {
             Task {
                 await sync.start()
                 if lease.isActive { startArchivalMaintenance() }
+                #if os(macOS)
+                await Self.followCloud(sync: sync, receiver: receiver, lease: lease, every: Self.cloudCheckInterval)
+                #endif
             }
         }
         recoverUnindexedRecordings()
@@ -1248,6 +1252,22 @@ final class MumlaDataStore {
     }
 
     nonisolated static let legacyRefreshInterval: Duration = .seconds(60)
+
+    #if os(macOS)
+    nonisolated static let cloudCheckInterval: Duration = .seconds(60)
+
+    @concurrent
+    nonisolated static func followCloud(sync: AppCloudSyncCoordinator?, receiver: DictationLibraryReceiver?,
+                                        lease: AccountPartitionLease, every interval: Duration) async {
+        while true {
+            do { try await Task.sleep(for: interval, tolerance: interval / 6) } catch { return }
+            guard lease.isActive else { return }
+            async let library = receiver?.receive()
+            await sync?.fetchRemoteChanges()
+            _ = try? await library
+        }
+    }
+    #endif
 
     func historyStats() async -> HistoryStats? {
 #if MUMLA_SCREENSHOTS

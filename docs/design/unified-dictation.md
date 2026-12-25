@@ -184,6 +184,15 @@ store, so a recreated store rebuilds everything and a launch costs only what
 changed. Nothing is mirrored in memory and no pass scans the whole catalog;
 agent requests and exports read the catalog on demand.
 
+CloudKit announces changes with silent pushes, which Apple rations: its
+guidance is two or three an hour, and every dictation sends three. Within that
+ration a Mac hears of a dictation in a second; past it, pushes came exactly
+every 30 minutes, for as long as two days in December 2026. So on the Mac,
+`MumlaDataStore.followCloud` also checks both zones every minute for as long as
+the account's lease lasts, and a push only makes it faster. Waking from sleep
+checks at once if a minute has passed. iOS suspends the app instead, and
+Transcripts there fetches as it appears.
+
 While Transcripts is visible the receiver polls on `VisibleRefreshSchedule`,
 1 s after a change and backing off to 60 s, beside the legacy zone fetch every
 60 s. `LibraryActivity` turns receiver events into the navigation subtitle only

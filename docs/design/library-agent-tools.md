@@ -10,7 +10,7 @@ The CLI exposes status, bounded history list and search, original audio export, 
 
 ## CLI
 
-`just install-mac` installs an immutable copy of `scripts/mumla` to `~/.local/bin/mumla`. Each command prints one JSON response; exit codes are 0 success, 1 app operation failed, 2 arguments, transport or integrity failure, and 3 pending. `result <request-id>` reads an existing receipt without repeating the operation. Inspect pending requests before retrying. Completed command folders expire after an hour; at most 32 retained requests, each with an 8 MiB response, are accepted.
+`just install-mac` installs an immutable copy of `scripts/mumla` to `~/.local/bin/mumla`. Each command prints one JSON response; exit codes are 0 success, 1 app operation failed, 2 arguments, transport or integrity failure, and 3 pending. `result <request-id>` reads an existing receipt without repeating the operation. Inspect pending requests before retrying. Commands run side by side, so a slow download holds up nothing else; only a reconciliation runs alone, and answers `busy` or makes others do so. After five minutes the app gives up a command with `timedOut`, except `export` and `legacy reconcile`, which copy whole archives. Completed command folders expire after an hour; at most 32 retained requests, each with an 8 MiB response, are accepted.
 
 ```sh
 mumla status

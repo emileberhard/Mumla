@@ -8,7 +8,7 @@ struct LibraryAgentInboxTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let id = UUID()
-        let url = try #require(URL(string: "mumla://agent/" + id.uuidString))
+        let url = try url(for: id)
         var executions = 0
         let inbox = LibraryAgentInbox(directory: directory) { _ in
             executions += 1
@@ -18,16 +18,80 @@ struct LibraryAgentInboxTests {
         #expect(executions == 0)
         let folder = directory.appendingPathComponent(id.uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .secondsSince1970
-        try encoder.encode(LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: "status", accountHash: nil, text: nil, limit: nil, offset: nil, id: nil, terms: nil)).write(to: folder.appendingPathComponent("request.json"))
+        try write("status", id: id, in: directory)
         #expect(inbox.handle(url))
-        await inbox.task?.value
-        let response = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("response.json"))) as? [String: Any])
+        let response = try await response(to: id, in: directory)
         #expect(response["ok"] as? Bool == true)
         #expect(executions == 1)
         #expect(inbox.handle(url))
         #expect(executions == 1)
+    }
+
+    @Test func aStuckDownloadNeitherBlocksOtherCommandsNorWaitsForever() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (cloud, answer) = AsyncStream<Void>.makeStream()
+        let inbox = LibraryAgentInbox(directory: directory, timeLimit: .milliseconds(500)) { request in
+            if request.operation == "audio" { await Task.detached { for await _ in cloud {} }.value }
+            return Data("{}".utf8)
+        }
+        let audio = UUID()
+        try write("audio", id: audio, in: directory)
+        #expect(try inbox.handle(url(for: audio)))
+        let list = UUID()
+        try write("dictionary-list", id: list, in: directory)
+        #expect(try inbox.handle(url(for: list)))
+
+        #expect(try await response(to: list, in: directory)["ok"] as? Bool == true)
+        #expect(!FileManager.default.fileExists(atPath: responseURL(audio, in: directory).path))
+        let failure = try #require(try await response(to: audio, in: directory)["error"] as? [String: Any])
+        #expect(failure["code"] as? String == "timedOut")
+        answer.finish()
+    }
+
+    @Test func nothingElseRunsDuringAReconciliation() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (copying, copied) = AsyncStream<Void>.makeStream()
+        let inbox = LibraryAgentInbox(directory: directory) { request in
+            if request.operation == "legacy-reconcile" { for await _ in copying {} }
+            return Data("{}".utf8)
+        }
+        let reconcile = UUID()
+        try write("legacy-reconcile", id: reconcile, in: directory)
+        #expect(try inbox.handle(url(for: reconcile)))
+        let list = UUID()
+        try write("dictionary-list", id: list, in: directory)
+        #expect(try inbox.handle(url(for: list)))
+        let refusal = try #require(try await response(to: list, in: directory)["error"] as? [String: Any])
+        #expect(refusal["code"] as? String == "busy")
+        copied.finish()
+        #expect(try await response(to: reconcile, in: directory)["ok"] as? Bool == true)
+    }
+
+    private func url(for id: UUID) throws -> URL { try #require(URL(string: "mumla://agent/" + id.uuidString)) }
+
+    private func responseURL(_ id: UUID, in directory: URL) -> URL {
+        directory.appendingPathComponent(id.uuidString).appendingPathComponent("response.json")
+    }
+
+    private func write(_ operation: String, id: UUID, in directory: URL) throws {
+        let folder = directory.appendingPathComponent(id.uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        try encoder.encode(LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: operation,
+            accountHash: operation == "legacy-reconcile" ? String(repeating: "a", count: 64) : nil, text: nil, limit: nil, offset: nil,
+            id: operation == "audio" ? UUID() : nil, terms: nil)).write(to: folder.appendingPathComponent("request.json"))
+    }
+
+    private func response(to id: UUID, in directory: URL) async throws -> [String: Any] {
+        let url = responseURL(id, in: directory)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !FileManager.default.fileExists(atPath: url.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }
 
     @Test func expiredAndUnboundedRequestsAreRejected() {
