@@ -151,7 +151,7 @@ final class UnfinishedDictations {
         let entry = DictationEntry(
             id: id, startedAt: .now, archive: planned?.plan.archiveEnabled == true ? .library : .local,
             owner: dataStore.partitionOwner ?? planned?.account.map(AccountPartition.name(ownerID:)) ?? sessionOwner,
-            state: .writing, lease: .current(launch: launch), uncertainDispatches: 1
+            state: .writing, lease: .current(launch: launch)
         )
         try app.inbox.save(entry)
         let original: OriginalAudioWriter
@@ -183,6 +183,9 @@ final class UnfinishedDictations {
         dictation.entry.durationMilliseconds = Int(duration / .milliseconds(1))
         let isShort = duration < Self.shortestDictation
         let sealing = dictation.seal()
+        do { try dictation.entry.reserveSend(after: 0, in: app.inbox) } catch {
+            report("Live send could not be counted", error: error, entry: dictation.entry)
+        }
         let outcome = await dictation.dictation.finish { sent in
             guard !isShort else { throw DictationLibraryError.noAudio }
             let url = try await sealing.value
@@ -285,13 +288,13 @@ final class UnfinishedDictations {
         }
         var stillWaiting = false
         for (source, found) in waiting.sorted(by: { $0.entry.startedAt > $1.entry.startedAt }) where found.owner == owner {
-            guard DictationInbox.isAdoptable(found, launch: launch, after: source.abandonedAfter) else {
-                stillWaiting = true
-                continue
-            }
             guard busy.insert(found.id).inserted else { continue }
             defer { busy.remove(found.id) }
             guard var entry = source.inbox.entry(found.id) else { continue }
+            guard DictationInbox.isAdoptable(entry, launch: launch, after: source.abandonedAfter) else {
+                stillWaiting = true
+                continue
+            }
             switch await settle(entry, in: source) {
             case .done: continue
             case .later: stillWaiting = true
@@ -316,6 +319,7 @@ final class UnfinishedDictations {
         guard dataStore.canSettleDictations, entry.owner == dataStore.partitionOwner else { return .later }
         do {
             do { try await importAudio(of: entry, from: source) } catch DictationLibraryError.noAudio {
+                guard entry.owner == dataStore.partitionOwner else { return .later }
                 if let result = entry.result {
                     guard dataStore.record(text: result.text, unfilteredText: result.unfilteredText, createdAt: entry.startedAt) != nil else {
                         throw AudioArchiveError.transcriptNotSaved

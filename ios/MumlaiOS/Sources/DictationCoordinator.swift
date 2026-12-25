@@ -895,8 +895,8 @@ final class DictationCoordinator {
         let dictation: LiveDictation
         do {
             dictation = try await unfinished.begin(id: capture) { [access] request, voice in
-                SimulatedDictation.dictation(id: capture, request: request, grants: access, grant: grant)
-                    ?? GrantedDictation.live(id: capture, request: request, grants: access, grant: grant, voice: voice) { [weak self] in
+                SimulatedDictation.dictation(request: request, grants: access, grant: grant)
+                    ?? GrantedDictation.live(request: request, grants: access, grant: grant, voice: voice) { [weak self] in
                         Task { @MainActor in self?.requestDictationStop(capture: capture) }
                     }
             }

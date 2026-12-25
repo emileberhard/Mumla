@@ -110,10 +110,11 @@ recoverable throughout sealing.
 `UnfinishedDictations` owns every dictation from start to History on both apps,
 with the library on or off. The order is what makes it safe:
 
-1. Save the ID, owner, launch and first send in `DictationInbox` before input.
+1. Save the ID, owner and launch in `DictationInbox` before input.
 2. Journal audio with a detached `DictationCaptureWriter`.
-3. Persist the answer before pasting. A failed stream reserves its retry
-   before resending a complete original, reusing an unopened grant.
+3. Count the send when the live stream ends and persist the answer before
+   pasting. A failed stream reserves its retry before resending a complete
+   original, reusing an unopened grant.
 4. Save the recording and any text to persistent history. Read failures
    and a memory-only store leave the entry pending.
 

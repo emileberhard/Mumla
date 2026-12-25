@@ -18,7 +18,7 @@ final class KeyboardAttemptRecord {
         save()
     }
 
-    func reserveResend(after sent: Int) throws {
+    func reserveSend(after sent: Int) throws {
         try attempt.reserveSend(after: sent, in: inbox)
     }
 

@@ -72,7 +72,6 @@ nonisolated final class GrantedDictation: Sendable {
         var task: Task<DictationOutcome, Never>?
     }
 
-    let id: UUID
     let grant: Task<AccessGrant, any Error>
     private let request: DictationRequest
     private let grants: any DictationGrants
@@ -84,17 +83,16 @@ nonisolated final class GrantedDictation: Sendable {
         Task { try await grants.grant(maximumAudioSeconds: AccessGrant.maximumAudioSeconds) }
     }
 
-    static func live(id: UUID, request: DictationRequest, grants: any DictationGrants, grant: Task<AccessGrant, any Error>, voice: Task<OnlyMyVoice?, Never>?,
+    static func live(request: DictationRequest, grants: any DictationGrants, grant: Task<AccessGrant, any Error>, voice: Task<OnlyMyVoice?, Never>?,
                      onAudioLimitReached: @escaping @Sendable () -> Void) -> GrantedDictation {
         let session = GrantedRealtimeTranscriptionSession(grant: grant, languageHints: request.languages, customVocabulary: request.vocabulary,
                                                           style: request.style, voice: voice, onAudioLimitReached: onAudioLimitReached)
-        return GrantedDictation(id: id, request: request, grants: grants, grant: grant, session: session,
+        return GrantedDictation(request: request, grants: grants, grant: grant, session: session,
                                 realtime: RealtimeDictation(session: session))
     }
 
-    init(id: UUID, request: DictationRequest, grants: any DictationGrants, grant: Task<AccessGrant, any Error>,
+    init(request: DictationRequest, grants: any DictationGrants, grant: Task<AccessGrant, any Error>,
          session: GrantedRealtimeTranscriptionSession?, realtime: RealtimeDictation) {
-        self.id = id
         self.request = request
         self.grants = grants
         self.grant = grant
@@ -168,9 +166,10 @@ nonisolated final class GrantedDictation: Sendable {
         let model = TranscriptionProviderType.dictation.batchResultModelID
         let samples: Int
         do {
-            samples = try OriginalAudioReader(url: url).sampleCount
+            let recorded = try OriginalAudioReader(url: url).sampleCount
+            samples = min(recorded, AccessGrant.maximumAudioSeconds * AccessGrant.sampleRate)
             guard samples > 0 else { throw AccessTranscriptionError.unsupportedAudio }
-            guard samples <= AccessGrant.maximumAudioSeconds * AccessGrant.sampleRate else { throw AccessTranscriptionError.recordingTooLong }
+            guard recorded - samples < AccessGrant.sampleRate else { throw AccessTranscriptionError.recordingTooLong }
         } catch {
             return .failed(error, model: model)
         }

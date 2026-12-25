@@ -262,7 +262,7 @@ enum AccessProbe {
     }
 
     private static func grantedRealtime(_ speech: Data, original: URL, request: DictationRequest, grants: any DictationGrants) async throws -> Transcription {
-        let dictation = GrantedDictation.live(id: UUID(), request: request, grants: grants, grant: GrantedDictation.requestGrant(from: grants),
+        let dictation = GrantedDictation.live(request: request, grants: grants, grant: GrantedDictation.requestGrant(from: grants),
                                               voice: nil) {}
         let bytesPerSecond = dictation.sampleRate * 2
         let started = ContinuousClock.now

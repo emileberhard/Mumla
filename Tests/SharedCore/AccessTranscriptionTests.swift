@@ -66,13 +66,13 @@ struct AccessTranscriptionTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let grants = SyntheticGrants([.failure(AccessFailure.allowanceExhausted)])
         let request = DictationRequest(languages: [], vocabulary: [], style: .clean)
-        func recording(seconds: Int) throws -> URL {
+        func recording(seconds: Int, tail: Int = 0) throws -> URL {
             let url = folder.appending(path: "\(seconds).wav")
-            try RealtimePCM16WAVFile.data(pcmData: Data(count: seconds * AccessGrant.sampleRate * 2), sampleRate: AccessGrant.sampleRate).write(to: url)
+            try RealtimePCM16WAVFile.data(pcmData: Data(count: (seconds * AccessGrant.sampleRate + tail) * 2), sampleRate: AccessGrant.sampleRate).write(to: url)
             return url
         }
 
-        let refused = await GrantedDictation.transcribe(original: try recording(seconds: AccessGrant.maximumAudioSeconds), request: request, grants: grants, voice: nil)
+        let refused = await GrantedDictation.transcribe(original: try recording(seconds: AccessGrant.maximumAudioSeconds, tail: 320), request: request, grants: grants, voice: nil)
         #expect(refused.failure as? AccessFailure == .allowanceExhausted)
         #expect(refused.disposition == .neverDispatched)
         let tooLong = await GrantedDictation.transcribe(original: try recording(seconds: AccessGrant.maximumAudioSeconds + 1), request: request, grants: grants, voice: nil)

@@ -562,7 +562,7 @@ final class FlowCoordinator {
         var started: LiveDictation?
         do {
             let dictation = try await unfinished.begin(id: id) { [access] request, voice in
-                GrantedDictation.live(id: id, request: request, grants: access, grant: grant, voice: voice) { [weak self] in
+                GrantedDictation.live(request: request, grants: access, grant: grant, voice: voice) { [weak self] in
                     Task { @MainActor in self?.stopRecording(captureID: id) }
                 }
             }

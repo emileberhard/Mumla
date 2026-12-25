@@ -128,6 +128,24 @@ struct UnfinishedDictationsTests {
         #expect(try bench.store.needsTranscript(id))
     }
 
+    @Test func aRecordingThatResumesWhileAnotherIsSettledIsLeftAlone() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let keyboard = bench.keyboard
+        let resumed = try await bench.leave(.killedWhileRecording, in: keyboard)
+        _ = try await bench.leave(.answered, in: keyboard)
+        bench.relaunch {
+            guard var entry = keyboard.entry(resumed) else { return }
+            entry.lease.beat = ProcessInfo.processInfo.systemUptime
+            try? keyboard.save(entry)
+        }
+
+        await bench.unfinished.retries.retryAndWait()
+
+        #expect(bench.history == ["Synthetic answer"])
+        #expect(keyboard.entry(resumed)?.state == .writing)
+        #expect(bench.finishes == 0)
+    }
+
     @Test func aDictationCanceledInTheKeyboardIsNeverSent() async throws {
         let bench = try await RecoveryBench(answers: [.text])
         let id = try await bench.leave(.neverSent, in: bench.keyboard)
@@ -158,11 +176,22 @@ struct UnfinishedDictationsTests {
         #expect(bench.grantRequests.count == 1)
     }
 
+    @Test func aLiveDictationCountsItsSendOnceItEnds() async throws {
+        let bench = try await RecoveryBench(answers: [.silence])
+        let live = try await bench.record()
+        #expect(bench.inbox.entry(live.id)?.sends == 0)
+        let finishing = Task { await bench.unfinished.finish(live, duration: .seconds(2)) }
+        #expect(await eventually { bench.finishes == 1 })
+        #expect(bench.inbox.entry(live.id)?.sends == 1)
+
+        bench.unfinished.cancel(live)
+        #expect(await finishing.value == nil)
+    }
+
     @Test(arguments: [Answer.refusal, .drop])
     func cancelingDuringTheResendStopsItAndDeliversNothing(first: Answer) async throws {
         let bench = try await RecoveryBench(answers: [first, .silence])
         let live = try await bench.record()
-        #expect(bench.inbox.entry(live.id)?.uncertainDispatches == 1)
         let finishing = Task { await bench.unfinished.finish(live, duration: .seconds(2)) }
         #expect(await eventually { bench.finishes == 2 })
         #expect(bench.inbox.entry(live.id)?.uncertainDispatches == (first == .drop ? 2 : 1))
@@ -418,15 +447,17 @@ private final class RecoveryBench {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private static func launch(store: MumlaDataStore, access: MumlaAccess, keyboard: DictationInbox, clock: ManualClock) -> UnfinishedDictations {
+    private static func launch(store: MumlaDataStore, access: MumlaAccess, keyboard: DictationInbox, clock: ManualClock,
+                               onRecorded: @escaping @MainActor () -> Void = {}) -> UnfinishedDictations {
         UnfinishedDictations(
             dataStore: store, access: access, keyboard: keyboard,
-            settings: { DictationRequest(languages: ["en"], vocabulary: [], style: .clean) }, voice: { nil }, sleep: { try await clock.sleep($0) }
+            settings: { DictationRequest(languages: ["en"], vocabulary: [], style: .clean) }, voice: { nil }, sleep: { try await clock.sleep($0) },
+            onRecorded: onRecorded
         )
     }
 
-    func relaunch() {
-        unfinished = Self.launch(store: store, access: access, keyboard: keyboard, clock: clock)
+    func relaunch(onRecorded: @escaping @MainActor () -> Void = {}) {
+        unfinished = Self.launch(store: store, access: access, keyboard: keyboard, clock: clock, onRecorded: onRecorded)
     }
 
     func passTheLastPause(_ id: UUID, in inbox: DictationInbox) throws {
@@ -461,7 +492,7 @@ private final class RecoveryBench {
         let grants = grants ?? access
         let grant = GrantedDictation.requestGrant(from: grants)
         return try await unfinished.begin(id: id) { request, voice in
-            GrantedDictation.live(id: id, request: request, grants: grants, grant: grant, voice: voice, onAudioLimitReached: {})
+            GrantedDictation.live(request: request, grants: grants, grant: grant, voice: voice, onAudioLimitReached: {})
         }
     }
 

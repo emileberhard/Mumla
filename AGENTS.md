@@ -120,8 +120,8 @@ wizard's style rules.
 - [No dictation is lost](docs/design/unified-dictation.md#no-dictation-is-lost).
   `UnfinishedDictations` settles every one: its `DictationInbox` entry is
   required before input and kept until history is durable. Never infer a
-  missing owner at recovery. Count sends before dispatch, including the live
-  stream and immediate retry. Stop at three possible sends. Canceled and
+  missing owner at recovery. Count each send before dispatch: the live stream
+  once it ends, then every retry. Stop at three possible sends. Canceled and
   incomplete originals require Transcribe Again. Late text is never pasted.
 - On iOS the app enrolls and renews the access session in a keychain item
   shared with the keyboard through the App Group; the keyboard only reads it

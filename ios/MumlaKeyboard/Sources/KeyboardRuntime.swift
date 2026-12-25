@@ -16,8 +16,8 @@ final class KeyboardRuntime {
         case finishing
     }
 
-    enum StartFailure: Error, Equatable {
-        case blocked(DictationRoute.LaunchReason)
+    enum StartFailure: Error {
+        case blocked
         case microphone
     }
 
@@ -109,7 +109,7 @@ final class KeyboardRuntime {
     func start(in host: UIView, attempt id: UUID, documentIdentifier: UUID?) async throws(StartFailure) {
         guard phase == .idle else { return }
         let requirements: KeyboardRequirements
-        do { requirements = try self.requirements() } catch { throw .blocked(error) }
+        do { requirements = try self.requirements() } catch { throw .blocked }
         early = []
         attemptID = id
         phase = .opening
@@ -117,7 +117,7 @@ final class KeyboardRuntime {
         let voice = snapshot.voices == .onlyMine ? Task { await Self.voice(attempt: id) } : nil
         do {
             let entry = DictationEntry(id: id, startedAt: .now, archive: snapshot.archive, owner: snapshot.owner, state: .writing,
-                                       lease: .current(launch: launch), uncertainDispatches: 1)
+                                       lease: .current(launch: launch))
             let record = try KeyboardAttemptRecord(entry, in: requirements.inbox)
             let writer = try DictationCaptureWriter.detached(id: id, plan: snapshot.plan, source: snapshot.source, expectedAccount: snapshot.expectedAccount,
                                                             folder: requirements.inbox.captureFolder(id), capacityBytes: DictationInbox.capacityBytes)
@@ -126,7 +126,7 @@ final class KeyboardRuntime {
             guard let early else { throw CancellationError() }
             guard let format = OriginalAudio.pcm16Format(sampleRate: Int(opened.sampleRate)) else { throw PageMicrophone.Failure.pageUnavailable }
             try writer.configure(format: format)
-            let dictation = GrantedDictation.live(id: id, request: snapshot.request, grants: requirements.grants,
+            let dictation = GrantedDictation.live(request: snapshot.request, grants: requirements.grants,
                                                   grant: GrantedDictation.requestGrant(from: requirements.grants), voice: voice) { [weak self] in
                 Task { @MainActor in self?.stop(id, reason: "audio_limit") }
             }
@@ -256,9 +256,10 @@ final class KeyboardRuntime {
         hold.release()
         if let tail = attempt.converter.flush()?.pcm16MonoData { attempt.dictation.append(tail) }
         let original = Task { _ = try await attempt.writer.finish() }
+        try? attempt.record.reserveSend(after: 0)
         let outcome = await attempt.dictation.finish { sent in
             try await original.value
-            try attempt.record.reserveResend(after: sent)
+            try attempt.record.reserveSend(after: sent)
             return attempt.writer.originalURL
         }
         CrashReporting.breadcrumb("Keyboard dictation finished", category: "keyboard_capture",

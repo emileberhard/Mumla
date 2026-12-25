@@ -93,8 +93,7 @@ actor AccessClient {
     }
 
     var sessionOwner: String? {
-        guard accountVerified, let session = try? loadedSession(), session.expiresAt > .now else { return nil }
-        return session.account
+        accountVerified ? (try? loadedSession())?.account : nil
     }
 
     func accountToken() async throws -> UUID {
