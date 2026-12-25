@@ -784,7 +784,9 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         let recordIDs = (0..<info.chunkCount).map {
             AudioCloudSchema.recordID(AudioCloudSchema.recordName(id: info.id, index: $0))
         }
-        let results = try await database.records(for: recordIDs)
+        let configuration = CKOperation.Configuration()
+        configuration.qualityOfService = .userInitiated
+        let results = try await database.configuredWith(configuration: configuration) { try await $0.records(for: recordIDs) }
         guard accountLease.isActive, !stopped else { throw CancellationError() }
         for recordID in recordIDs {
             guard let result = results[recordID] else { throw AudioArchiveError.audioUnavailable }

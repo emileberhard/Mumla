@@ -223,10 +223,10 @@ container `iCloud.emileberhard.WisprClone`.
   invalidate its lease and replace the scene container. Unconfirmed and older
   root data stay separate; `LegacyDataOwnership` records explicit reconciliation
   before copying.
+- Apple rations pushes, so the Mac also checks each minute (`followCloud`).
 - `ProjectedZoneReceiver` persists old-zone metadata before advancing its token.
-  CKSyncEngine schedules work but fetches no zones itself and never eagerly
-  downloads audio assets. `ProjectedCloudTransportProbe` and the synthetic
-  library probe run only Development-signed and isolated.
+  CKSyncEngine schedules work but fetches neither zones nor audio assets itself.
+  Cloud probes run Development-signed and isolated.
 - The Mac archival role (a maintainer `defaults` key, no UI) retains originals
   outside purgeable caches and seals combined exports within a 64 GiB budget, keeping the latest export and the previous complete snapshot when available.
   An exhausted budget stops catch-up and never prunes originals.

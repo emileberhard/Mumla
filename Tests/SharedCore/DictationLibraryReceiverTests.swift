@@ -27,6 +27,23 @@ import Testing
         #expect(try texts(in: history.container) == ["Pending"])
     }
 
+    @Test func followingTheCloudShowsADictationNoPushAnnouncedAndStopsWithTheAccount() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let history = MumlaDataStore(directoryURL: fixture.root.appending(path: "history-a"), cloudSyncEnabled: false)
+        let lease = AccountPartitionLease(ownerID: "account-a")
+        let receiver = try fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a")
+        let following = Task {
+            await MumlaDataStore.followCloud(sync: nil, receiver: receiver, lease: lease, every: .milliseconds(20))
+        }
+        _ = try await SyntheticCapture.publish("Unannounced", from: fixture.remote)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while try texts(in: history.container).isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try texts(in: history.container) == ["Unannounced"])
+        lease.invalidate()
+        await following.value
+    }
+
     @Test func theCursorResumesInItsStoreAndANewStoreRebuilds() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }

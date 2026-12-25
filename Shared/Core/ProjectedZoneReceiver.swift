@@ -25,7 +25,10 @@ nonisolated enum ProjectedZoneReceiver {
             configurationsByRecordZoneID: [HistoryCloudSchema.zoneID: configuration]
         )
         operation.fetchAllChanges = false
-        operation.qualityOfService = .userInitiated
+        let timing = CKOperation.Configuration()
+        timing.qualityOfService = .userInitiated
+        timing.timeoutIntervalForResource = 60
+        operation.configuration = timing
         let page = Mutex(Page())
         operation.recordWasChangedBlock = { _, result in
             page.withLock { value in
