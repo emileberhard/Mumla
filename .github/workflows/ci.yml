@@ -116,13 +116,45 @@ jobs:
     if: needs.changes.outputs.capture == 'true'
     runs-on: xcode-27
     timeout-minutes: 30
+    env:
+      XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/compiler-cache.xcconfig
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: scripts/select-xcode
       - run: scripts/prepare-packages
-      - run: Apple/AppStore/capture app-store
+      - name: Restore the packages and compiler cache from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &capture-cached |
+            .local/screenshot-build/SourcePackages
+            .local/screenshot-build/Package.resolved
+            ${{ runner.temp }}/compiler-cache
+          key: &capture-key capture-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-${{ github.sha }}
+          restore-keys: capture-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-
+      - name: Restore main's settled simulator
+        id: simulator
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &simulator |
+            ~/Library/Caches/ui-previews
+            ~/Library/Developer/CoreSimulator/Devices
+          key: &simulator-key simulator-${{ hashFiles('.xcode-version') }}
+      - run: killall -9 com.apple.CoreSimulator.CoreSimulatorService || true
+      - run: Apple/AppStore/capture app-store --keep-simulator
+      - name: Save the packages and compiler cache for later runs
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *capture-cached
+          key: *capture-key
+      - name: Save the settled simulator for later runs
+        if: github.event_name == 'push' && steps.simulator.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *simulator
+          key: *simulator-key
 
   access:
     needs: changes
