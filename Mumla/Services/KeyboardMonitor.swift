@@ -64,7 +64,7 @@ final class KeyboardMonitor {
             let keyCode = type == .keyDown || type == .keyUp ? event.getIntegerValueField(.keyboardEventKeycode) : 0
             let fnPressed = type == .flagsChanged && event.flags.contains(.maskSecondaryFn)
             let blocked = MainActor.assumeIsolated {
-                monitor.shouldBlock(type: type, keyCode: keyCode, fnPressed: fnPressed)
+                monitor.consumeEvent(type: type, keyCode: keyCode, fnPressed: fnPressed)
             }
             return blocked ? nil : Unmanaged.passUnretained(event)
         }
@@ -105,7 +105,7 @@ final class KeyboardMonitor {
 
     // MARK: - CGEvent Handling
 
-    private func shouldBlock(type: CGEventType, keyCode: Int64, fnPressed: Bool) -> Bool {
+    func consumeEvent(type: CGEventType, keyCode: Int64, fnPressed: Bool) -> Bool {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             // Re-enable tap if disabled
