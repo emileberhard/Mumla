@@ -74,256 +74,96 @@ ui-previews-stop:
     Apple/AppStore/capture stop
 
 # Build, launch, and capture a real-host forced-state keyboard screenshot.
-keyboard-layout-preview-sim: packages
-    #!/usr/bin/env bash
-    set -euo pipefail
-    simulator_args=()
-    device="{{ simulator_id }}"
-    if [[ -n "$device" ]]; then
-        simulator_args+=(--simulator-id "$device")
-    else
-        simulator_args+=(--simulator-name "{{ simulator }}" --use-latest-os)
-    fi
-
-    xcodebuildmcp simulator build-and-run \
-        --project-path Mumla.xcodeproj \
-        --scheme "{{ iOS_scheme }}" \
-        --configuration Debug \
-        --derived-data-path /tmp/wc-keyboard-preview-dd \
-        "${simulator_args[@]}"
-
-    if [[ -z "$device" ]]; then
-        device="$(xcrun simctl list devices available -j | jq -r --arg name "{{ simulator }}" '[.devices[][] | select(.name == $name and .isAvailable == true and .state == "Booted")][0].udid // empty')"
-    fi
-    if [[ -z "$device" ]]; then
-        echo "Could not resolve a booted {{ simulator }} simulator UDID." >&2
-        exit 1
-    fi
-
-    ./scripts/open-keyboard-preview-url-sim \
-        "$device" \
-        "mumla://debug/keyboard-host-test?state={{ keyboard_state }}"
-    screenshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")"
-    screenshot="$screenshot_dir/{{ keyboard_state }}.png"
-    xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
-    echo "Screenshot: $screenshot"
-
-# Reuses the currently installed simulator app; run keyboard-layout-preview-sim after code changes.
+keyboard-layout-preview-sim: packages (_keyboard-preview "build" "layout")
 
 # Fast real-host forced-state keyboard screenshot.
-keyboard-layout-preview-fast-sim:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    device="{{ simulator_id }}"
-    if [[ -z "$device" ]]; then
-        device="$(xcrun simctl list devices available -j | jq -r --arg name "{{ simulator }}" '[.devices[][] | select(.name == $name and .isAvailable == true and .state == "Booted")][0].udid // empty')"
-    fi
-    if [[ -z "$device" ]]; then
-        echo "Could not resolve a booted {{ simulator }} simulator UDID. Run keyboard-layout-preview-sim first." >&2
-        exit 1
-    fi
-
-    ./scripts/open-keyboard-preview-url-sim \
-        "$device" \
-        "mumla://debug/keyboard-host-test?state={{ keyboard_state }}"
-    screenshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")"
-    screenshot="$screenshot_dir/{{ keyboard_state }}.png"
-    xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
-    echo "Screenshot: $screenshot"
+keyboard-layout-preview-fast-sim: (_keyboard-preview "reuse" "layout")
 
 # Build once, then screenshot every real-host keyboard preview state.
-keyboard-layout-preview-states-sim: packages
-    #!/usr/bin/env bash
-    set -euo pipefail
-    simulator_args=()
-    device="{{ simulator_id }}"
-    if [[ -n "$device" ]]; then
-        simulator_args+=(--simulator-id "$device")
-    else
-        simulator_args+=(--simulator-name "{{ simulator }}" --use-latest-os)
-    fi
-
-    xcodebuildmcp simulator build-and-run \
-        --project-path Mumla.xcodeproj \
-        --scheme "{{ iOS_scheme }}" \
-        --configuration Debug \
-        --derived-data-path /tmp/wc-keyboard-preview-dd \
-        "${simulator_args[@]}"
-
-    if [[ -z "$device" ]]; then
-        device="$(xcrun simctl list devices available -j | jq -r --arg name "{{ simulator }}" '[.devices[][] | select(.name == $name and .isAvailable == true and .state == "Booted")][0].udid // empty')"
-    fi
-    if [[ -z "$device" ]]; then
-        echo "Could not resolve a booted {{ simulator }} simulator UDID." >&2
-        exit 1
-    fi
-
-    for state in {{ keyboard_states }}; do
-        ./scripts/open-keyboard-preview-url-sim \
-            "$device" \
-            "mumla://debug/keyboard-host-test?state=$state"
-        screenshot_dir="${screenshot_dir:-$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")}"
-        screenshot="$screenshot_dir/$state.png"
-        xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
-        echo "Keyboard preview state: $state"
-        echo "Screenshot: $screenshot"
-    done
-
-# Reuses the currently installed simulator app; run keyboard-layout-preview-states-sim after code changes.
+keyboard-layout-preview-states-sim: packages (_keyboard-preview "build" "states")
 
 # Fast real-host forced-state keyboard screenshots.
-keyboard-layout-preview-states-fast-sim:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    device="{{ simulator_id }}"
-    if [[ -z "$device" ]]; then
-        device="$(xcrun simctl list devices available -j | jq -r --arg name "{{ simulator }}" '[.devices[][] | select(.name == $name and .isAvailable == true and .state == "Booted")][0].udid // empty')"
-    fi
-    if [[ -z "$device" ]]; then
-        echo "Could not resolve a booted {{ simulator }} simulator UDID. Run keyboard-layout-preview-states-sim first." >&2
-        exit 1
-    fi
-
-    for state in {{ keyboard_states }}; do
-        ./scripts/open-keyboard-preview-url-sim \
-            "$device" \
-            "mumla://debug/keyboard-host-test?state=$state"
-        screenshot_dir="${screenshot_dir:-$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")}"
-        screenshot="$screenshot_dir/$state.png"
-        xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
-        echo "Keyboard preview state: $state"
-        echo "Screenshot: $screenshot"
-    done
+keyboard-layout-preview-states-fast-sim: (_keyboard-preview "reuse" "states")
 
 # Build, launch, and capture the start state in the real extension host.
-keyboard-preview-sim: packages
-    #!/usr/bin/env bash
-    set -euo pipefail
-    simulator_args=()
-    device="{{ simulator_id }}"
-    if [[ -n "$device" ]]; then
-        simulator_args+=(--simulator-id "$device")
-    else
-        simulator_args+=(--simulator-name "{{ simulator }}" --use-latest-os)
-    fi
-
-    xcodebuildmcp simulator build-and-run \
-        --project-path Mumla.xcodeproj \
-        --scheme "{{ iOS_scheme }}" \
-        --configuration Debug \
-        --derived-data-path /tmp/wc-keyboard-preview-dd \
-        "${simulator_args[@]}"
-
-    if [[ -z "$device" ]]; then
-        device="$(xcrun simctl list devices available -j | jq -r --arg name "{{ simulator }}" '[.devices[][] | select(.name == $name and .isAvailable == true and .state == "Booted")][0].udid // empty')"
-    fi
-    if [[ -z "$device" ]]; then
-        echo "Could not resolve a booted {{ simulator }} simulator UDID." >&2
-        exit 1
-    fi
-
-    ./scripts/open-keyboard-preview-url-sim \
-        "$device" \
-        "mumla://debug/keyboard-host-test?state=start"
-    screenshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")"
-    screenshot="$screenshot_dir/start.png"
-    xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
-    echo "Screenshot: $screenshot"
-
-# Reuses the currently installed simulator app; run keyboard-preview-sim after code changes.
+keyboard-preview-sim: packages (_keyboard-preview "build" "start")
 
 # Fast start-state screenshot in the real extension host.
-keyboard-preview-fast-sim:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    device="{{ simulator_id }}"
-    if [[ -z "$device" ]]; then
-        device="$(xcrun simctl list devices available -j | jq -r --arg name "{{ simulator }}" '[.devices[][] | select(.name == $name and .isAvailable == true and .state == "Booted")][0].udid // empty')"
-    fi
-    if [[ -z "$device" ]]; then
-        echo "Could not resolve a booted {{ simulator }} simulator UDID. Run keyboard-preview-sim first." >&2
-        exit 1
-    fi
-
-    ./scripts/open-keyboard-preview-url-sim \
-        "$device" \
-        "mumla://debug/keyboard-host-test?state=start"
-    screenshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")"
-    screenshot="$screenshot_dir/start.png"
-    xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
-    echo "Screenshot: $screenshot"
+keyboard-preview-fast-sim: (_keyboard-preview "reuse" "start")
 
 # Build once, then capture the most important real-host states in light and dark mode.
-keyboard-preview-important-sim: packages
-    #!/usr/bin/env bash
-    set -euo pipefail
-    simulator_args=()
-    device="{{ simulator_id }}"
-    if [[ -n "$device" ]]; then
-        simulator_args+=(--simulator-id "$device")
-    else
-        simulator_args+=(--simulator-name "{{ simulator }}" --use-latest-os)
-    fi
-
-    xcodebuildmcp simulator build-and-run \
-        --project-path Mumla.xcodeproj \
-        --scheme "{{ iOS_scheme }}" \
-        --configuration Debug \
-        --derived-data-path /tmp/wc-keyboard-preview-dd \
-        "${simulator_args[@]}"
-
-    if [[ -z "$device" ]]; then
-        device="$(xcrun simctl list devices available -j | jq -r --arg name "{{ simulator }}" '[.devices[][] | select(.name == $name and .isAvailable == true and .state == "Booted")][0].udid // empty')"
-    fi
-    if [[ -z "$device" ]]; then
-        echo "Could not resolve a booted {{ simulator }} simulator UDID." >&2
-        exit 1
-    fi
-    screenshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")"
-    echo "Keyboard screenshots: $screenshot_dir"
-    trap 'xcrun simctl ui "$device" appearance light >/dev/null 2>&1 || true' EXIT
-
-    for appearance in {{ keyboard_preview_appearances }}; do
-        xcrun simctl ui "$device" appearance "$appearance"
-        for state in {{ keyboard_important_states }}; do
-            ./scripts/open-keyboard-preview-url-sim \
-                "$device" \
-                "mumla://debug/keyboard-host-test?state=$state"
-            screenshot="$screenshot_dir/$appearance-$state.png"
-            xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
-            echo "Keyboard real-host preview: $appearance $state"
-            echo "Screenshot: $screenshot"
-        done
-    done
+keyboard-preview-important-sim: packages (_keyboard-preview "build" "important")
 
 # Reuses the installed app for the most important real-host states in light and dark mode.
-keyboard-preview-important-fast-sim:
+keyboard-preview-important-fast-sim: (_keyboard-preview "reuse" "important")
+
+_keyboard-preview $mode $preset:
     #!/usr/bin/env bash
     set -euo pipefail
-    device="{{ simulator_id }}"
+    device={{ quote(simulator_id) }}
+    name={{ quote(simulator) }}
+    if [[ "$mode" == build ]]; then
+        if [[ -n "$device" ]]; then
+            simulator_args=(--simulator-id "$device")
+        else
+            simulator_args=(--simulator-name "$name" --use-latest-os)
+        fi
+        xcodebuildmcp simulator build-and-run \
+            --project-path Mumla.xcodeproj \
+            --scheme {{ quote(iOS_scheme) }} \
+            --configuration Debug \
+            --derived-data-path /tmp/wc-keyboard-preview-dd \
+            "${simulator_args[@]}"
+    fi
+
     if [[ -z "$device" ]]; then
-        device="$(xcrun simctl list devices available -j | jq -r --arg name "{{ simulator }}" '[.devices[][] | select(.name == $name and .isAvailable == true and .state == "Booted")][0].udid // empty')"
+        device="$(xcrun simctl list devices available -j | jq -r --arg name "$name" '[.devices[][] | select(.name == $name and .isAvailable == true and .state == "Booted")][0].udid // empty')"
     fi
     if [[ -z "$device" ]]; then
-        echo "Could not resolve a booted {{ simulator }} simulator UDID. Run keyboard-preview-sim first." >&2
+        hint=""
+        if [[ "$mode" == reuse ]]; then
+            case "$preset" in
+                layout) hint=" Run keyboard-layout-preview-sim first." ;;
+                states) hint=" Run keyboard-layout-preview-states-sim first." ;;
+                *) hint=" Run keyboard-preview-sim first." ;;
+            esac
+        fi
+        echo "Could not resolve a booted $name simulator UDID.$hint" >&2
         exit 1
     fi
-    screenshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")"
-    echo "Keyboard screenshots: $screenshot_dir"
-    trap 'xcrun simctl ui "$device" appearance light >/dev/null 2>&1 || true' EXIT
 
-    for appearance in {{ keyboard_preview_appearances }}; do
-        xcrun simctl ui "$device" appearance "$appearance"
-        for state in {{ keyboard_important_states }}; do
-            ./scripts/open-keyboard-preview-url-sim \
-                "$device" \
-                "mumla://debug/keyboard-host-test?state=$state"
-            screenshot="$screenshot_dir/$appearance-$state.png"
-            xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
-            echo "Keyboard real-host preview: $appearance $state"
-            echo "Screenshot: $screenshot"
-        done
-    done
+    capture() {
+        local state="$1" appearance="${2:-}"
+        ./scripts/open-keyboard-preview-url-sim "$device" "mumla://debug/keyboard-host-test?state=$state"
+        screenshot_dir="${screenshot_dir:-$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")}"
+        local screenshot="$screenshot_dir/${appearance:+$appearance-}$state.png"
+        xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
+        case "$preset" in
+            states) echo "Keyboard preview state: $state" ;;
+            important) echo "Keyboard real-host preview: $appearance $state" ;;
+        esac
+        echo "Screenshot: $screenshot"
+    }
+
+    case "$preset" in
+        start) screenshot_dir=""; capture start ;;
+        layout) screenshot_dir=""; capture {{ quote(keyboard_state) }} ;;
+        states)
+            read -ra states <<< {{ quote(keyboard_states) }}
+            for state in "${states[@]}"; do capture "$state"; done
+            ;;
+        important)
+            screenshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/mumla-keyboard-preview.XXXXXX")"
+            echo "Keyboard screenshots: $screenshot_dir"
+            trap 'xcrun simctl ui "$device" appearance light >/dev/null 2>&1 || true' EXIT
+            read -ra appearances <<< {{ quote(keyboard_preview_appearances) }}
+            read -ra states <<< {{ quote(keyboard_important_states) }}
+            for appearance in "${appearances[@]}"; do
+                xcrun simctl ui "$device" appearance "$appearance"
+                for state in "${states[@]}"; do capture "$state" "$appearance"; done
+            done
+            ;;
+    esac
 
 # Build the macOS menu bar app.
 build-mac: packages

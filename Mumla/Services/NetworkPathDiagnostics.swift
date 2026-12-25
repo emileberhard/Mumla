@@ -8,14 +8,12 @@ final class NetworkPathDiagnostics {
     private let monitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "emileberhard.WisprClone.network-path-monitor")
 
-    private var isStarted = false
-    private var snapshot = NetworkPathSnapshot.unknown
+    private var snapshot: NetworkPathSnapshot?
 
     private init() {}
 
     func start() {
-        guard !isStarted else { return }
-        isStarted = true
+        guard snapshot == nil else { return }
 
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
@@ -24,149 +22,71 @@ final class NetworkPathDiagnostics {
         }
         monitor.start(queue: monitorQueue)
 
-        handlePathUpdate(monitor.currentPath, forceLog: true)
+        handlePathUpdate(monitor.currentPath)
     }
 
     func currentMetadata() -> [String: String] {
-        snapshot.metadata
+        (snapshot ?? .unknown).metadata
     }
 
-    private func handlePathUpdate(_ path: NWPath, forceLog: Bool = false) {
+    private func handlePathUpdate(_ path: NWPath) {
         let nextSnapshot = NetworkPathSnapshot(path: path)
         let previousSnapshot = snapshot
         snapshot = nextSnapshot
 
-        guard forceLog || nextSnapshot != previousSnapshot else { return }
+        guard nextSnapshot.fields != previousSnapshot?.fields else { return }
 
         var metadata = nextSnapshot.metadata
-        metadata["previous_network_path_status"] = previousSnapshot.status
-        metadata["previous_network_path_active_interfaces"] = previousSnapshot.activeInterfaces
+        let previous = (previousSnapshot ?? .unknown).fields
+        for key in ["network_path_status", "network_path_active_interfaces"] {
+            metadata["previous_" + key] = previous[key]
+        }
 
         AppDiagnostics.info(
-            forceLog ? "Network path monitor started" : "Network path changed",
+            previousSnapshot == nil ? "Network path monitor started" : "Network path changed",
             category: "network",
             metadata: metadata
         )
     }
 }
 
-private struct NetworkPathSnapshot: Equatable, Sendable {
-    static let unknown = NetworkPathSnapshot(
-        observedAt: Date(),
-        status: "unknown",
-        unsatisfiedReason: "unknown",
-        activeInterfaces: "unknown",
-        availableInterfaces: "unknown",
-        availableInterfaceNames: "unknown",
-        isExpensive: "unknown",
-        isConstrained: "unknown",
-        supportsDNS: "unknown",
-        supportsIPv4: "unknown",
-        supportsIPv6: "unknown",
-        gatewaysCount: "unknown",
-        debugDescription: "unknown"
-    )
+private struct NetworkPathSnapshot {
+    static let unknown = NetworkPathSnapshot(path: nil)
 
-    let observedAt: Date
-    let status: String
-    let unsatisfiedReason: String
-    let activeInterfaces: String
-    let availableInterfaces: String
-    let availableInterfaceNames: String
-    let isExpensive: String
-    let isConstrained: String
-    let supportsDNS: String
-    let supportsIPv4: String
-    let supportsIPv6: String
-    let gatewaysCount: String
-    let debugDescription: String
+    let observedAt = Date()
+    let fields: [String: String]
 
-    static func == (lhs: NetworkPathSnapshot, rhs: NetworkPathSnapshot) -> Bool {
-        lhs.status == rhs.status
-            && lhs.unsatisfiedReason == rhs.unsatisfiedReason
-            && lhs.activeInterfaces == rhs.activeInterfaces
-            && lhs.availableInterfaces == rhs.availableInterfaces
-            && lhs.availableInterfaceNames == rhs.availableInterfaceNames
-            && lhs.isExpensive == rhs.isExpensive
-            && lhs.isConstrained == rhs.isConstrained
-            && lhs.supportsDNS == rhs.supportsDNS
-            && lhs.supportsIPv4 == rhs.supportsIPv4
-            && lhs.supportsIPv6 == rhs.supportsIPv6
-            && lhs.gatewaysCount == rhs.gatewaysCount
-            && lhs.debugDescription == rhs.debugDescription
-    }
+    init(path: NWPath?) {
+        func field(_ value: (NWPath) -> String) -> String {
+            path.map(value) ?? "unknown"
+        }
 
-    init(path: NWPath) {
-        self.observedAt = Date()
-        self.status = String(describing: path.status)
-        self.unsatisfiedReason = String(describing: path.unsatisfiedReason)
-        self.activeInterfaces = Self.interfaceTypes
-            .filter { path.usesInterfaceType($0) }
-            .map(Self.displayName(for:))
-            .joinedOrNone
-        self.availableInterfaces = path.availableInterfaces
-            .map { Self.displayName(for: $0.type) }
-            .deduplicated()
-            .joinedOrNone
-        self.availableInterfaceNames = path.availableInterfaces
-            .map { "\($0.name):\(Self.displayName(for: $0.type))" }
-            .deduplicated()
-            .joinedOrNone
-        self.isExpensive = String(path.isExpensive)
-        self.isConstrained = String(path.isConstrained)
-        self.supportsDNS = String(path.supportsDNS)
-        self.supportsIPv4 = String(path.supportsIPv4)
-        self.supportsIPv6 = String(path.supportsIPv6)
-        self.gatewaysCount = String(path.gateways.count)
-        self.debugDescription = path.debugDescription
-    }
-
-    private init(
-        observedAt: Date,
-        status: String,
-        unsatisfiedReason: String,
-        activeInterfaces: String,
-        availableInterfaces: String,
-        availableInterfaceNames: String,
-        isExpensive: String,
-        isConstrained: String,
-        supportsDNS: String,
-        supportsIPv4: String,
-        supportsIPv6: String,
-        gatewaysCount: String,
-        debugDescription: String
-    ) {
-        self.observedAt = observedAt
-        self.status = status
-        self.unsatisfiedReason = unsatisfiedReason
-        self.activeInterfaces = activeInterfaces
-        self.availableInterfaces = availableInterfaces
-        self.availableInterfaceNames = availableInterfaceNames
-        self.isExpensive = isExpensive
-        self.isConstrained = isConstrained
-        self.supportsDNS = supportsDNS
-        self.supportsIPv4 = supportsIPv4
-        self.supportsIPv6 = supportsIPv6
-        self.gatewaysCount = gatewaysCount
-        self.debugDescription = debugDescription
+        fields = [
+            "network_path_active_interfaces": field { path in
+                Self.interfaceTypes.filter { path.usesInterfaceType($0) }.map(Self.displayName(for:)).joinedOrNone
+            },
+            "network_path_available_interface_names": field { path in
+                path.availableInterfaces.map { "\($0.name):\(Self.displayName(for: $0.type))" }.deduplicated().joinedOrNone
+            },
+            "network_path_available_interfaces": field { path in
+                path.availableInterfaces.map { Self.displayName(for: $0.type) }.deduplicated().joinedOrNone
+            },
+            "network_path_constrained": field { String($0.isConstrained) },
+            "network_path_debug": field { $0.debugDescription },
+            "network_path_expensive": field { String($0.isExpensive) },
+            "network_path_gateways_count": field { String($0.gateways.count) },
+            "network_path_status": field { String(describing: $0.status) },
+            "network_path_supports_dns": field { String($0.supportsDNS) },
+            "network_path_supports_ipv4": field { String($0.supportsIPv4) },
+            "network_path_supports_ipv6": field { String($0.supportsIPv6) },
+            "network_path_unsatisfied_reason": field { String(describing: $0.unsatisfiedReason) },
+        ]
     }
 
     var metadata: [String: String] {
-        [
-            "network_path_active_interfaces": activeInterfaces,
-            "network_path_age_ms": String(max(0, Int(Date().timeIntervalSince(observedAt) * 1_000))),
-            "network_path_available_interface_names": availableInterfaceNames,
-            "network_path_available_interfaces": availableInterfaces,
-            "network_path_constrained": isConstrained,
-            "network_path_debug": debugDescription,
-            "network_path_expensive": isExpensive,
-            "network_path_gateways_count": gatewaysCount,
-            "network_path_status": status,
-            "network_path_supports_dns": supportsDNS,
-            "network_path_supports_ipv4": supportsIPv4,
-            "network_path_supports_ipv6": supportsIPv6,
-            "network_path_unsatisfied_reason": unsatisfiedReason,
-        ]
+        var metadata = fields
+        metadata["network_path_age_ms"] = String(max(0, Int(Date().timeIntervalSince(observedAt) * 1_000)))
+        return metadata
     }
 
     private static let interfaceTypes: [NWInterface.InterfaceType] = [

@@ -32,8 +32,9 @@ a session and claims it once by creating `claimed/<id>` exclusively. It starts
 only its session, resuming it after a microphone prompt, and once the session
 is active in the foreground returns to the host: system back, then the host's
 URL scheme, then the manual hint. The visible keyboard then moves the newest
-claimed attempt to `started/<id>` and starts it with the original document on whichever route now
-resolves; the automatic-start haptic fires when that attempt records. Opening
+claimed attempt to `started/<id>` and starts it with the original document on
+whichever route now resolves. Starting it supersedes older claims. The
+automatic-start haptic fires when that attempt records. Opening
 the app normally starts no session.
 
 ### What blocks the keyboard, and what clears it

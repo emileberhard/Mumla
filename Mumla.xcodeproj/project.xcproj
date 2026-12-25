@@ -606,6 +606,18 @@
       ]
     },
     {
+      "path": "Mumla/Models/KeyboardShortcutMode.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
+      "path": "Mumla/Services/KeyboardMonitor.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
       "path": "Mumla/Services/NetworkPathDiagnostics.swift",
       "target-membership": [
         "MumlaSharedTests/compile-sources"

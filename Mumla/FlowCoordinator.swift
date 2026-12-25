@@ -118,8 +118,8 @@ final class FlowCoordinator {
         }
     }
 
-    var inputMonitoringPermissionState: InputMonitoringPermissionState = .unknown
-    var accessibilityPermissionGranted = SystemPermission.accessibility.isGranted
+    private(set) var inputMonitoringPermissionGranted = false
+    private(set) var accessibilityPermissionGranted = false
 
     enum ShortcutStatus {
         case waitingForPermissions
@@ -213,8 +213,6 @@ final class FlowCoordinator {
         self.autoSend = defaults.bool(forKey: "autoSend")
         let keyboardShortcutModeRaw = defaults.string(forKey: "keyboardShortcutMode") ?? KeyboardShortcutMode.holdToTalk.rawValue
         self.keyboardShortcutMode = KeyboardShortcutMode(rawValue: keyboardShortcutModeRaw) ?? .holdToTalk
-        let inputStatus = keyboardMonitor.inputMonitoringStatus()
-        self.inputMonitoringPermissionState = inputStatus.state
 
         migrateLegacyVocabulary()
         KeychainStore.deleteRetiredAPIKeys()
@@ -369,8 +367,7 @@ final class FlowCoordinator {
         }
         // No prompt at launch: the onboarding window owns permission
         // requests, so a fresh install is not greeted by raw system dialogs.
-        refreshInputMonitoringPermission(prompt: false)
-        startKeyboardMonitorIfPermitted()
+        refreshShortcutPermissions()
     }
 
     /// Creates the global hotkey event tap only once the permissions it needs
@@ -379,11 +376,11 @@ final class FlowCoordinator {
     /// creating one while untrusted makes macOS post its own "Accessibility
     /// Access" prompt — the raw dialog the onboarding window replaces. Gating
     /// on both grants guarantees `tapCreate` never triggers a system prompt.
-    private func startKeyboardMonitorIfPermitted() {
+    private func refreshShortcutPermissions() {
+        inputMonitoringPermissionGranted = SystemPermission.inputMonitoring.isGranted
+        accessibilityPermissionGranted = SystemPermission.accessibility.isGranted
         guard !keyboardMonitor.isRunning else { return }
-        guard inputMonitoringPermissionState == .granted,
-              SystemPermission.accessibility.isGranted
-        else {
+        guard inputMonitoringPermissionGranted, accessibilityPermissionGranted else {
             shortcutStatus = .waitingForPermissions
             return
         }
@@ -394,37 +391,22 @@ final class FlowCoordinator {
         }
     }
 
-    func refreshInputMonitoringPermission(prompt: Bool) {
-        _ = keyboardMonitor.requestInputMonitoringPermission(prompt: prompt)
-        let status = keyboardMonitor.inputMonitoringStatus()
-        inputMonitoringPermissionState = status.state
-    }
-
     /// Keeps permission state live and starts the hotkey event tap as soon
     /// as the required grants land, so a grant made while the app runs takes
     /// effect without a relaunch.
     private func observePermissions() {
-        Task {
-            for await _ in PermissionMonitor.updates(for: .inputMonitoring) {
-                handlePermissionChange()
+        for permission in [SystemPermission.inputMonitoring, .accessibility] {
+            Task {
+                for await _ in PermissionMonitor.updates(for: permission) {
+                    refreshShortcutPermissions()
+                }
             }
         }
-        Task {
-            for await granted in PermissionMonitor.updates(for: .accessibility) {
-                accessibilityPermissionGranted = granted
-                handlePermissionChange()
-            }
-        }
-    }
-
-    private func handlePermissionChange() {
-        refreshInputMonitoringPermission(prompt: false)
-        startKeyboardMonitorIfPermitted()
     }
 
     func guideInputMonitoringAccess() async {
         await PermissionGuide.request(.inputMonitoring)
-        refreshInputMonitoringPermission(prompt: false)
+        inputMonitoringPermissionGranted = SystemPermission.inputMonitoring.isGranted
     }
 
     func guideAccessibilityAccess() async {

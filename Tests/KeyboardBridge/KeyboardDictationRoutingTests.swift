@@ -48,16 +48,35 @@ struct KeyboardDictationRoutingTests {
         #expect(attempts.newestClaimed() == nil)
     }
 
-    @Test func aRequestedLaunchKeepsItsDocumentAndExpiresAfterTheClaimWindow() throws {
+    @Test func startingTheNewestLaunchDoesNotBringBackAnOlderOne() throws {
+        let attempts = try Self.attempts()
+        defer { try? FileManager.default.removeItem(at: attempts.root) }
+        let now = Date(timeIntervalSince1970: 1_000)
+        let first = LaunchAttempt(id: UUID(), documentIdentifier: UUID(), createdAt: now - 1)
+        let retry = LaunchAttempt(id: UUID(), documentIdentifier: UUID(), createdAt: now)
+        for request in [first, retry] {
+            try attempts.request(request)
+            #expect(attempts.claim(request.id, now: now) == request)
+        }
+
+        let newest = try #require(attempts.newestClaimed(now: now))
+        #expect(attempts.start(newest.id, now: now) == retry)
+        #expect(attempts.newestClaimed(now: now) == nil)
+        #expect(attempts.start(first.id, now: now) == nil)
+    }
+
+    @Test(arguments: [-1.0, LaunchAttempts.claimWindow])
+    func aRequestedLaunchKeepsItsDocumentAndOnlyStartsWithinTheClaimWindow(age: TimeInterval) throws {
         let attempts = try Self.attempts()
         defer { try? FileManager.default.removeItem(at: attempts.root) }
         let document = UUID()
-        let requested = LaunchAttempt(id: UUID(), documentIdentifier: document, createdAt: Date())
+        let requested = LaunchAttempt(id: UUID(), documentIdentifier: document, createdAt: Date(timeIntervalSince1970: 1_000))
         try attempts.request(requested)
 
-        #expect(attempts.claim(requested.id)?.documentIdentifier == document)
-        #expect(attempts.newestClaimed(now: Date().addingTimeInterval(LaunchAttempts.claimWindow + 1)) == nil)
-        #expect(attempts.start(requested.id, now: Date().addingTimeInterval(LaunchAttempts.claimWindow + 1)) == nil)
+        #expect(attempts.claim(requested.id, now: requested.createdAt)?.documentIdentifier == document)
+        let now = requested.createdAt.addingTimeInterval(age)
+        #expect(attempts.newestClaimed(now: now) == nil)
+        #expect(attempts.start(requested.id, now: now) == nil)
     }
 
     private static func attempts() throws -> LaunchAttempts {

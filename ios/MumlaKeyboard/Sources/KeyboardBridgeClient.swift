@@ -218,11 +218,8 @@ final class KeyboardBridgeClient {
     }
 
     func insertHeldResult() {
-        guard let heldResult, let defaults = sharedDefaults, onTranscript?(heldResult.text) == true else { return }
-        DictationBridge.writeReceipt(attempt: heldResult.attempt, defaults: defaults)
-        self.heldResult = nil
-        CrashReporting.breadcrumb("Held transcript inserted", category: "keyboard_delivery",
-                                  metadata: deliveryMetadata(["attempt": heldResult.attempt.uuidString]))
+        guard isActive, hasFullAccess, let heldResult, let defaults = sharedDefaults else { return }
+        insertTranscript(from: defaults) { $0.attempt == heldResult.attempt }
     }
 
     func resumeRoute(for attempt: LaunchAttempt) -> DictationRoute {
@@ -303,29 +300,35 @@ final class KeyboardBridgeClient {
     }
 
     private func deliverResultIfNeeded(from defaults: UserDefaults) {
+        insertTranscript(from: defaults) { $0.documentIdentifier == documentIdentifier?() }
+    }
+
+    private func insertTranscript(from defaults: UserDefaults, matches: (DeliveryResult) -> Bool) {
         guard let result = DictationBridge.undeliveredResult(defaults: defaults) else {
             heldResult = nil
             return
         }
         let owner = defaults.string(forKey: DictationBridge.DefaultsKey.deliveryOwner)
-        guard let onTranscript, result.isFresh(), owner == clientID, documentIdentifier?() == result.documentIdentifier else {
-            heldResult = result.isFresh() ? result : nil
-            if owner != clientID {
-                reportDeliveryDecisionOnce("left_for_owner", attempt: result.attempt) {
-                    CrashReporting.breadcrumb(
-                        "Transcript left for owning keyboard",
-                        category: "keyboard_delivery",
-                        metadata: deliveryMetadata(["owner": owner ?? "none", "attempt": result.attempt.uuidString])
-                    )
-                }
+        guard owner == clientID else {
+            heldResult = nil
+            reportDeliveryDecisionOnce("left_for_owner", attempt: result.attempt) {
+                CrashReporting.breadcrumb(
+                    "Transcript left for owning keyboard",
+                    category: "keyboard_delivery",
+                    metadata: deliveryMetadata(["owner": owner ?? "none", "attempt": result.attempt.uuidString])
+                )
             }
+            return
+        }
+        guard let onTranscript, matches(result) else {
+            heldResult = result
             return
         }
 
         DictationBridge.writeReceipt(attempt: result.attempt, defaults: defaults)
         guard onTranscript(result.text) else {
             defaults.removeObject(forKey: DictationBridge.DefaultsKey.deliveryReceipt)
-            heldResult = result.isFresh() ? result : nil
+            heldResult = result
             reportDeliveryDecisionOnce("insertion_refused", attempt: result.attempt) {
                 CrashReporting.capture(
                     message: "Owning keyboard could not insert transcript",
