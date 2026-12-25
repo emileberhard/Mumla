@@ -63,7 +63,7 @@ final class KeyboardRuntime {
         let generation: Int
         let documentIdentifier: UUID?
         let inbox: KeyboardInbox
-        var record: KeyboardAttempt
+        let record: KeyboardAttemptRecord
         let writer: DictationCaptureWriter
         let dictation: GrantedDictation
         let format: AVAudioFormat
@@ -74,11 +74,10 @@ final class KeyboardRuntime {
         var lastAudio = ContinuousClock.now
         var accepting = true
         var delivers = true
-        var hasAudio = true
         var monitors: [Task<Void, Never>] = []
         var beat: Task<Void, Never>?
 
-        init(id: UUID, generation: Int, documentIdentifier: UUID?, inbox: KeyboardInbox, record: KeyboardAttempt,
+        init(id: UUID, generation: Int, documentIdentifier: UUID?, inbox: KeyboardInbox, record: KeyboardAttemptRecord,
              writer: DictationCaptureWriter, dictation: GrantedDictation, format: AVAudioFormat, session: String) {
             self.id = id
             self.generation = generation
@@ -193,9 +192,9 @@ final class KeyboardRuntime {
         let id = opening.id
         let snapshot = requirements.snapshot
         guard let format = OriginalAudio.pcm16Format(sampleRate: Int(opened.sampleRate)) else { throw PageMicrophone.Failure.pageUnavailable }
-        let record = KeyboardAttempt(id: id, startedAt: .now, archive: snapshot.archive, owner: snapshot.owner, state: .writing,
-                                     lease: CaptureLease(bootSession: BootSession.current, launch: launch, beat: ProcessInfo.processInfo.systemUptime))
-        try requirements.inbox.save(record)
+        let started = KeyboardAttempt(id: id, startedAt: .now, archive: snapshot.archive, owner: snapshot.owner, state: .writing,
+                                      lease: CaptureLease(bootSession: BootSession.current, launch: launch, beat: ProcessInfo.processInfo.systemUptime))
+        let record = try KeyboardAttemptRecord(started, in: requirements.inbox)
         let writer = try DictationCaptureWriter.detached(id: id, plan: snapshot.plan, source: snapshot.source, expectedAccount: snapshot.expectedAccount,
                                                         folder: requirements.inbox.captureFolder(id), capacityBytes: KeyboardInbox.capacityBytes)
         try writer.configure(format: format)
@@ -252,8 +251,7 @@ final class KeyboardRuntime {
 
     private func discard(_ attempt: Attempt) {
         attempt.delivers = false
-        attempt.record.disposition = .canceled
-        try? attempt.inbox.save(attempt.record)
+        attempt.record.cancel()
         leaveRecording(attempt)
         let finished = Self.holdBackgroundTime()
         Task {
@@ -261,9 +259,8 @@ final class KeyboardRuntime {
             attempt.accepting = false
             hold.release()
             await attempt.dictation.cancel()
-            await seal(attempt)
-            attempt.record.state = .ready
-            settle(attempt)
+            await attempt.record.settle(sealing: Task { await seal(attempt) })
+            end(attempt)
             CrashReporting.breadcrumb("Keyboard dictation canceled", category: "keyboard_capture", metadata: ["attempt": attempt.id.uuidString])
             finished.signal()
         }
@@ -286,21 +283,10 @@ final class KeyboardRuntime {
         if let tail = attempt.converter.flush()?.pcm16MonoData { attempt.dictation.append(tail) }
         let original = Task { await seal(attempt) }
         let outcome = await attempt.dictation.finish { [inbox = attempt.inbox, id = attempt.id] in
-            await original.value
+            _ = await original.value
             let url = inbox.captureFolder(id).appending(path: "original.caf")
             guard FileManager.default.fileExists(atPath: url.path) else { throw DictationLibraryError.noAudio }
             return url
-        }
-        attempt.record.durationMilliseconds = Int(duration / .milliseconds(1))
-        attempt.record.disposition = outcome.disposition
-        if let text = outcome.text, TranscriptSoundEvents.containsSpeech(text) {
-            attempt.record.result = .init(text: text, unfilteredText: outcome.transcript?.unfilteredText, model: outcome.model)
-        }
-        if let result = attempt.record.result {
-            try? attempt.inbox.save(attempt.record)
-            if attempt.delivers {
-                DictationBridge.publishResult(DeliveryResult(attempt: attempt.id, text: result.text, documentIdentifier: attempt.documentIdentifier, createdAt: .now))
-            }
         }
         CrashReporting.breadcrumb("Keyboard dictation finished", category: "keyboard_capture",
                                   metadata: ["attempt": attempt.id.uuidString, "disposition": outcome.disposition.rawValue,
@@ -310,32 +296,29 @@ final class KeyboardRuntime {
                                    metadata: ["attempt": attempt.id.uuidString, "disposition": outcome.disposition.rawValue])
             remember(failure, session: attempt.session)
         }
-        await original.value
-        attempt.record.state = .ready
-        settle(attempt)
+        await attempt.record.complete(with: outcome, duration: duration, sealing: original) { text in
+            guard attempt.delivers else { return }
+            DictationBridge.publishResult(DeliveryResult(attempt: attempt.id, text: text, documentIdentifier: attempt.documentIdentifier, createdAt: .now))
+        }
+        end(attempt)
     }
 
-    private func settle(_ attempt: Attempt) {
+    private func end(_ attempt: Attempt) {
         attempt.beat?.cancel()
-        if attempt.hasAudio {
-            try? attempt.inbox.save(attempt.record)
-            DarwinNotifications.post(DictationBridge.Event.captureReady)
-        } else {
-            try? attempt.inbox.remove(attempt.id)
-        }
         Self.removeVoice(attempt.id)
         current = nil
         attemptID = nil
         phase = .idle
     }
 
-    private func seal(_ attempt: Attempt) async {
+    private func seal(_ attempt: Attempt) async -> Bool {
         do { _ = try await attempt.writer.finish() } catch DictationLibraryError.noAudio {
-            attempt.hasAudio = false
+            return false
         } catch {
             CrashReporting.capture(message: "Keyboard original could not be sealed", context: "keyboard_capture", error: error,
                                    metadata: ["attempt": attempt.id.uuidString])
         }
+        return true
     }
 
     private func receive(_ chunk: Chunk) {
@@ -372,8 +355,7 @@ final class KeyboardRuntime {
         while !Task.isCancelled {
             try? await Task.sleep(for: Self.beatInterval)
             guard !Task.isCancelled, current === attempt else { return }
-            attempt.record.lease.beat = ProcessInfo.processInfo.systemUptime
-            try? attempt.inbox.save(attempt.record)
+            attempt.record.beat()
         }
     }
 

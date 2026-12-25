@@ -478,6 +478,12 @@
       ]
     },
     {
+      "path": "ios/MumlaKeyboard/Sources/KeyboardAttemptRecord.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
       "path": "ios/MumlaKeyboard/Sources/KeyboardRequirements.swift",
       "target-membership": [
         "MumlaSharedTests/compile-sources"
@@ -492,7 +498,8 @@
     {
       "path": "ios/Shared/LaunchAttempts.swift",
       "target-membership": [
-        "MumlaKeyboardTests/compile-sources"
+        "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
       ]
     },
     {

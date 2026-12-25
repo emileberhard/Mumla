@@ -114,6 +114,50 @@ struct KeyboardRecoveryTests {
         #expect(fixture.blocker(session: "s1") == nil)
     }
 
+    @Test func theTextIsSavedAndDeliveredWhileTheOriginalIsStillBeingSealed() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let inbox = KeyboardInbox(root: fixture.root)
+        let id = UUID()
+        let record = try KeyboardAttemptRecord(.init(id: id, startedAt: .now, archive: .local, owner: "first", state: .writing,
+                                                     lease: CaptureLease(bootSession: "boot", launch: UUID(), beat: 0)), in: inbox)
+        let (sealed, seal) = AsyncStream.makeStream(of: Bool.self)
+        let sealing = Task { await sealed.first { _ in true } ?? false }
+        var atDelivery: KeyboardAttempt?
+
+        let completion = Task {
+            await record.complete(with: Self.outcome("Synthetic dictation."), duration: .seconds(2), sealing: sealing) { text in
+                atDelivery = inbox.attempts().first
+                #expect(text == "Synthetic dictation.")
+            }
+        }
+        await fixture.until { atDelivery != nil }
+        #expect(atDelivery?.state == .writing)
+        #expect(atDelivery?.result?.text == "Synthetic dictation.")
+
+        seal.yield(true)
+        await completion.value
+        #expect(inbox.attempts().first?.state == .ready)
+    }
+
+    @Test func anAttemptWithoutAudioLeavesNoFileEvenAfterALateBeat() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let inbox = KeyboardInbox(root: fixture.root)
+        let record = try KeyboardAttemptRecord(.init(id: UUID(), startedAt: .now, archive: .local, owner: "first", state: .writing,
+                                                     lease: CaptureLease(bootSession: "boot", launch: UUID(), beat: 0)), in: inbox)
+
+        await record.complete(with: Self.outcome(nil), duration: .zero, sealing: Task { false }) { _ in Issue.record("Nothing was said") }
+        record.beat()
+
+        #expect(inbox.attempts().isEmpty)
+    }
+
+    private static func outcome(_ text: String?) -> DictationOutcome {
+        DictationOutcome(disposition: .complete, transcript: text.map { AccessTranscript(text: $0, voices: nil, unfilteredText: nil) },
+                         model: "synthetic", failure: nil, fallbackReason: nil, timing: nil)
+    }
+
     @Test func aSnapshotFromTheLastReleaseStillLoads() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
