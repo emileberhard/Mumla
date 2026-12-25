@@ -684,7 +684,11 @@ final class DictationCoordinator {
         cancelRouteValidation()
         stopIdleSessionRecovery()
         audioSessionInterrupted = false
-        if phase == .recording { await stopDictation() }
+        if phase == .recording {
+            await stopDictation()
+        } else if recordingDictation != nil {
+            await endDictations { $0.abandon($1) }
+        }
         await audioEngine.stop()
         sessionActive = false
         sessionEndDate = nil
@@ -835,37 +839,26 @@ final class DictationCoordinator {
     }
 
     private func cancelDictation() async {
-        CrashReporting.breadcrumb(
-            "Dictation cancel requested",
-            category: "dictation",
-            metadata: diagnosticMetadata()
-        )
-        clearInterruptionPauseState()
-        stopPublishingAudioLevel()
-        dictationStartedAt = nil
-        _ = await audioEngine.endCapture()
-        endDictations { $0.cancel($1) }
+        await endDictations { $0.cancel($1) }
         await restoreIdleAudioSessionAfterCapture(reason: "dictation_canceled")
-        CrashReporting.breadcrumb(
-            "Realtime dictation canceled",
-            category: "dictation",
-            metadata: diagnosticMetadata()
-        )
     }
 
     private func abandonDictation() async {
-        clearInterruptionPauseState()
-        stopPublishingAudioLevel()
-        dictationStartedAt = nil
-        _ = await audioEngine.endCapture()
-        endDictations { $0.abandon($1) }
+        await endDictations { $0.abandon($1) }
         await restoreIdleAudioSessionAfterCapture(reason: "account_changed")
     }
 
-    private func endDictations(_ end: (UnfinishedDictations, LiveDictation) -> Void) {
-        for dictation in [recordingDictation, finishingDictation].compactMap(\.self) { end(unfinished, dictation) }
-        recordingDictation = nil
+    private func endDictations(_ end: (UnfinishedDictations, LiveDictation) -> Void) async {
+        if let finishingDictation { end(unfinished, finishingDictation) }
         finishingDictation = nil
+        if let recordingDictation {
+            clearInterruptionPauseState()
+            stopPublishingAudioLevel()
+            dictationStartedAt = nil
+            self.recordingDictation = nil
+            _ = await audioEngine.endCapture()
+            end(unfinished, recordingDictation)
+        }
         phase = .idle
         access.refreshInBackground()
     }
@@ -1187,6 +1180,7 @@ final class DictationCoordinator {
     }
 
     private func restoreIdleAudioSessionAfterCapture(reason: String) async {
+        guard sessionActive else { return }
         guard !audioSessionInterrupted else {
             CrashReporting.breadcrumb(
                 "Idle audio session restore deferred",
