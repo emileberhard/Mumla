@@ -6,11 +6,6 @@ import os.lock
 
 @MainActor
 final class KeyboardMonitor {
-    struct InputMonitoringStatus {
-        let state: InputMonitoringPermissionState
-        let detail: String
-    }
-
     var onGlobePressed: (() -> Void)?
     var onGlobeReleased: (() -> Void)?
     var onEscapePressed: (() -> Void)?
@@ -37,45 +32,6 @@ final class KeyboardMonitor {
             shortcutModeLock.withLock { $0 = newValue }
             resetShortcutState()
         }
-    }
-
-    func hasInputMonitoringPermission() -> Bool {
-        let cgAllowed = CGPreflightListenEventAccess()
-        let hidAccess = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
-        logger.info("InputMonitoring preflight: cg=\(cgAllowed, privacy: .public) hid=\(self.describe(hidAccess), privacy: .public)")
-        return cgAllowed || hidAccess == kIOHIDAccessTypeGranted
-    }
-
-    func inputMonitoringStatus() -> InputMonitoringStatus {
-        let cgAllowed = CGPreflightListenEventAccess()
-        let hidAccess = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
-        let state: InputMonitoringPermissionState
-        if cgAllowed || hidAccess == kIOHIDAccessTypeGranted {
-            state = .granted
-        } else if hidAccess == kIOHIDAccessTypeDenied {
-            state = .denied
-        } else {
-            state = .unknown
-        }
-        let detail = "cg=\(cgAllowed ? "true" : "false") hid=\(describe(hidAccess))"
-        return InputMonitoringStatus(state: state, detail: detail)
-    }
-
-    @discardableResult
-    func requestInputMonitoringPermission(prompt: Bool) -> Bool {
-        let cgAllowed: Bool
-        let hidAllowed: Bool
-        if prompt {
-            logger.info("Requesting InputMonitoring permission (prompt=true)")
-            cgAllowed = CGRequestListenEventAccess()
-            hidAllowed = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
-        } else {
-            logger.info("Requesting InputMonitoring permission (prompt=false)")
-            cgAllowed = CGPreflightListenEventAccess()
-            hidAllowed = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-        }
-        logger.info("InputMonitoring request result: cg=\(cgAllowed, privacy: .public) hid=\(hidAllowed, privacy: .public)")
-        return cgAllowed || hidAllowed
     }
 
     var isRunning: Bool { eventTap != nil }
