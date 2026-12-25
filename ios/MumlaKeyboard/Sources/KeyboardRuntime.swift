@@ -62,7 +62,7 @@ final class KeyboardRuntime {
         let id: UUID
         let generation: Int
         let documentIdentifier: UUID?
-        let inbox: KeyboardInbox
+        let inbox: DictationInbox
         let record: KeyboardAttemptRecord
         let writer: DictationCaptureWriter
         let dictation: GrantedDictation
@@ -77,7 +77,7 @@ final class KeyboardRuntime {
         var monitors: [Task<Void, Never>] = []
         var beat: Task<Void, Never>?
 
-        init(id: UUID, generation: Int, documentIdentifier: UUID?, inbox: KeyboardInbox, record: KeyboardAttemptRecord,
+        init(id: UUID, generation: Int, documentIdentifier: UUID?, inbox: DictationInbox, record: KeyboardAttemptRecord,
              writer: DictationCaptureWriter, dictation: GrantedDictation, format: AVAudioFormat, session: String) {
             self.id = id
             self.generation = generation
@@ -184,7 +184,7 @@ final class KeyboardRuntime {
     }
 
     private func requirements() throws(DictationRoute.LaunchReason) -> KeyboardRequirements {
-        try KeyboardRequirements(grants: .current(), rejectedSession: rejectedSession, snapshots: .shared, inbox: .shared)
+        try KeyboardRequirements(grants: .current(), rejectedSession: rejectedSession, snapshots: .shared, inbox: .keyboard)
     }
 
     private func begin(_ opening: Opening, opened: PageMicrophone.Opened, requirements: KeyboardRequirements, voice: OnlyMyVoice?,
@@ -192,11 +192,11 @@ final class KeyboardRuntime {
         let id = opening.id
         let snapshot = requirements.snapshot
         guard let format = OriginalAudio.pcm16Format(sampleRate: Int(opened.sampleRate)) else { throw PageMicrophone.Failure.pageUnavailable }
-        let started = KeyboardAttempt(id: id, startedAt: .now, archive: snapshot.archive, owner: snapshot.owner, state: .writing,
-                                      lease: CaptureLease(bootSession: BootSession.current, launch: launch, beat: ProcessInfo.processInfo.systemUptime))
+        let started = DictationEntry(id: id, startedAt: .now, archive: snapshot.archive, owner: snapshot.owner, state: .writing,
+                                     lease: .current(launch: launch))
         let record = try KeyboardAttemptRecord(started, in: requirements.inbox)
         let writer = try DictationCaptureWriter.detached(id: id, plan: snapshot.plan, source: snapshot.source, expectedAccount: snapshot.expectedAccount,
-                                                        folder: requirements.inbox.captureFolder(id), capacityBytes: KeyboardInbox.capacityBytes)
+                                                        folder: requirements.inbox.captureFolder(id), capacityBytes: DictationInbox.capacityBytes)
         try writer.configure(format: format)
         let dictation = GrantedDictation.live(id: id, request: snapshot.request, grants: requirements.grants,
                                               grant: GrantedDictation.requestGrant(from: requirements.grants), voice: voice) { [weak self] in
@@ -397,11 +397,14 @@ final class KeyboardRuntime {
     }
 
     private func recoverOrphans() {
-        guard let inbox = KeyboardInbox.shared else { return }
+        guard let inbox = DictationInbox.keyboard else { return }
         var recovered = false
-        for var attempt in inbox.attempts() where KeyboardInbox.isOrphaned(attempt, launch: launch) {
+        for var attempt in inbox.entries() where DictationInbox.isOrphaned(attempt, launch: launch) {
             attempt.state = .ready
-            attempt.disposition = attempt.disposition ?? .uncertainDispatch
+            if attempt.disposition == nil {
+                attempt.disposition = .uncertainDispatch
+                attempt.uncertainDispatches = 1
+            }
             try? inbox.save(attempt)
             recovered = true
         }

@@ -49,7 +49,17 @@ just                # list every recipe
 just build-mac      # compile the Mac app without signing
 just build-sim      # compile the iPhone app and keyboard for the simulator
 just test-keyboard  # keyboard delivery tests
+just loss-test      # cut the network and kill the app during dictations
 ```
+
+`just loss-test` needs [Bun](https://bun.sh). It feeds a synthetic recording to
+the Mac app's own recording, streaming, archive and retry code, against the
+code in `services/access/` on localhost with a stand-in provider and iCloud.
+Each scenario cuts or stalls the connection, breaks the service or kills the
+app, with and without the shared library, and passes only when History ends up
+with the whole transcript exactly once. It uses no microphone, account or
+provider, and pastes nothing. `just loss-test "mid-speech"` runs the scenarios
+with that name; `.local/loss-test/report.json` holds each one's timeline.
 
 `just packages`, which these run first, anonymously checks out public GrantKit
 at the revision in `scripts/GrantKit.revision` into `.local/GrantKit`. Other packages

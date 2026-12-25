@@ -26,12 +26,25 @@ nonisolated struct DictationOutcome: Sendable {
     let failure: (any Error)?
     let fallbackReason: String?
     let timing: DictationTiming?
+    let uncertainDispatches: Int
 
     var text: String? { transcript?.text }
 
-    fileprivate static func failed(_ disposition: DictationDisposition, _ error: any Error, model: String, fallbackReason: String? = nil,
+    fileprivate static func complete(_ transcript: AccessTranscript?, model: String, fallbackReason: String? = nil,
+                                     timing: DictationTiming? = nil) -> Self {
+        Self(disposition: .complete, transcript: transcript, model: model, failure: nil, fallbackReason: fallbackReason, timing: timing,
+             uncertainDispatches: 0)
+    }
+
+    fileprivate static func canceled(model: String) -> Self {
+        Self(disposition: .canceled, transcript: nil, model: model, failure: CancellationError(), fallbackReason: nil, timing: nil,
+             uncertainDispatches: 0)
+    }
+
+    fileprivate static func failed(_ error: any Error, model: String, uncertainDispatches: Int = 0, fallbackReason: String? = nil,
                                    timing: DictationTiming? = nil) -> Self {
-        Self(disposition: disposition, transcript: nil, model: model, failure: error, fallbackReason: fallbackReason, timing: timing)
+        Self(disposition: uncertainDispatches > 0 ? .uncertainDispatch : .neverDispatched, transcript: nil, model: model, failure: error,
+             fallbackReason: fallbackReason, timing: timing, uncertainDispatches: uncertainDispatches)
     }
 }
 
@@ -79,32 +92,28 @@ nonisolated final class GrantedDictation: Sendable {
     func finish(original: @escaping @Sendable () async throws -> URL) async -> DictationOutcome {
         let completion = await RealtimeDictationCompletion.finish(realtime)
         let timing = await session?.timing
-        let realtimeModel = TranscriptionProviderType.dictation.libraryModelID
-        if let text = completion.text {
-            let transcript = AccessTranscript(text: text, voices: await session?.voices, unfilteredText: await session?.unfilteredText)
-            return DictationOutcome(disposition: .complete, transcript: transcript, model: realtimeModel, failure: nil, fallbackReason: nil, timing: timing)
-        }
-        guard let error = completion.error else {
-            return DictationOutcome(disposition: .complete, transcript: nil, model: realtimeModel, failure: nil,
-                                    fallbackReason: completion.fallbackReason, timing: timing)
-        }
-        switch TranscriptionRecovery(after: error) {
-        case .canceled:
-            return .failed(.canceled, error, model: realtimeModel, fallbackReason: completion.fallbackReason, timing: timing)
-        case .refused:
-            return .failed(.neverDispatched, error, model: realtimeModel, fallbackReason: completion.fallbackReason, timing: timing)
-        case .keepForRetry:
-            return .failed(.uncertainDispatch, error, model: realtimeModel, fallbackReason: completion.fallbackReason, timing: timing)
-        case .resendArchived:
-            let batch: DictationOutcome
-            do {
-                batch = await Self.transcribe(original: try await original(), request: request, grants: grants, voice: voice)
-            } catch {
-                return .failed(.neverDispatched, error, model: realtimeModel, fallbackReason: completion.fallbackReason, timing: timing)
+        let model = TranscriptionProviderType.dictation.libraryModelID
+        guard let failure = completion.error else {
+            var transcript: AccessTranscript?
+            if let text = completion.text {
+                transcript = AccessTranscript(text: text, voices: await session?.voices, unfilteredText: await session?.unfilteredText)
             }
-            return DictationOutcome(disposition: batch.disposition, transcript: batch.transcript, model: batch.model, failure: batch.failure,
-                                    fallbackReason: completion.fallbackReason, timing: timing)
+            return .complete(transcript, model: model, fallbackReason: completion.fallbackReason, timing: timing)
         }
+        guard !AccessStreamFailure.isCancellation(failure) else { return .canceled(model: model) }
+        let uncertain = timing?.streamOpenedAt != nil && !AccessStreamFailure.isUndispatched(failure) ? 1 : 0
+        if AccessFailure(in: failure)?.refusesDictation == true {
+            return .failed(failure, model: model, uncertainDispatches: uncertain, fallbackReason: completion.fallbackReason, timing: timing)
+        }
+        let url: URL
+        do { url = try await original() } catch {
+            return .failed(failure, model: model, uncertainDispatches: uncertain, fallbackReason: completion.fallbackReason, timing: timing)
+        }
+        let resent = await Self.transcribe(original: url, request: request, grants: grants, voice: voice)
+        return DictationOutcome(disposition: resent.disposition == .neverDispatched && uncertain > 0 ? .uncertainDispatch : resent.disposition,
+                                transcript: resent.transcript, model: resent.model, failure: resent.failure,
+                                fallbackReason: completion.fallbackReason, timing: timing,
+                                uncertainDispatches: resent.disposition == .complete ? 0 : uncertain + resent.uncertainDispatches)
     }
 
     func cancel() async {
@@ -120,10 +129,10 @@ nonisolated final class GrantedDictation: Sendable {
             samples = try OriginalAudioReader(url: url).sampleCount
             guard samples > 0 else { throw AccessTranscriptionError.unsupportedAudio }
         } catch {
-            return .failed(.neverDispatched, error, model: model)
+            return .failed(error, model: model)
         }
         let seconds = (samples + AccessGrant.sampleRate - 1) / AccessGrant.sampleRate
-        guard seconds <= AccessGrant.maximumAudioSeconds else { return .failed(.neverDispatched, AccessTranscriptionError.recordingTooLong, model: model) }
+        guard seconds <= AccessGrant.maximumAudioSeconds else { return .failed(AccessTranscriptionError.recordingTooLong, model: model) }
         let filtering = voice?.profile.isTrusted == true && samples <= VoiceCheck.maximumSamples ? voice : nil
         var attempt = 1
         while true {
@@ -141,18 +150,17 @@ nonisolated final class GrantedDictation: Sendable {
                     AccessTranscript(text: upload.reply.text, voices: nil, unfilteredText: nil)
                 }
                 let pasteable = RealtimeDictationText.pasteable(transcript.text)
-                return DictationOutcome(disposition: .complete,
-                                        transcript: pasteable.map { AccessTranscript(text: $0, voices: transcript.voices, unfilteredText: transcript.unfilteredText) },
-                                        model: model, failure: nil, fallbackReason: nil, timing: nil)
+                return .complete(pasteable.map { AccessTranscript(text: $0, voices: transcript.voices, unfilteredText: transcript.unfilteredText) },
+                                 model: model)
             } catch is CancellationError {
-                return .failed(.canceled, CancellationError(), model: model)
+                return .canceled(model: model)
             } catch {
-                let undispatched = TranscriptionRecovery.isUndispatched(error)
+                let undispatched = AccessStreamFailure.isUndispatched(error)
                 if undispatched, attempt < maximumBatchAttempts {
                     attempt += 1
                     continue
                 }
-                return .failed(uploading && !undispatched ? .uncertainDispatch : .neverDispatched, error, model: model)
+                return .failed(error, model: model, uncertainDispatches: uploading && !undispatched ? 1 : 0)
             }
         }
     }

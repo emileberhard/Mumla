@@ -333,6 +333,17 @@ build-mac: packages
         CODE_SIGNING_ALLOWED=NO \
         build
 
+# Cut the network and kill the app during synthetic dictations, and check that every transcript survives exactly once; pass part of a scenario name to run only those.
+loss-test scenario="": _loss-test-app
+    cd services/access && bun install --frozen-lockfile
+    bun scripts/loss-test/run.ts ".local/loss-test/derived/Build/Products/Debug/Mumla Dev.app" "{{ scenario }}" .local/loss-test/report.json
+
+_loss-test-app: packages
+    xcodebuild -project Mumla.xcodeproj -scheme {{ mac_scheme }} \
+        -configuration Debug -destination 'platform=macOS,arch=arm64' -jobs 4 \
+        -derivedDataPath .local/loss-test/derived \
+        -quiet CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+
 # Generate any missing realtime transcription evaluation fixtures in parallel.
 realtime-eval-fixtures *args:
     Evaluations/RealtimeTranscription/scripts/generate_fixtures.py {{ args }}

@@ -2,10 +2,10 @@ import Foundation
 
 @MainActor
 final class KeyboardAttemptRecord {
-    private var attempt: KeyboardAttempt
-    private let inbox: KeyboardInbox
+    private var attempt: DictationEntry
+    private let inbox: DictationInbox
 
-    init(_ attempt: KeyboardAttempt, in inbox: KeyboardInbox) throws {
+    init(_ attempt: DictationEntry, in inbox: DictationInbox) throws {
         self.attempt = attempt
         self.inbox = inbox
         try inbox.save(attempt)
@@ -25,6 +25,7 @@ final class KeyboardAttemptRecord {
     func complete(with outcome: DictationOutcome, duration: Duration, sealing: Task<Bool, Never>, deliver: (String) -> Void) async {
         attempt.durationMilliseconds = Int(duration / .milliseconds(1))
         attempt.disposition = outcome.disposition
+        attempt.uncertainDispatches = outcome.uncertainDispatches
         if let text = outcome.text, TranscriptSoundEvents.containsSpeech(text) {
             attempt.result = .init(text: text, unfilteredText: outcome.transcript?.unfilteredText, model: outcome.model)
             save()

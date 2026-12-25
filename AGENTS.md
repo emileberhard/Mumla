@@ -34,7 +34,7 @@ for the owner. Machine-specific values belong in ignored local files.
 | `Mumla/` | macOS menu bar app; `FlowCoordinator` routes dictation, paste and permission UX; `Onboarding.swift` is the first-run wizard |
 | `ios/MumlaiOS/` | iOS containing app; `DictationCoordinator` owns sessions, dictation and audio notifications; `UI/ContentView.swift` owns the tabs and sheets; `UI/OnboardingView.swift` and `UI/OnboardingStyle.swift` own the iOS wizard and its visual rules |
 | `ios/MumlaKeyboard/` | iOS keyboard extension |
-| `ios/Shared/` | Code shared only by the iOS app and keyboard: `DictationBridge.swift` (App Group IPC), `KeyboardInbox.swift`, `DarwinNotifications.swift`, `CrashReporting.swift` |
+| `ios/Shared/` | Shared by the iOS app and keyboard: `DictationBridge.swift` (App Group IPC), `KeyboardSnapshotStore.swift`, `DarwinNotifications.swift`, `CrashReporting.swift` |
 | `Shared/Dictation/` | Dictation code shared with the keyboard: access wire types, `AccessStream`, `GrantedDictation`, `KeychainStore`, original-audio decoding |
 | `ios/MumlaiOS/Sources/Services/SessionAudioEngine.swift`, `AudioRouteValidationPolicy.swift` | iOS audio session and microphone routing |
 | `Shared/Core/` | Code shared by both apps: `DictationLanguages.swift` (ordered ISO 639-1 list, system languages by default), `CloudPreferenceStore.swift` (iCloud KVS), `MumlaDataStore.swift` (SwiftData models and outboxes), `AudioArchive.swift`, `OriginalAudio.swift`, `AppCloudSync.swift`, `UnifiedDictationLibrary.swift`, and the access client (`AccessClient.swift`, `MumlaAccess.swift`, `AccessTranscription.swift`) |
@@ -391,11 +391,12 @@ container `iCloud.emileberhard.WisprClone`.
 | Command | Use |
 | --- | --- |
 | `just packages` | Check out GrantKit at its pinned revision; other recipes run it first |
-| `just build-mac` | Compile the macOS app, signing disabled |
+| `just build-mac` | Compile the macOS app unsigned |
 | `just build-sim` | Compile `MumlaiOS` and the keyboard for the simulator |
-| `just test-keyboard` | Keyboard delivery tests on macOS |
+| `just test-keyboard` | Keyboard delivery tests |
+| `just loss-test` | Cut networks and killed apps during synthetic dictations |
 | `just test-access-live` | Live access acceptance from the signed Debug Mac app: enrollment, proof replay, Transcribe Again, and paced, grant-bounded and canceled streams |
-| `just realtime-eval` | Resume the provider evaluation from completed atomic run logs with adaptive concurrency |
+| `just realtime-eval` | Resume the provider evaluation |
 | `just install-mac` | Build signed Debug, replace `/Applications/Mumla Dev.app`, install the `mumla` CLI and launch; stamped with the latest version tag |
 | `just build-iphone`, `just install-iphone`, `just deliver-iphone <app>` | Signed development checkpoint for a physical iPhone and its delivery; development builds use marketing version `0.0.0` |
 | `just ui-previews [--locale sv] [id…]` | All iOS screens in `.local/ui-previews/sheet.jpg` ([docs](docs/ui-previews.md)) |

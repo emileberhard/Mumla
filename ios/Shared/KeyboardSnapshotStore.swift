@@ -5,7 +5,7 @@ nonisolated struct KeyboardDictationSnapshot: Codable, Equatable, Sendable {
     let owner: String
     let request: DictationRequest
     let plan: DictationPlan
-    let archive: KeyboardCaptureArchive
+    let archive: DictationEntry.Archive
     let expectedAccount: String?
     let source: String
     let voices: VoiceSelection
@@ -46,5 +46,12 @@ nonisolated struct KeyboardSnapshotStore: Sendable {
 
     private static func removeIfPresent(_ url: URL) throws {
         do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
+    }
+}
+
+extension DictationInbox {
+    nonisolated static var keyboard: DictationInbox? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: DictationBridge.appGroupID)
+            .map { DictationInbox(root: $0.appending(path: "KeyboardCaptures", directoryHint: .isDirectory)) }
     }
 }

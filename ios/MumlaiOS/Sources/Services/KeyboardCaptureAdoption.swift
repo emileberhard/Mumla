@@ -5,12 +5,13 @@ import SpeechKit
 @MainActor
 struct KeyboardCaptureAdoption {
     let dataStore: MumlaDataStore
+    var inbox = DictationInbox.keyboard
 
     func run() async -> [UUID] {
-        guard let inbox = KeyboardInbox.shared, let owner = dataStore.partitionOwner else { return [] }
+        guard let inbox, let owner = dataStore.partitionOwner else { return [] }
         var undispatched: [UUID] = []
-        for attempt in inbox.attempts().sorted(by: { $0.startedAt < $1.startedAt })
-        where attempt.owner == owner && KeyboardInbox.isAdoptable(attempt) {
+        for attempt in inbox.entries().sorted(by: { $0.startedAt < $1.startedAt })
+        where attempt.owner == owner && DictationInbox.isAdoptable(attempt) {
             do {
                 if try await adopt(attempt, from: inbox) { undispatched.append(attempt.id) }
                 try inbox.remove(attempt.id)
@@ -26,7 +27,7 @@ struct KeyboardCaptureAdoption {
         return undispatched
     }
 
-    private func adopt(_ attempt: KeyboardAttempt, from inbox: KeyboardInbox) async throws -> Bool {
+    private func adopt(_ attempt: DictationEntry, from inbox: DictationInbox) async throws -> Bool {
         let folder = inbox.captureFolder(attempt.id)
         if FileManager.default.fileExists(atPath: folder.path) { _ = try await Self.seal(folder) }
         try await dataStore.importKeyboardCapture(id: attempt.id, folder: folder, archive: attempt.archive, createdAt: attempt.startedAt,

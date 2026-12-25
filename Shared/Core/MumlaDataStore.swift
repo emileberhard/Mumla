@@ -195,6 +195,7 @@ final class MumlaDataStore {
     private let rootDirectory: URL
     private let offloadRootDirectory: URL
     private let accountPartitioningEnabled: Bool
+    private let syncsHistory: Bool
     private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "emileberhard.WisprClone",
         category: "CloudSync"
@@ -211,6 +212,7 @@ final class MumlaDataStore {
     init(
         directoryURL: URL? = nil,
         cloudSyncEnabled: Bool = true,
+        libraryBackend: DictationLibraryBackend = .iCloud,
         onPersistenceError: (@MainActor @Sendable (Error) -> Void)? = nil
     ) {
         let root = directoryURL ?? Self.defaultDirectoryURL()
@@ -225,6 +227,7 @@ final class MumlaDataStore {
         #endif
         let directory = accountPartitioningEnabled ? AccountPartition.directory(root: root, ownerID: nil) : root
         self.onPersistenceError = onPersistenceError
+        syncsHistory = libraryBackend.syncsHistory
         let initialContainer = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
         let initialArchive = AudioArchive(
             directory: directory,
@@ -238,7 +241,7 @@ final class MumlaDataStore {
         initialContainer.mainContext.autosaveEnabled = false
         if accountPartitioningEnabled {
             do {
-                library = UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root, recent: UnifiedDictationLibrary.hostRecentSharing),
+                library = UnifiedDictationLibrary(store: try libraryBackend.makeStore(root), makeArchive: libraryBackend.makeArchive,
                     rootDirectory: root, background: AppDictationBackgroundExecution(),
                     languages: { DictationLanguages.stored(in: CloudPreferenceStore()) },
                     vocabulary: { [weak self] in self?.vocabularyTerms ?? [] },
@@ -440,6 +443,7 @@ final class MumlaDataStore {
             }
             #endif
             receiver?.scheduleReceive()
+            guard syncsHistory else { return recoverUnindexedRecordings() }
             let sync = AppCloudSyncCoordinator(
                 container: container, directoryURL: directory, audioPersistence: audioPersistence,
                 accountLease: lease,
@@ -460,6 +464,10 @@ final class MumlaDataStore {
                 if lease.isActive { startArchivalMaintenance() }
             }
         }
+        recoverUnindexedRecordings()
+    }
+
+    private func recoverUnindexedRecordings() {
         let persistence = audioPersistence
         Task {
             do { try await persistence.recoverUnindexedRecordings() }
@@ -936,7 +944,7 @@ final class MumlaDataStore {
         confirmedAccountID.map(AccountPartition.name(ownerID:))
     }
 
-    func importKeyboardCapture(id: UUID, folder: URL, archive: KeyboardCaptureArchive, createdAt: Date, durationMilliseconds: Int?) async throws {
+    func importKeyboardCapture(id: UUID, folder: URL, archive: DictationEntry.Archive, createdAt: Date, durationMilliseconds: Int?) async throws {
         if archive == .library { captureContexts[id] = container }
         guard !hasRecording(id) else { return }
         switch archive {

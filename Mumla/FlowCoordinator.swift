@@ -18,11 +18,16 @@ enum SettingsTab: Hashable {
 @MainActor
 @Observable
 final class FlowCoordinator {
-    static let shared = FlowCoordinator()
+    static let shared = FlowCoordinator(
+        access: MumlaAccess(),
+        dataStore: MumlaDataStore(onPersistenceError: reportPersistenceError),
+        makeMicrophone: { try BuiltInMicrophoneCapture($0) },
+        deliver: TextPaster.paste
+    )
     private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices, SharedPreferenceKey.transcriptStyle]
 
     private let preferenceSync = CloudPreferenceStore()
-    let access = MumlaAccess()
+    let access: MumlaAccess
     var transcriber: AccessTranscriber { AccessTranscriber(access: access, voice: { [weak self] in await self?.onlyMyVoice() }) }
 
     // MARK: - State
@@ -162,13 +167,9 @@ final class FlowCoordinator {
     }
 
     @ObservationIgnored private lazy var recoveryStore = RecordingRecoveryStore(dataStore: dataStore)
-    let dataStore = MumlaDataStore(onPersistenceError: { error in
-        AppDiagnostics.error(
-            "App data persistence failed",
-            category: "persistence",
-            error: error
-        )
-    })
+    let dataStore: MumlaDataStore
+    private let makeMicrophone: MakeDictationMicrophone
+    private let deliver: @MainActor (_ text: String, _ autoSend: Bool) -> Void
     @ObservationIgnored private var accountObserver: (any NSObjectProtocol)?
     private let keyboardMonitor = KeyboardMonitor()
 
@@ -190,7 +191,12 @@ final class FlowCoordinator {
     @ObservationIgnored private var recordingStopTask: Task<Void, Never>?
     @ObservationIgnored private var errorDismissTask: Task<Void, Never>?
 
-    private init() {
+    init(access: MumlaAccess, dataStore: MumlaDataStore, makeMicrophone: @escaping MakeDictationMicrophone,
+         deliver: @escaping @MainActor (_ text: String, _ autoSend: Bool) -> Void) {
+        self.access = access
+        self.dataStore = dataStore
+        self.makeMicrophone = makeMicrophone
+        self.deliver = deliver
         let defaults = UserDefaults.standard
 
         self.dictationLanguages = DictationLanguages.stored(in: preferenceSync)
@@ -216,8 +222,6 @@ final class FlowCoordinator {
         preferenceSync.pushCurrentValues(keys: Self.syncedPreferenceKeys)
 
         Task { await importLegacyAudio() }
-        setupKeyboardMonitor()
-        observePermissions()
         AppDiagnostics.info(
             "FlowCoordinator initialized",
             category: "app",
@@ -227,11 +231,19 @@ final class FlowCoordinator {
                 "language_hints": dictationLanguages.joined(separator: ","),
             ]
         )
+    }
 
+    func startInterface() {
+        setupKeyboardMonitor()
+        observePermissions()
         Task {
             FloatingWindowController.shared.showWindow()
             OnboardingController.shared.showIfNeeded(coordinator: self)
         }
+    }
+
+    static func reportPersistenceError(_ error: any Error) {
+        AppDiagnostics.error("App data persistence failed", category: "persistence", error: error)
     }
 
     private func syncFromCloud(changedKeys: Set<String>?) {
@@ -510,7 +522,7 @@ final class FlowCoordinator {
             dataStore.record(text: text, audioRecordingID: recording.id, unfilteredText: recovered.unfilteredText)
             state = .success
             transcript = text
-            paste(text)
+            deliver(text, autoSend)
 
             try? await Task.sleep(for: .seconds(0.8))
             if state == .success {
@@ -696,54 +708,7 @@ final class FlowCoordinator {
         }
     }
 
-    // MARK: - Clipboard Logic
-
-    private func paste(_ text: String, triggerAutoSend: Bool = true) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        AppDiagnostics.info(
-            "Clipboard paste requested",
-            category: "clipboard",
-            metadata: [
-                "length": String(text.count),
-                "auto_send": (triggerAutoSend && autoSend).description,
-            ]
-        )
-
-        let source = CGEventSource(stateID: .hidSystemState)
-        let cmdDown = CGEvent(keyboardEventSource: source, virtualKey: 0x37, keyDown: true)
-        cmdDown?.flags = .maskCommand
-        let vDown = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true)
-        vDown?.flags = .maskCommand
-        let vUp = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
-        vUp?.flags = .maskCommand
-        let cmdUp = CGEvent(keyboardEventSource: source, virtualKey: 0x37, keyDown: false)
-
-        cmdDown?.post(tap: .cghidEventTap)
-        vDown?.post(tap: .cghidEventTap)
-        vUp?.post(tap: .cghidEventTap)
-        cmdUp?.post(tap: .cghidEventTap)
-
-        if triggerAutoSend && autoSend {
-            Task {
-                try? await Task.sleep(for: .milliseconds(500))
-                pressEnter()
-            }
-        }
-    }
-
-    private func pressEnter() {
-        let source = CGEventSource(stateID: .hidSystemState)
-        let enterDown = CGEvent(keyboardEventSource: source, virtualKey: 0x24, keyDown: true)
-        enterDown?.flags = []
-        let enterUp = CGEvent(keyboardEventSource: source, virtualKey: 0x24, keyDown: false)
-        enterUp?.flags = []
-        enterDown?.post(tap: .cghidEventTap)
-        enterUp?.post(tap: .cghidEventTap)
-    }
-
-    private func startRealtimeRecording() {
+    func startRealtimeRecording() {
         if let failure = access.state.blockingFailure {
             access.refreshInBackground()
             showError(TranscriptionFailureMessage.text(for: failure, allowance: access.state))
@@ -773,7 +738,8 @@ final class FlowCoordinator {
             makeOriginalAudio: { [dataStore] in
                 guard dataStore.partitionID == partition else { throw CancellationError() }
                 return try await dataStore.makeOriginalAudioWriter(context: .prose)
-            }
+            },
+            makeMicrophone: makeMicrophone
         )
         let diagnosticsSessionID = controller.diagnosticsSessionID
         realtimeDictationController = controller
@@ -984,7 +950,7 @@ final class FlowCoordinator {
             }
             self.state = .success
             self.transcript = text
-            self.paste(text)
+            self.deliver(text, self.autoSend)
 
             try? await Task.sleep(for: .seconds(0.8))
             if self.state == .success {

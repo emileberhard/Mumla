@@ -117,17 +117,17 @@ struct KeyboardRecoveryTests {
     @Test func theTextIsSavedAndDeliveredWhileTheOriginalIsStillBeingSealed() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
-        let inbox = KeyboardInbox(root: fixture.root)
+        let inbox = DictationInbox(root: fixture.root)
         let id = UUID()
         let record = try KeyboardAttemptRecord(.init(id: id, startedAt: .now, archive: .local, owner: "first", state: .writing,
                                                      lease: CaptureLease(bootSession: "boot", launch: UUID(), beat: 0)), in: inbox)
         let (sealed, seal) = AsyncStream.makeStream(of: Bool.self)
         let sealing = Task { await sealed.first { _ in true } ?? false }
-        var atDelivery: KeyboardAttempt?
+        var atDelivery: DictationEntry?
 
         let completion = Task {
             await record.complete(with: Self.outcome("Synthetic dictation."), duration: .seconds(2), sealing: sealing) { text in
-                atDelivery = inbox.attempts().first
+                atDelivery = inbox.entries().first
                 #expect(text == "Synthetic dictation.")
             }
         }
@@ -137,25 +137,25 @@ struct KeyboardRecoveryTests {
 
         seal.yield(true)
         await completion.value
-        #expect(inbox.attempts().first?.state == .ready)
+        #expect(inbox.entries().first?.state == .ready)
     }
 
     @Test func anAttemptWithoutAudioLeavesNoFileEvenAfterALateBeat() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
-        let inbox = KeyboardInbox(root: fixture.root)
+        let inbox = DictationInbox(root: fixture.root)
         let record = try KeyboardAttemptRecord(.init(id: UUID(), startedAt: .now, archive: .local, owner: "first", state: .writing,
                                                      lease: CaptureLease(bootSession: "boot", launch: UUID(), beat: 0)), in: inbox)
 
         await record.complete(with: Self.outcome(nil), duration: .zero, sealing: Task { false }) { _ in Issue.record("Nothing was said") }
         record.beat()
 
-        #expect(inbox.attempts().isEmpty)
+        #expect(inbox.entries().isEmpty)
     }
 
     private static func outcome(_ text: String?) -> DictationOutcome {
         DictationOutcome(disposition: .complete, transcript: text.map { AccessTranscript(text: $0, voices: nil, unfilteredText: nil) },
-                         model: "synthetic", failure: nil, fallbackReason: nil, timing: nil)
+                         model: "synthetic", failure: nil, fallbackReason: nil, timing: nil, uncertainDispatches: 0)
     }
 
     @Test func aSnapshotFromTheLastReleaseStillLoads() throws {
@@ -203,7 +203,7 @@ struct KeyboardRecoveryTests {
             }
             do {
                 _ = try KeyboardRequirements(grants: grants, rejectedSession: rejected, snapshots: store,
-                                             inbox: KeyboardInbox(root: root.appending(path: "KeyboardCaptures", directoryHint: .isDirectory)),
+                                             inbox: DictationInbox(root: root.appending(path: "KeyboardCaptures", directoryHint: .isDirectory)),
                                              neededBytes: neededBytes)
                 return nil
             } catch {

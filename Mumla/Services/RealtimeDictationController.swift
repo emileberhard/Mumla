@@ -5,6 +5,38 @@ import Foundation
 import OSLog
 import SpeechKit
 
+protocol DictationMicrophone: AnyObject {
+    var metadata: [String: String] { get }
+    func start(timeoutMilliseconds: Int) async throws
+    func stop()
+}
+
+typealias MakeDictationMicrophone = @MainActor (CapturedAudio) throws -> any DictationMicrophone
+
+nonisolated final class CapturedAudio: Sendable {
+    let providerSampleRate: Int
+    private let original: OriginalAudioWriter
+    private let converter: OSAllocatedUnfairLock<StreamingAudioConverter>
+    private let onPCM16Data: @Sendable (Data) -> Void
+
+    init(providerSampleRate: Int, original: OriginalAudioWriter, onPCM16Data: @escaping @Sendable (Data) -> Void) throws {
+        guard providerSampleRate > 0, let format = OriginalAudio.pcm16Format(sampleRate: providerSampleRate) else {
+            throw MicrophoneCaptureStartupError.invalidSampleRate(providerSampleRate)
+        }
+        self.providerSampleRate = providerSampleRate
+        self.original = original
+        self.onPCM16Data = onPCM16Data
+        converter = OSAllocatedUnfairLock(uncheckedState: StreamingAudioConverter(outputFormat: format))
+    }
+
+    func receive(_ buffer: AVAudioPCMBuffer, delivering willDeliver: (Data) -> Void = { _ in }) {
+        original.write(buffer)
+        guard let pcm = converter.withLockUnchecked({ $0.convert(buffer)?.pcm16MonoData }), !pcm.isEmpty else { return }
+        willDeliver(pcm)
+        onPCM16Data(pcm)
+    }
+}
+
 @MainActor
 final class RealtimeDictationController {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Mumla", category: "RealtimeDictation")
@@ -13,7 +45,8 @@ final class RealtimeDictationController {
     private let makeOriginalAudio: @MainActor () async throws -> OriginalAudioWriter
     private let makeProviderConfiguration: @MainActor (OriginalAudioWriter) async throws -> RealtimeDictationProviderConfiguration
     private var providerConfiguration: RealtimeDictationProviderConfiguration?
-    private var microphoneCapture: BuiltInMicrophoneCapture?
+    private let makeMicrophone: MakeDictationMicrophone
+    private var microphoneCapture: (any DictationMicrophone)?
     private var originalAudio: OriginalAudioWriter?
     private var finishedOriginalAudio: Result<URL, any Error>?
     private var dictation: RealtimeDictation?
@@ -22,8 +55,10 @@ final class RealtimeDictationController {
     private var isTerminating = false
     private var startedAt: Date?
 
-    init(makeProviderConfiguration: @escaping @MainActor (OriginalAudioWriter) async throws -> RealtimeDictationProviderConfiguration, makeOriginalAudio: @escaping @MainActor () async throws -> OriginalAudioWriter) {
+    init(makeProviderConfiguration: @escaping @MainActor (OriginalAudioWriter) async throws -> RealtimeDictationProviderConfiguration, makeOriginalAudio: @escaping @MainActor () async throws -> OriginalAudioWriter,
+         makeMicrophone: @escaping MakeDictationMicrophone) {
         self.makeOriginalAudio = makeOriginalAudio
+        self.makeMicrophone = makeMicrophone
         self.makeProviderConfiguration = makeProviderConfiguration
     }
 
@@ -179,13 +214,10 @@ final class RealtimeDictationController {
                 originalAudio.discard()
                 throw DictationLibraryError.accountChanged
             }
-            let capture = try BuiltInMicrophoneCapture(
-                providerSampleRate: dictation.sampleRate,
-                originalAudio: originalAudio
-            ) { [dictation] pcmData in
+            let capture = try makeMicrophone(CapturedAudio(providerSampleRate: dictation.sampleRate, original: originalAudio) { [dictation] pcmData in
                 AudioAnalyzer.pushExternalRMS(PCM16AudioLevel.rms(from: pcmData))
                 dictation.append(pcmData)
-            }
+            })
             let startupMetadata = capture.metadata
                 .merging([
                     "capture_startup_attempt": String(attempt),
@@ -419,32 +451,18 @@ private nonisolated final class MicrophoneCaptureActivityMonitor: Sendable {
     }
 }
 
-final class BuiltInMicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let captureSession = AVCaptureSession()
     private let captureOutput = AVCaptureAudioDataOutput()
-    private let providerSampleRate: Int
-    private let providerConverter: OSAllocatedUnfairLock<StreamingAudioConverter>
-    private let originalAudio: OriginalAudioWriter
-    private let onPCM16Data: @Sendable (Data) -> Void
+    private let audio: CapturedAudio
     private let captureQueue = DispatchQueue(label: "emileberhard.WisprClone.built-in-microphone-capture")
     private let sessionQueue = DispatchQueue(label: "emileberhard.WisprClone.built-in-microphone-session")
     private let captureActivity = MicrophoneCaptureActivityMonitor()
     private let deliversPCM = OSAllocatedUnfairLock(initialState: true)
     private let device: AVCaptureDevice
 
-    init(
-        providerSampleRate: Int,
-        originalAudio: OriginalAudioWriter,
-        onPCM16Data: @escaping @Sendable (Data) -> Void
-    ) throws {
-        guard providerSampleRate > 0, let providerFormat = OriginalAudio.pcm16Format(sampleRate: providerSampleRate) else {
-            throw MicrophoneCaptureStartupError.invalidSampleRate(providerSampleRate)
-        }
-
-        self.providerSampleRate = providerSampleRate
-        self.providerConverter = OSAllocatedUnfairLock(uncheckedState: StreamingAudioConverter(outputFormat: providerFormat))
-        self.originalAudio = originalAudio
-        self.onPCM16Data = onPCM16Data
+    init(_ audio: CapturedAudio) throws {
+        self.audio = audio
         self.device = try Self.builtInMicrophone()
         super.init()
         try configureCaptureSession()
@@ -461,7 +479,7 @@ final class BuiltInMicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBu
             "capture_sample_rate": String(Int(OriginalAudioWriter.format.sampleRate)),
             "capture_channel_count": String(OriginalAudioWriter.format.channelCount),
             "capture_format": "pcm_f32le",
-            "provider_sample_rate": String(providerSampleRate),
+            "provider_sample_rate": String(audio.providerSampleRate),
             "capture_source": "av_capture_session",
             "available_capture_devices": Self.captureDevicesSummary(),
         ].merging(PreferredInputMicrophone.systemDefaultInputMetadata()) { _, new in new }
@@ -509,17 +527,9 @@ final class BuiltInMicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBu
         guard deliversPCM.withLock({ $0 }), let buffer = Self.pcmBuffer(from: sampleBuffer) else {
             return
         }
-        originalAudio.write(buffer)
-        guard let pcmData = providerConverter.withLockUnchecked({ $0.convert(buffer)?.pcm16MonoData }),
-              !pcmData.isEmpty else {
-            return
+        audio.receive(buffer) { pcmData in
+            captureActivity.record(sampleCount: Int(buffer.frameLength), byteCount: pcmData.count)
         }
-
-        captureActivity.record(
-            sampleCount: CMSampleBufferGetNumSamples(sampleBuffer),
-            byteCount: pcmData.count
-        )
-        onPCM16Data(pcmData)
     }
 
     private func configureCaptureSession() throws {

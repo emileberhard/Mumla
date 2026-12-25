@@ -3,10 +3,10 @@ import Foundation
 nonisolated struct KeyboardRequirements {
     let grants: KeyboardGrants
     let snapshot: KeyboardDictationSnapshot
-    let inbox: KeyboardInbox
+    let inbox: DictationInbox
 
-    init(grants: KeyboardGrants?, rejectedSession: String?, snapshots: KeyboardSnapshotStore?, inbox: KeyboardInbox?,
-         neededBytes: Int64 = KeyboardInbox.capacityBytes) throws(DictationRoute.LaunchReason) {
+    init(grants: KeyboardGrants?, rejectedSession: String?, snapshots: KeyboardSnapshotStore?, inbox: DictationInbox?,
+         neededBytes: Int64 = DictationInbox.capacityBytes) throws(DictationRoute.LaunchReason) {
         guard let grants else { throw .noSession }
         guard grants.session.token != rejectedSession else { throw .sessionRejected }
         guard let snapshot = snapshots?.load() else { throw .noSnapshot }
