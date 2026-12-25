@@ -84,29 +84,39 @@ enum LossTest {
         }
         report(Line(state: "ready"))
 
-        if options.audio != nil {
-            await Task.detached { _ = readLine() }.value
-            coordinator.startRealtimeRecording()
-            while coordinator.state == .recording {
-                if let microphone, microphone.progress > 0 { report(Line(state: "recording")) }
-                if let microphone, microphone.progress >= 0.5 { report(Line(state: "half")) }
-                if let microphone, microphone.progress >= 1 { coordinator.stopRecording() }
+        let (commands, input) = AsyncStream.makeStream(of: String.self)
+        Thread.detachNewThread {
+            while let line = readLine() { input.yield(line) }
+            input.finish()
+        }
+        let watch = Task {
+            while !Task.isCancelled {
+                if let microphone, coordinator.state == .recording {
+                    if microphone.progress > 0 { report(Line(state: "recording")) }
+                    if microphone.progress >= 0.5 { report(Line(state: "half")) }
+                    if microphone.progress >= 1 { coordinator.stopRecording() }
+                }
+                if let started = microphone, coordinator.state != .recording {
+                    report(Line(state: started.progress >= 1 ? "stopped" : "gaveUp"))
+                    microphone = nil
+                }
+                let (history, recordings) = contents(of: store)
+                if recordings > 0 { report(Line(state: "sealed")) }
+                if !history.isEmpty { report(Line(state: "recorded")) }
                 try? await Task.sleep(for: .milliseconds(5))
             }
-            report(Line(state: (microphone?.progress ?? 0) >= 1 ? "stopped" : "gaveUp"))
         }
-
-        var finished = false
-        Task {
-            await Task.detached { while readLine() != nil {} }.value
-            finished = true
+        for await command in commands {
+            switch command {
+            case "start":
+                while coordinator.state == .recording || coordinator.state == .processing { try? await Task.sleep(for: .milliseconds(5)) }
+                reported.subtract(["recording", "half", "stopped", "gaveUp"])
+                coordinator.startRealtimeRecording()
+            case "cancel": coordinator.cancel()
+            default: break
+            }
         }
-        while !finished {
-            let (history, recordings) = contents(of: store)
-            if recordings > 0 { report(Line(state: "sealed")) }
-            if !history.isEmpty { report(Line(state: "recorded")) }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        watch.cancel()
         let (history, recordings) = contents(of: store)
         report(Line(state: "history", history: history, recordings: recordings))
     }

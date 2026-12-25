@@ -178,13 +178,23 @@ class Launch {
   }
 
   start() {
-    this.child.stdin.write("\n");
+    this.command("start");
+  }
+
+  cancel() {
+    this.command("cancel");
+  }
+
+  private command(name: string) {
+    this.child.stdin.write(`${name}\n`);
     this.child.stdin.flush();
   }
 
-  async until(states: State[], seconds: number) {
+  async until(states: State[], seconds: number, times = 1) {
     const deadline = Date.now() + seconds * 1000;
-    while (!this.lines.some((line) => states.includes(line.state))) {
+    while (
+      this.lines.filter((line) => states.includes(line.state)).length < times
+    ) {
       const left = deadline - Date.now();
       if (left <= 0 || this.ended) return false;
       await Promise.race([this.wake.promise, Bun.sleep(left)]);
