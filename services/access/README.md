@@ -12,8 +12,9 @@ MUMLA_LONG_STREAM=1 bun test tests/process.test.ts -t seven-minute
 bun build.ts 1.2.3 <full-source-commit> <output-file>
 ```
 
-The `MUMLA_LONG_STREAM` run is opt-in: it paces seven minutes of audio past Bun's
-default idle timeout against a local router stand-in.
+The `MUMLA_LONG_STREAM` run is opt-in: it paces seven minutes of audio against a
+local router stand-in that refuses requests longer than five minutes, as the
+provider does.
 
 Use the exact Bun version in `.bun-version`; the build refuses another runtime.
 The build produces one Linux x64 executable with its version and commit embedded.
@@ -186,10 +187,11 @@ The private poller applies the reopening policy above once readiness succeeds.
 A transcription may use at most 1,800 seconds or the
 account's remaining minutes, shared with its other running attempt, expires
 unclaimed after 30 seconds and must finish within its audio length plus 70
-seconds of the grant. That deadline is the only time limit the service sets on
-the provider request: Bun's five-minute idle timeout is off there, because the
-provider answers only after the last audio. The router's request lifetime must
-exceed 1,870 seconds, or it cuts the longest dictations first. Meter actual 16 kHz samples. Charge a
+seconds of the grant. A live dictation past
+four minutes continues in a new provider request, described under
+[the design](../../docs/design/mumla-access-service.md#provider-request-limit); Bun's own
+five-minute idle timeout is off for those requests, because the provider answers
+only after a request's last audio. Meter actual 16 kHz samples. Charge a
 produced transcript or a client-caused failure of a claimed attempt, rounded
 up to whole seconds with a one-second minimum; a provider 400 or 422 input
 refusal costs exactly one second. Connection failures, router refusals, other
