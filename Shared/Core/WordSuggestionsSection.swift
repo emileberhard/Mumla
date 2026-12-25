@@ -74,7 +74,7 @@ private struct WordSuggestionRow: View {
                     .font(.title2.weight(.semibold))
                 if !suggestion.heard.isEmpty {
                     Text(misheard)
-                        .font(.subheadline)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -100,7 +100,7 @@ private struct WordSuggestionRow: View {
     private var misheard: AttributedString {
         suggestion.heard.reduce(into: AttributedString()) { text, spelling in
             if !text.characters.isEmpty { text += AttributedString("   ") }
-            var struck = AttributedString(spelling)
+            var struck = AttributedString(spelling.replacing(" ", with: "\u{00A0}"))
             struck.swiftUI.strikethroughStyle = .single
             text += struck
         }

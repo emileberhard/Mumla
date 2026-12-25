@@ -455,18 +455,22 @@ struct DictionarySettingsTab: View {
                     coordinator.dataStore.refuseVocabularyTerm($0.term)
                 }
                 .selectionDisabled()
-                ForEach(entries, id: \.id) { entry in
-                    HStack {
-                        if editingID == entry.id {
-                            TextField("Word or phrase", text: $editingText)
-                                .textFieldStyle(.plain)
-                                .focused($isEditingFocused)
-                                .onSubmit { saveEdit(entry) }
-                                .onExitCommand { editingID = nil }
-                        } else {
-                            Text(entry.text)
+                Section {
+                    ForEach(entries, id: \.id) { entry in
+                        HStack {
+                            if editingID == entry.id {
+                                TextField("Word or phrase", text: $editingText)
+                                    .textFieldStyle(.plain)
+                                    .focused($isEditingFocused)
+                                    .onSubmit { saveEdit(entry) }
+                                    .onExitCommand { editingID = nil }
+                            } else {
+                                Text(entry.text)
+                            }
                         }
                     }
+                } header: {
+                    if !suggestions.isEmpty { Text("Dictionary") }
                 }
             }
             .contextMenu(forSelectionType: String.self) { ids in
