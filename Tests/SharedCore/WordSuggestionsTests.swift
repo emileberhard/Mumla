@@ -4,13 +4,15 @@ import Testing
 
 @Suite("Word suggestions")
 @MainActor
-struct WordSuggestionsTests {
+final class WordSuggestionsTests {
+    private let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
     private let zephyrine = WordSuggestion(term: "Zephyrine", heard: ["zeffer een"], count: 12)
     private let quillmere = WordSuggestion(term: "Quillmere", heard: [], count: 3)
 
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
     private func makeStore() -> MumlaDataStore {
-        MumlaDataStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("WordSuggestions-\(UUID().uuidString)"),
-                       cloudSyncEnabled: false)
+        MumlaDataStore(directoryURL: directory, cloudSyncEnabled: false)
     }
 
     private func queuedIDs(in store: MumlaDataStore) throws -> [String] {
@@ -104,7 +106,7 @@ struct WordSuggestionsTests {
             [WordSuggestion(term: String(repeating: "z", count: 65), heard: [], count: 1)],
         ]
         for suggestions in rejected {
-            #expect(throws: LibraryAgentError.self) { try validate(suggestions) }
+            #expect(throws: LibraryAgentError.invalidRequest) { try validate(suggestions) }
         }
     }
 }

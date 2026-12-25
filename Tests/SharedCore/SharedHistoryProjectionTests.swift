@@ -30,16 +30,6 @@ struct SharedHistoryProjectionTests {
         #expect(try reader.fetchCount(FetchDescriptor<AudioSyncChange>()) == 0)
     }
 
-    @Test(arguments: [false, true])
-    func voicePairShowsTheChildWithEveryonesWordsInEitherOrder(childFirst: Bool) throws {
-        let capture = UUID()
-        let parent = Self.result(capture, "Everyone talking", role: .unfiltered)
-        let child = Self.result(capture, "Only me", role: .selected, parent: parent.id)
-        let selection = SharedDictation.select(childFirst ? [child, parent] : [parent, child], source: "Mumla")
-        #expect(selection.rows == [child])
-        #expect(selection.unfilteredText == [child.id: "Everyone talking"])
-    }
-
     @Test func equalTimestampsAndSameTextSiblingsStayDistinctRows() throws {
         let capture = UUID()
         let at = Date(timeIntervalSince1970: 2_000)
@@ -48,16 +38,19 @@ struct SharedHistoryProjectionTests {
         #expect(Set(SharedDictation.select([first, second], source: "Mumla").rows.map(\.id)) == [first.id, second.id])
     }
 
-    @Test func unfilteredParentWithoutItsChildShowsNothingYet() async throws {
+    @Test(arguments: [false, true])
+    func unfilteredTextAppearsOnlyAlongsideItsChildInEitherOrder(childFirst: Bool) async throws {
         let fixture = Fixture()
         defer { fixture.remove() }
         let capture = UUID()
         let parent = Self.result(capture, "Everyone talking", role: .unfiltered)
-        try await fixture.projection.apply([Self.update(capture, results: [parent], audio: nil)], lease: lease)
+        try await fixture.projection.apply([Self.update(capture, source: "Mumla", results: [parent], audio: nil)], lease: lease)
         #expect(try fixture.visibleTexts() == [])
         let child = Self.result(capture, "Only me", role: .selected, parent: parent.id)
-        try await fixture.projection.apply([Self.update(capture, results: [parent, child], audio: nil)], lease: lease)
+        let pair = childFirst ? [child, parent] : [parent, child]
+        try await fixture.projection.apply([Self.update(capture, source: "Mumla", results: pair, audio: nil)], lease: lease)
         let rows = try ModelContext(fixture.store.container).fetch(FetchDescriptor<HistoryEntry>())
+        #expect(rows.map(\.id) == [child.id])
         #expect(rows.map(\.text) == ["Only me"])
         #expect(rows.first?.unfilteredText == "Everyone talking")
     }
@@ -139,48 +132,40 @@ struct SharedHistoryProjectionTests {
         #expect(try fixture.visibleTexts() == ["Original", "Other"])
     }
 
-    @Test func theCursorLivesInTheStoreSoANewStoreRebuilds() async throws {
-        let fixture = Fixture()
-        defer { fixture.remove() }
-        let cursor = try JSONDecoder().decode(DictationCatalogCursor.self,
-            from: Data(#"{"generation":"\#(UUID().uuidString)","revision":7}"#.utf8))
-        try await fixture.projection.apply([], cursor: cursor, lease: lease)
-        #expect(try await SharedHistoryProjection(container: fixture.store.container).cursor() == cursor)
-        let other = Fixture()
-        defer { other.remove() }
-        #expect(try await other.projection.cursor() == nil)
-    }
-
     @Test func silentCaptureHidesItsRecordingButAFailedOneStays() async throws {
         let fixture = Fixture()
         defer { fixture.remove() }
         let silent = UUID()
         let failed = UUID()
+        let pending = UUID()
         try await fixture.projection.apply([
             Self.update(silent, results: [Self.result(silent, " ", role: .selected)], audio: Self.audio(confirmed: true)),
-            Self.update(failed, results: [], audio: Self.audio(confirmed: true)),
+            Self.update(failed, results: [Self.result(failed, "", role: .selected, failed: true)], audio: Self.audio(confirmed: true)),
+            Self.update(pending, results: [], audio: Self.audio(confirmed: true)),
         ], lease: lease)
         let reader = ModelContext(fixture.store.container)
         #expect(try reader.fetchCount(FetchDescriptor<HistoryEntry>()) == 0)
         let hidden = Dictionary(uniqueKeysWithValues: try reader.fetch(FetchDescriptor<AudioRecording>()).map { ($0.id, $0.isHidden) })
-        #expect(hidden == [silent: true, failed: false])
+        #expect(hidden == [silent: true, failed: false, pending: false])
     }
 
     @Test func invalidatedAccountCannotProject() async throws {
         let fixture = Fixture()
         defer { fixture.remove() }
         let lease = AccountPartitionLease(ownerID: "synthetic")
+        let pending = lease
+        lease.invalidate()
         lease.invalidate()
         let capture = UUID()
-        await #expect(throws: LibraryAgentError.self) {
-            try await fixture.projection.apply([Self.update(capture, results: [Self.result(capture, "Late", role: .selected)], audio: nil)], lease: lease)
+        await #expect(throws: LibraryAgentError.accountChanged) {
+            try await fixture.projection.apply([Self.update(capture, results: [Self.result(capture, "Late", role: .selected)], audio: nil)], lease: pending)
         }
         #expect(try fixture.visibleTexts() == [])
     }
 
     private static func result(_ capture: UUID, _ text: String, role: SharedResult.Role, parent: UUID? = nil,
-                               at: Date = Date(timeIntervalSince1970: 1_001)) -> SharedResult {
-        SharedResult(id: UUID(), captureID: capture, createdAt: at, text: text, model: "synthetic", parentResultID: parent, role: role, failed: false)
+                               at: Date = Date(timeIntervalSince1970: 1_001), failed: Bool = false) -> SharedResult {
+        SharedResult(id: UUID(), captureID: capture, createdAt: at, text: text, model: "synthetic", parentResultID: parent, role: role, failed: failed)
     }
 
     private static func audio(confirmed: Bool) -> SharedAudio {
@@ -205,8 +190,8 @@ private struct Fixture {
         projection = SharedHistoryProjection(container: store.container)
     }
 
-    func visibleTexts() throws -> Set<String> {
-        Set(try ModelContext(store.container).fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden })).map(\.text))
+    func visibleTexts() throws -> [String] {
+        try ModelContext(store.container).fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden })).map(\.text).sorted()
     }
 
     func remove() { try? FileManager.default.removeItem(at: root) }

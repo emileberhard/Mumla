@@ -16,16 +16,6 @@ struct AccountPartitionTests {
         #expect(!a.path.contains("synthetic-account-a"))
     }
 
-    @Test func invalidatingAnAccountLeaseFencesAllReferences() {
-        let lease = AccountPartitionLease(ownerID: "synthetic-account")
-        let pendingOperationLease = lease
-        #expect(pendingOperationLease.isActive)
-        lease.invalidate()
-        #expect(!pendingOperationLease.isActive)
-        lease.invalidate()
-        #expect(!lease.isActive)
-    }
-
     @Test @MainActor func staleModelsCannotMutateAnotherPartition() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

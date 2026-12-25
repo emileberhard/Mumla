@@ -70,6 +70,7 @@ import Testing
         let status = try await fixture.library.publish()
         #expect(status.pendingCaptureCount == 0)
         let names = await fixture.cloud.captureNames
+        #expect(names.count == 2)
         #expect(Set(names) == Set(["capture-\(first.uuidString)", "capture-\(second.uuidString)"]))
     }
 

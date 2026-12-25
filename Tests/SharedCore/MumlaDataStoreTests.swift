@@ -1,25 +1,25 @@
+import CloudKit
 import Foundation
 import SwiftData
 import Testing
 
 @Suite("Mumla data store")
 @MainActor
-struct MumlaDataStoreTests {
-    private func makeTemporaryDirectory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("MumlaDataStoreTests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
+final class MumlaDataStoreTests {
+    private let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+
+    init() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    private func makeStore(in directory: URL) -> MumlaDataStore {
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
+    private func makeStore() -> MumlaDataStore {
         MumlaDataStore(directoryURL: directory, cloudSyncEnabled: false)
     }
 
     private func entries(in store: MumlaDataStore) throws -> [HistoryEntry] {
-        try store.container.mainContext.fetch(FetchDescriptor<HistoryEntry>(
-            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
-        ))
+        try store.container.mainContext.fetch(FetchDescriptor<HistoryEntry>())
     }
 
     private func pendingChanges(in store: MumlaDataStore) throws -> [HistorySyncChange] {
@@ -40,16 +40,8 @@ struct MumlaDataStoreTests {
         try store.container.mainContext.fetch(FetchDescriptor<VocabularySyncChange>())
     }
 
-    @Test func recordsNewestFirst() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
-        store.record(text: "first")
-        store.record(text: "second")
-
-        #expect(try entries(in: store).map(\.text) == ["second", "first"])
-    }
-
     @Test func keepsUnlimitedHistory() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
+        let store = makeStore()
         for index in 1...105 {
             store.record(text: "entry \(index)")
         }
@@ -58,16 +50,11 @@ struct MumlaDataStoreTests {
     }
 
     @Test func returnsLimitedRecentHistoryTexts() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
-        for index in 1...7 {
-            store.container.mainContext.insert(HistoryEntry(
-                text: "entry \(index)",
-                createdAt: Date(timeIntervalSince1970: TimeInterval(index)),
-                providerDisplayName: "Provider",
-                deviceName: "Device"
-            ))
+        let store = makeStore()
+        for index in [4, 7, 1, 2, 6, 3, 5] {
+            store.record(text: "entry \(index)", createdAt: Date(timeIntervalSince1970: TimeInterval(index)))
         }
-        try store.container.mainContext.save()
+        try insertHiddenEntry(in: store)
 
         #expect(store.recentHistoryTexts(limit: 5) == [
             "entry 7", "entry 6", "entry 5", "entry 4", "entry 3",
@@ -76,27 +63,14 @@ struct MumlaDataStoreTests {
     }
 
     @Test func skipsEmptyAndWhitespaceOnlyText() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
+        let store = makeStore()
         store.record(text: "")
         store.record(text: "  \n\t ")
 
         #expect(try entries(in: store).isEmpty)
     }
 
-    @Test func persistsAcrossInstances() throws {
-        let directory = try makeTemporaryDirectory()
-        let store = makeStore(in: directory)
-        store.record(text: "hello från Lund")
-
-        let reloaded = makeStore(in: directory)
-        let persisted = try entries(in: reloaded)
-        #expect(persisted.count == 1)
-        #expect(persisted.first?.text == "hello från Lund")
-        #expect(persisted.first?.deviceName.isEmpty == false)
-    }
-
     @Test func additiveVocabularySchemaMigratesExistingHistoryStore() throws {
-        let directory = try makeTemporaryDirectory()
         let storeURL = directory.appendingPathComponent("TranscriptionHistory.store")
         let historyID = UUID()
 
@@ -115,14 +89,13 @@ struct MumlaDataStoreTests {
             try legacyContainer.mainContext.save()
         }
 
-        let migrated = makeStore(in: directory)
+        let migrated = makeStore()
         #expect(try entries(in: migrated).map(\.id) == [historyID])
         migrated.addVocabularyTerm("after migration")
         #expect(migrated.vocabularyTerms == ["after migration"])
     }
 
     @Test func vocabularyMigrationReplaysZoneExactlyOnce() throws {
-        let directory = try makeTemporaryDirectory()
         let tokenURL = directory.appendingPathComponent("history-cloud-poll-token.data")
         let markerURL = directory.appendingPathComponent("vocabulary-cloud-zone-replayed-v3")
         try Data("old token".utf8).write(to: tokenURL)
@@ -143,22 +116,23 @@ struct MumlaDataStoreTests {
     }
 
     @Test func deleteRemovesOnlyThatEntry() throws {
-        let directory = try makeTemporaryDirectory()
-        let store = makeStore(in: directory)
-        store.record(text: "keep me")
-        store.record(text: "delete me")
+        let store = makeStore()
+        let kept = try #require(store.record(text: "keep me"))
+        let deleted = try #require(store.record(text: "delete me"))
 
         let target = try #require(try entries(in: store).first { $0.text == "delete me" })
         store.delete(target)
 
         #expect(try entries(in: store).map(\.text) == ["keep me"])
-        let reloaded = makeStore(in: directory)
+        let reloaded = makeStore()
         #expect(try entries(in: reloaded).map(\.text) == ["keep me"])
+        let changes = try pendingChanges(in: reloaded)
+        #expect(changes.filter { $0.kind == .delete }.map(\.entryID) == [deleted])
+        #expect(changes.filter { $0.kind == .save }.map(\.entryID) == [kept])
     }
 
     @Test func deleteAllVersionsRemovesEveryTranscriptOfThatRecording() throws {
-        let directory = try makeTemporaryDirectory()
-        let store = makeStore(in: directory)
+        let store = makeStore()
         let recording = UUID()
         store.record(text: "keep me", audioRecordingID: UUID())
         store.record(text: "first version", audioRecordingID: recording)
@@ -168,7 +142,7 @@ struct MumlaDataStoreTests {
         store.deleteAllVersions(of: newest)
 
         #expect(try entries(in: store).map(\.text) == ["keep me"])
-        let reloaded = makeStore(in: directory)
+        let reloaded = makeStore()
         #expect(try entries(in: reloaded).map(\.text) == ["keep me"])
         #expect(try pendingChanges(in: reloaded).filter { $0.kind == .delete }.count == 2)
     }
@@ -186,30 +160,35 @@ struct MumlaDataStoreTests {
     }
 
     @Test func deletingTranscriptsHidesTheirRecordingsButKeepsThemAndLeavesSharedOnesToTheProjection() throws {
-        let directory = try makeTemporaryDirectory()
-        let store = makeStore(in: directory)
+        let store = makeStore()
         let deleted = try insertRecording(in: store)
         _ = try insertRecording(in: store, source: "unified/Test")
-        let untouched = try insertRecording(in: store)
+        let hidden = try insertRecording(in: store)
+        let cleared = try insertRecording(in: store)
         store.record(text: "delete me", audioRecordingID: deleted)
         store.deleteAllVersions(of: try #require(try entries(in: store).first))
         #expect(try hiddenRecordingIDs(in: store) == [deleted])
 
-        store.hideRecording(untouched)
+        store.hideRecording(hidden)
+        #expect(try hiddenRecordingIDs(in: store) == [deleted, hidden])
         store.clear()
 
-        #expect(try hiddenRecordingIDs(in: makeStore(in: directory)) == [deleted, untouched])
-        #expect(try store.container.mainContext.fetchCount(FetchDescriptor<AudioRecording>()) == 3)
+        #expect(try hiddenRecordingIDs(in: makeStore()) == [deleted, hidden, cleared])
+        #expect(try store.container.mainContext.fetchCount(FetchDescriptor<AudioRecording>()) == 4)
     }
 
-    @Test func searchMatchesIgnoringCaseAndDiacriticsAndSkipsHiddenEntries() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
-        store.record(text: "Smörgåsbord at the Café")
-        store.record(text: "Something else")
-        let hidden = HistoryEntry(text: "Hidden smorgasbord", providerDisplayName: "Synthetic", deviceName: "Test")
+    private func insertHiddenEntry(in store: MumlaDataStore) throws {
+        let hidden = HistoryEntry(text: "Hidden smorgasbord at the cafe", providerDisplayName: "Synthetic", deviceName: "Test")
         hidden.isHidden = true
         store.container.mainContext.insert(hidden)
         try store.container.mainContext.save()
+    }
+
+    @Test func searchMatchesIgnoringCaseAndDiacriticsAndSkipsHiddenEntries() throws {
+        let store = makeStore()
+        store.record(text: "Smörgåsbord at the Café")
+        store.record(text: "Something else")
+        try insertHiddenEntry(in: store)
 
         let matches = try ModelContext(store.container).fetch(FetchDescriptor(predicate: HistoryEntry.visible(matching: "SMORGASBORD at the cafe")))
 
@@ -217,9 +196,10 @@ struct MumlaDataStoreTests {
     }
 
     @Test func historyStatsCountVisibleTranscriptsOffTheMainActor() async throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
+        let store = makeStore()
         store.record(text: "one two three")
         store.record(text: "four five")
+        try insertHiddenEntry(in: store)
 
         let stats = try #require(await store.historyStats())
 
@@ -227,12 +207,16 @@ struct MumlaDataStoreTests {
         #expect(stats.wordCount == 5)
     }
 
-    @Test func recordsDurablePendingSave() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
-        store.record(text: "sync me")
-
-        let entry = try #require(try entries(in: store).first)
-        let changes = try pendingChanges(in: store)
+    @Test func transcriptAndPendingSavePersistTogether() throws {
+        let id = try #require(makeStore().record(text: "Välkommen"))
+        let reopened = makeStore()
+        let persisted = try entries(in: reopened)
+        #expect(persisted.count == 1)
+        let entry = try #require(persisted.first)
+        #expect(entry.id == id)
+        #expect(entry.text == "Välkommen")
+        #expect(!entry.deviceName.isEmpty)
+        let changes = try pendingChanges(in: reopened)
         let change = try #require(changes.first)
         #expect(changes.count == 1)
         #expect(change.entryID == entry.id)
@@ -240,29 +224,14 @@ struct MumlaDataStoreTests {
         #expect(entry.providerDisplayName == "Microsoft MAI-Transcribe-2.5")
     }
 
-    @Test func deleteReplacesPendingSaveWithDelete() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
-        store.record(text: "delete me")
-        let entry = try #require(try entries(in: store).first)
-        let entryID = entry.id
-
-        store.delete(entry)
-
-        let changes = try pendingChanges(in: store)
-        #expect(changes.count == 1)
-        #expect(changes.first?.entryID == entryID)
-        #expect(changes.first?.kind == .delete)
-    }
-
     @Test func clearEmptiesHistoryAndPersists() throws {
-        let directory = try makeTemporaryDirectory()
-        let store = makeStore(in: directory)
+        let store = makeStore()
         store.record(text: "something")
         store.record(text: "something else")
         store.clear()
 
         #expect(try entries(in: store).isEmpty)
-        let reloaded = makeStore(in: directory)
+        let reloaded = makeStore()
         #expect(try entries(in: reloaded).isEmpty)
         let changes = try pendingChanges(in: reloaded)
         #expect(changes.count == 2)
@@ -279,6 +248,7 @@ struct MumlaDataStoreTests {
         )
 
         let record = HistoryCloudSchema.makeRecord(from: value)
+        #expect(record.encryptedValues["text"] as? String == value.text)
         let decoded = try #require(HistoryCloudSchema.value(from: record))
         #expect(decoded.id == value.id)
         #expect(decoded.text == value.text)
@@ -298,7 +268,7 @@ struct MumlaDataStoreTests {
     }
 
     @Test func vocabularyDeduplicatesAndPreservesCreationOrder() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
+        let store = makeStore()
         let firstDate = Date(timeIntervalSince1970: 100)
         let secondDate = Date(timeIntervalSince1970: 200)
 
@@ -313,7 +283,7 @@ struct MumlaDataStoreTests {
     }
 
     @Test func vocabularyEditUsesTombstoneWhenIdentityChanges() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
+        let store = makeStore()
         let entry = try #require(store.addVocabularyTerm("old term", now: Date(timeIntervalSince1970: 100)))
 
         store.updateVocabularyTerm(entry, to: "new   term", now: Date(timeIntervalSince1970: 200))
@@ -327,15 +297,14 @@ struct MumlaDataStoreTests {
     }
 
     @Test func vocabularyDeletePersistsTombstoneAndOutbox() throws {
-        let directory = try makeTemporaryDirectory()
-        let store = makeStore(in: directory)
+        let store = makeStore()
         let entry = try #require(store.addVocabularyTerm("delete me"))
         let id = entry.id
 
         store.removeVocabularyTerm(entry)
 
         #expect(store.vocabularyTerms.isEmpty)
-        let reloaded = makeStore(in: directory)
+        let reloaded = makeStore()
         let tombstone = try #require(try vocabularyEntries(in: reloaded, includingDeleted: true).first)
         #expect(tombstone.id == id)
         #expect(tombstone.isTombstone)
@@ -343,7 +312,7 @@ struct MumlaDataStoreTests {
     }
 
     @Test func batchVocabularyChangesReportOnlyWhatChangedAndQueueIt() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
+        let store = makeStore()
 
         #expect(try store.addVocabularyTerms(["Mumla", "lund", "LUND", "Skåne"]) == ["Mumla", "lund", "Skåne"])
         #expect(try store.addVocabularyTerms(["Mumla", "Lund"]) == ["Lund"])
@@ -356,7 +325,7 @@ struct MumlaDataStoreTests {
     }
 
     @Test func legacyVocabularyUnionDoesNotResurrectTombstones() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
+        let store = makeStore()
         store.importLegacyVocabulary(["Mac only\nShared", "iPhone only\nshared"])
 
         #expect(store.vocabularyTerms == ["Mac only", "Shared", "iPhone only"])
@@ -368,7 +337,7 @@ struct MumlaDataStoreTests {
     }
 
     @Test func replacingVocabularyRetainsUnchangedCreationOrder() throws {
-        let store = makeStore(in: try makeTemporaryDirectory())
+        let store = makeStore()
         store.addVocabularyTerm("first", now: Date(timeIntervalSince1970: 100))
         store.addVocabularyTerm("second", now: Date(timeIntervalSince1970: 200))
 
@@ -386,11 +355,13 @@ struct MumlaDataStoreTests {
             normalizedText: "mumla",
             createdAt: Date(timeIntervalSince1970: 100),
             modifiedAt: Date(timeIntervalSince1970: 200),
-            isDeleted: false,
+            isDeleted: true,
             systemFields: nil
         )
 
         let record = VocabularyCloudSchema.makeRecord(from: value)
+        #expect(record.encryptedValues["text"] as? String == value.text)
+        #expect(record.encryptedValues["normalizedText"] as? String == value.normalizedText)
         let decoded = try #require(VocabularyCloudSchema.value(from: record))
         #expect(decoded.id == value.id)
         #expect(decoded.text == value.text)
@@ -426,10 +397,9 @@ struct MumlaDataStoreTests {
     }
 
     @Test func importsLegacyJSONOnceAndKeepsFile() throws {
-        let directory = try makeTemporaryDirectory()
         try writeLegacyJSON(in: directory)
 
-        let store = makeStore(in: directory)
+        let store = makeStore()
         let imported = try entries(in: store)
         #expect(imported.map(\.id) == [legacyID])
         #expect(imported.first?.text == "legacy transcript")
@@ -439,18 +409,11 @@ struct MumlaDataStoreTests {
         #expect(FileManager.default.fileExists(atPath: legacyURL.path))
 
         // A second launch must not duplicate the imported entries.
-        let relaunched = makeStore(in: directory)
-        #expect(try entries(in: relaunched).count == 1)
+        let relaunched = makeStore()
+        #expect(try entries(in: relaunched).map(\.id) == [legacyID])
+
+        relaunched.clear()
+        #expect(try entries(in: makeStore()).isEmpty)
     }
 
-    @Test func importDoesNotResurrectClearedHistory() throws {
-        let directory = try makeTemporaryDirectory()
-        try writeLegacyJSON(in: directory)
-
-        let store = makeStore(in: directory)
-        store.clear()
-
-        let relaunched = makeStore(in: directory)
-        #expect(try entries(in: relaunched).isEmpty)
-    }
 }
