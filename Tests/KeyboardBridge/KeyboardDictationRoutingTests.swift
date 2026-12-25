@@ -48,16 +48,18 @@ struct KeyboardDictationRoutingTests {
         #expect(attempts.newestClaimed() == nil)
     }
 
-    @Test func aRequestedLaunchKeepsItsDocumentAndExpiresAfterTheClaimWindow() throws {
+    @Test(arguments: [-1.0, LaunchAttempts.claimWindow])
+    func aRequestedLaunchKeepsItsDocumentAndOnlyStartsWithinTheClaimWindow(age: TimeInterval) throws {
         let attempts = try Self.attempts()
         defer { try? FileManager.default.removeItem(at: attempts.root) }
         let document = UUID()
-        let requested = LaunchAttempt(id: UUID(), documentIdentifier: document, createdAt: Date())
+        let requested = LaunchAttempt(id: UUID(), documentIdentifier: document, createdAt: Date(timeIntervalSince1970: 1_000))
         try attempts.request(requested)
 
-        #expect(attempts.claim(requested.id)?.documentIdentifier == document)
-        #expect(attempts.newestClaimed(now: Date().addingTimeInterval(LaunchAttempts.claimWindow + 1)) == nil)
-        #expect(attempts.start(requested.id, now: Date().addingTimeInterval(LaunchAttempts.claimWindow + 1)) == nil)
+        #expect(attempts.claim(requested.id, now: requested.createdAt)?.documentIdentifier == document)
+        let now = requested.createdAt.addingTimeInterval(age)
+        #expect(attempts.newestClaimed(now: now) == nil)
+        #expect(attempts.start(requested.id, now: now) == nil)
     }
 
     private static func attempts() throws -> LaunchAttempts {
