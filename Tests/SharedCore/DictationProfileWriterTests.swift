@@ -2,19 +2,6 @@ import DictationLibrary
 import Foundation
 import Testing
 
-@MainActor
-private final class ManualSleeper {
-    private(set) var requested: [Duration] = []
-    private var sleepers: [CheckedContinuation<Void, any Error>] = []
-
-    func sleep(_ duration: Duration) async throws {
-        requested.append(duration)
-        try await withCheckedThrowingContinuation { sleepers.append($0) }
-    }
-
-    func advance() { sleepers.removeFirst().resume() }
-}
-
 private actor FakeProfileRemote: DictationProfileRemote {
     private(set) var stored: DictationProfile?
     private(set) var savedAccounts: [String] = []
@@ -32,6 +19,8 @@ private actor FakeProfileRemote: DictationProfileRemote {
     func failNextSaves(with errors: [any Error]) { failures = errors }
 
     func serveCachedProfile(_ profile: DictationProfile) { cached = profile }
+
+    func replaceProfile(_ profile: DictationProfile) { stored = profile }
 
     func holdSaves() { holdsSaves = true }
 
@@ -96,15 +85,15 @@ struct DictationProfileWriterTests {
     @Test func aFailedSaveRetriesTheSameLanguagesOnTheSchedule() async throws {
         let remote = FakeProfileRemote(stored: Self.profile(languages: ["sv"], archiveEnabled: true))
         await remote.failNextSaves(with: [URLError(.notConnectedToInternet), URLError(.timedOut)])
-        let sleeper = ManualSleeper()
+        let sleeper = ManualClock()
         let writer = DictationProfileWriter(remote: remote, sleep: { try await sleeper.sleep($0) }) { _ in }
         await writer.saveLanguages(["en"], account: try Self.account("synthetic-a")).value
         #expect(writer.languagesSave == .failed(["en"]))
         #expect(await remote.stored?.languages == ["sv"])
 
-        while sleeper.requested.count < 1 { await Task.yield() }
+        await sleeper.untilSleeping(1)
         sleeper.advance()
-        while sleeper.requested.count < 2 { await Task.yield() }
+        await sleeper.untilSleeping(2)
         #expect(writer.languagesSave == .failed(["en"]))
         sleeper.advance()
         while writer.languagesSave != nil { await Task.yield() }
@@ -113,7 +102,6 @@ struct DictationProfileWriterTests {
     }
 
     @Test func removingTheLastLanguageOfASharedProfileReachesAutomatic() async throws {
-        #expect(SpokenLanguagesOwner.profile(["sv"]).edit([]) == .profile([]))
         let remote = FakeProfileRemote(stored: Self.profile(languages: ["sv"], archiveEnabled: true))
         let writer = DictationProfileWriter(remote: remote) { _ in }
         await writer.saveLanguages([], account: try Self.account("synthetic-a")).value
@@ -188,10 +176,15 @@ struct DictationProfileWriterTests {
 
     @Test func aConflictIsRetriedOnceFromTheLatestProfile() async throws {
         let remote = FakeProfileRemote(stored: Self.profile(languages: ["sv"], archiveEnabled: true))
-        await remote.failNextSaves(with: [DictationProfileConflict()])
+        await remote.holdSaves()
         let writer = DictationProfileWriter(remote: remote) { _ in }
-        try await writer.submit(.archiveEnabled(false), account: try Self.account("synthetic-a"), creatingFrom: nil).value
-        #expect(await remote.stored?.archiveEnabled == false)
+        let save = writer.submit(.archiveEnabled(false), account: try Self.account("synthetic-a"), creatingFrom: nil)
+        await remote.waitUntilASaveIsHeld()
+        await remote.replaceProfile(Self.profile(languages: ["en"], archiveEnabled: true))
+        await remote.failNextSaves(with: [DictationProfileConflict()])
+        await remote.releaseSaves()
+        try await save.value
+        #expect(await remote.stored == Self.profile(languages: ["en"], archiveEnabled: false))
 
         await remote.failNextSaves(with: [DictationProfileConflict(), DictationProfileConflict()])
         await #expect(throws: DictationProfileConflict.self) {

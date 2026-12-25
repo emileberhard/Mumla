@@ -10,9 +10,8 @@ struct TranscriptionProviderContractTests {
         profile.preferredModel = TranscriptionProviderType.elevenLabsScribeV2.libraryModelID
         profile.cleanupEnabled = true
         let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: .clean))
-        #expect(plan.effectiveModel == TranscriptionProviderType.sharedProfileModel.libraryModelID)
+        #expect(plan.effectiveModel == "azure/MAI-Transcribe-2/progressive")
         #expect(!plan.cleanupEnabled)
-        #expect(plan.providerOptions == ["transcribeStyle": "clean"])
     }
 
     @Test(arguments: [TranscriptStyle.clean, .verbatim])
@@ -45,23 +44,14 @@ struct SpokenLanguagesOwnerTests {
         ))
     }
 
-    @Test func withoutASharedProfileTheLocalListOwnsLanguages() {
-        #expect(Self.owner(.absent) == .local)
-    }
-
-    @Test func signedOutWithConsentUnknownEditsTheLocalList() {
+    @Test func signedOutEditsTheLocalListOnlyBeforeConsent() {
         #expect(Self.owner(.unavailable, iCloudSignedOut: true) == .local)
+        #expect(Self.owner(.unavailable, consentKnown: true, iCloudSignedOut: true) == .unavailable(.signedOut))
     }
 
     @Test func aReadySharedProfileOwnsLanguagesIncludingAutomatic() {
         #expect(Self.owner(Self.ready(["sv", "en"]), consentKnown: true) == .profile(["sv", "en"]))
         #expect(Self.owner(Self.ready([])) == .profile([]))
-    }
-
-    @Test func anUnloadedProfileIsReadOnlyWithItsReason() {
-        #expect(Self.owner(.unverified, consentKnown: true) == .unavailable(.checking))
-        #expect(Self.owner(.unavailable, consentKnown: true) == .unavailable(.unreachable))
-        #expect(Self.owner(.unavailable, consentKnown: true, iCloudSignedOut: true) == .unavailable(.signedOut))
     }
 
     @Test func theLocalListKeepsOneLanguageWhileAProfileMayGoToAutomatic() {
@@ -71,20 +61,16 @@ struct SpokenLanguagesOwnerTests {
         #expect(SpokenLanguagesOwner.unavailable(.checking).edit(["sv"]) == .ignored)
     }
 
-    @Test func absentWithConsentKnownWaitsForTheCreatedProfile() {
-        #expect(Self.owner(.absent, consentKnown: true) == .unavailable(.checking))
-    }
-
-    @Test func consentBecomingKnownMovesDictationAndTheEditorTogether() {
-        for state: DictationProfileState in [.absent, .unverified, .unavailable] {
-            #expect(UnifiedDictationLibrary.dictationProfileSource(for: state, archivalConsentKnown: false) == .localSettings)
-            #expect(Self.owner(state) == .local)
-            #expect(UnifiedDictationLibrary.dictationProfileSource(for: state, archivalConsentKnown: true) == .unverifiedProfile)
-            guard case .unavailable = Self.owner(state, consentKnown: true) else {
-                Issue.record("Settings stays editable while dictation uses an unverified plan")
-                continue
-            }
-        }
+    @Test(arguments: [
+        (DictationProfileState.absent, SpokenLanguagesOwner.Unavailable.checking),
+        (.unverified, .checking),
+        (.unavailable, .unreachable),
+    ])
+    func consentBecomingKnownMovesDictationAndTheEditorTogether(state: DictationProfileState, reason: SpokenLanguagesOwner.Unavailable) {
+        #expect(UnifiedDictationLibrary.dictationProfileSource(for: state, archivalConsentKnown: false) == .localSettings)
+        #expect(Self.owner(state) == .local)
+        #expect(UnifiedDictationLibrary.dictationProfileSource(for: state, archivalConsentKnown: true) == .unverifiedProfile)
+        #expect(Self.owner(state, consentKnown: true) == .unavailable(reason))
     }
 }
 
@@ -94,7 +80,8 @@ struct PCM16WAVFileTests {
         let pcm = Data([0x00, 0x00, 0xff, 0x7f])
         let wav = try RealtimePCM16WAVFile.data(pcmData: pcm, sampleRate: 16_000)
 
-        #expect(wav.count == 44 + pcm.count)
+        try #require(wav.count == 44 + pcm.count)
+        #expect(wav.dropFirst(44) == pcm)
         #expect(String(data: wav[0..<4], encoding: .ascii) == "RIFF")
         #expect(String(data: wav[8..<12], encoding: .ascii) == "WAVE")
         #expect(String(data: wav[36..<40], encoding: .ascii) == "data")
@@ -103,10 +90,10 @@ struct PCM16WAVFileTests {
     }
 
     @Test func rejectsInvalidWAVInputs() {
-        #expect(throws: RealtimePCM16WAVFileWriterError.self) {
+        #expect(throws: RealtimePCM16WAVFileWriterError.invalidSampleRate) {
             _ = try RealtimePCM16WAVFile.data(pcmData: Data([0x00, 0x00]), sampleRate: 0)
         }
-        #expect(throws: RealtimePCM16WAVFileWriterError.self) {
+        #expect(throws: RealtimePCM16WAVFileWriterError.emptyAudio) {
             _ = try RealtimePCM16WAVFile.data(pcmData: Data(), sampleRate: 16_000)
         }
     }
