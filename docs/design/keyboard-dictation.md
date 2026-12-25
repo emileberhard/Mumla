@@ -130,11 +130,12 @@ Darwin event, on the retry schedule and from a background refresh task that
 reschedules itself. Library captures go through
 `DictationLibraryStore.adopt(folder:)` and are then resolved by ID, so a pass
 interrupted after the move resumes; local ones go through the audio archive.
-Entries without text are sent, uncertain ones at most three times in all;
-canceled ones keep their audio only; captures without audio are dropped, with
-their text saved if they have any. The keyboard recovers its own orphans: a
-capture from another launch whose beat is older than 15 seconds, or from
-another known boot.
+Entries without text get at most three possible sends in all. New entries
+start with an explicit zero. An older entry without a count or outcome may
+have been interrupted during a send, so it gets at most two more. Canceled
+entries keep their audio only. Captures without audio keep any text. The
+keyboard recovers its own orphans from another launch whose beat is older
+than 15 seconds or from another known boot.
 
 ## Delivery
 

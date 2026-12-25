@@ -355,9 +355,10 @@ struct UnfinishedDictationsTests {
         }
     }
 
-    @Test func anEntryFromTheEarlierFormatCountsItsUncertainSend() async throws {
+    @Test(arguments: [Leftover.sentWithoutAnswer, .killedAfterSealing])
+    func anEntryFromTheEarlierFormatCountsItsUncertainSend(_ leftover: Leftover) async throws {
         let bench = try await RecoveryBench(answers: [.drop])
-        let id = try await bench.leave(.sentWithoutAnswer, in: bench.keyboard)
+        let id = try await bench.leave(leftover, in: bench.keyboard)
         var stored = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: bench.keyboard.entryURL(id))) as? [String: Any])
         stored["uncertainDispatches"] = nil
         var lease = try #require(stored["lease"] as? [String: Any])
