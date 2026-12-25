@@ -46,7 +46,7 @@ final class KeyboardRuntime {
     private struct Requirements {
         let grants: KeyboardGrants
         let snapshot: KeyboardDictationSnapshot
-        let inbox: KeyboardInbox
+        let inbox: DictationInbox
     }
 
     private struct Chunk {
@@ -68,8 +68,8 @@ final class KeyboardRuntime {
         let id: UUID
         let generation: Int
         let documentIdentifier: UUID?
-        let inbox: KeyboardInbox
-        var record: KeyboardAttempt
+        let inbox: DictationInbox
+        var record: DictationEntry
         let writer: DictationCaptureWriter
         let dictation: GrantedDictation
         let format: AVAudioFormat
@@ -83,7 +83,7 @@ final class KeyboardRuntime {
         var monitors: [Task<Void, Never>] = []
         var beat: Task<Void, Never>?
 
-        init(id: UUID, generation: Int, documentIdentifier: UUID?, inbox: KeyboardInbox, record: KeyboardAttempt,
+        init(id: UUID, generation: Int, documentIdentifier: UUID?, inbox: DictationInbox, record: DictationEntry,
              writer: DictationCaptureWriter, dictation: GrantedDictation, format: AVAudioFormat) {
             self.id = id
             self.generation = generation
@@ -193,7 +193,7 @@ final class KeyboardRuntime {
         if let refusal, refusal.session == grants.session.token { throw .blocked(refusal.reason) }
         guard let snapshot = KeyboardSnapshotStore.shared?.load() else { throw .blocked(.noSnapshot) }
         guard snapshot.account == grants.session.account else { throw .blocked(.accountChanged) }
-        guard let inbox = KeyboardInbox.shared, (inbox.freeBytes() ?? 0) >= KeyboardInbox.capacityBytes else { throw .blocked(.storage) }
+        guard let inbox = DictationInbox.keyboard, (inbox.freeBytes() ?? 0) >= DictationInbox.capacityBytes else { throw .blocked(.storage) }
         return Requirements(grants: grants, snapshot: snapshot, inbox: inbox)
     }
 
@@ -202,11 +202,11 @@ final class KeyboardRuntime {
         let id = opening.id
         let snapshot = requirements.snapshot
         guard let format = OriginalAudio.pcm16Format(sampleRate: Int(opened.sampleRate)) else { throw PageMicrophone.Failure.pageUnavailable }
-        let record = KeyboardAttempt(id: id, startedAt: .now, archive: snapshot.archive, owner: snapshot.owner, state: .writing,
-                                     lease: CaptureLease(bootSession: BootSession.current, launch: launch, beat: ProcessInfo.processInfo.systemUptime))
+        let record = DictationEntry(id: id, startedAt: .now, archive: snapshot.archive, owner: snapshot.owner, state: .writing,
+                                    lease: .current(launch: launch))
         try requirements.inbox.save(record)
         let writer = try DictationCaptureWriter.detached(id: id, plan: snapshot.plan, source: snapshot.source, expectedAccount: snapshot.expectedAccount,
-                                                        folder: requirements.inbox.captureFolder(id), capacityBytes: KeyboardInbox.capacityBytes)
+                                                        folder: requirements.inbox.captureFolder(id), capacityBytes: DictationInbox.capacityBytes)
         try writer.configure(format: format)
         let dictation = GrantedDictation.live(id: id, request: snapshot.request, grants: requirements.grants,
                                               grant: GrantedDictation.requestGrant(from: requirements.grants), voice: voice) { [weak self] in
@@ -305,6 +305,7 @@ final class KeyboardRuntime {
         attempt.record.state = .ready
         attempt.record.durationMilliseconds = Int(duration / .milliseconds(1))
         attempt.record.disposition = outcome.disposition
+        attempt.record.uncertainDispatches = outcome.uncertainDispatches
         if let text = outcome.text, TranscriptSoundEvents.containsSpeech(text) {
             attempt.record.result = .init(text: text, unfilteredText: outcome.transcript?.unfilteredText, model: outcome.model)
         }
@@ -420,9 +421,9 @@ final class KeyboardRuntime {
     }
 
     private func recoverOrphans() {
-        guard let inbox = KeyboardInbox.shared else { return }
+        guard let inbox = DictationInbox.keyboard else { return }
         var recovered = false
-        for var attempt in inbox.attempts() where KeyboardInbox.isOrphaned(attempt, launch: launch) {
+        for var attempt in inbox.entries() where DictationInbox.isOrphaned(attempt, launch: launch) {
             attempt.state = .ready
             attempt.disposition = attempt.disposition ?? .uncertainDispatch
             try? inbox.save(attempt)

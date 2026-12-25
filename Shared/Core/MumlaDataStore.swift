@@ -937,7 +937,7 @@ final class MumlaDataStore {
         confirmedAccountID.map(AccountPartition.name(ownerID:))
     }
 
-    func importKeyboardCapture(id: UUID, folder: URL, archive: KeyboardCaptureArchive, createdAt: Date, durationMilliseconds: Int?) async throws {
+    func importKeyboardCapture(id: UUID, folder: URL, archive: DictationEntry.Archive, createdAt: Date, durationMilliseconds: Int?) async throws {
         if archive == .library { captureContexts[id] = container }
         guard !hasRecording(id) else { return }
         switch archive {

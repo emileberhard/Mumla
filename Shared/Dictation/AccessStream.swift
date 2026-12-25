@@ -42,6 +42,21 @@ nonisolated enum AccessStreamFailure: Error, Equatable, StructuredDiagnosticErro
     case refused(status: Int, dictationID: String? = nil)
     case invalidReply
 
+    static func isUndispatched(_ error: any Error) -> Bool {
+        switch error {
+        case RealtimeDictationError.streamFailed(let underlying), RealtimeDictationError.commitFailed(let underlying): isUndispatched(underlying)
+        case AccessStreamFailure.refused(let status, _): status == 401 || status == 503
+        default: false
+        }
+    }
+
+    static func isCancellation(_ error: any Error) -> Bool {
+        switch error {
+        case is CancellationError, RealtimeDictationError.connectionFailed(is CancellationError): true
+        default: false
+        }
+    }
+
     var diagnosticCode: Int? {
         guard case .refused(let status, _) = self else { return nil }
         return status
@@ -236,7 +251,7 @@ nonisolated final class AccessStream: Sendable {
 
 actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
     nonisolated let sampleRate = AccessGrant.sampleRate
-    nonisolated var finalizationTimeout: Duration { .seconds(60) }
+    nonisolated var finalizationTimeout: Duration { .seconds(15) }
 
     private let grant: Task<AccessGrant, any Error>
     private let languageHints: [String]

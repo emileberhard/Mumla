@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import SpeechKit
 
 nonisolated enum AccessWire {
     static let platformHeader = "Mumla-Platform"
@@ -25,6 +26,21 @@ nonisolated enum AccessFailure: Error, Equatable, Sendable {
     case allowanceExhausted
     case allowanceBusy
     case serviceUnavailable
+
+    init?(in error: any Error) {
+        switch error {
+        case let failure as AccessFailure: self = failure
+        case RealtimeDictationError.connectionFailed(let failure as AccessFailure): self = failure
+        default: return nil
+        }
+    }
+
+    var refusesDictation: Bool {
+        switch self {
+        case .allowanceExhausted, .iCloudUnavailable(.noAccount), .iCloudUnavailable(.restricted): true
+        case .iCloudUnavailable, .allowanceBusy, .serviceUnavailable: false
+        }
+    }
 }
 
 nonisolated struct AccessGrant: Sendable {

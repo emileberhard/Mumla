@@ -298,16 +298,6 @@ nonisolated struct DeliveryResult: Codable, Equatable, Sendable {
     }
 }
 
-nonisolated enum BootSession {
-    static let current: String? = {
-        var size = 0
-        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return nil }
-        var bytes = [CChar](repeating: 0, count: size)
-        guard sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 else { return nil }
-        return String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-    }()
-}
-
 nonisolated enum KeyboardAccessState: Equatable, Sendable {
     case checking
     case available

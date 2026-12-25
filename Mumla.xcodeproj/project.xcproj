@@ -464,7 +464,7 @@
       ]
     },
     {
-      "path": "ios/Shared/CaptureLease.swift",
+      "path": "Shared/Dictation/CaptureLease.swift",
       "target-membership": [
         "MumlaKeyboardTests/compile-sources"
       ]

@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "TEMP_EAFBD1FE-95B3-4B66-9361-36482DBD1207"
-               BuildableName = "MumlaMac.app"
+               BuildableName = "Mumla.app"
                BlueprintName = "MumlaMac"
                ReferencedContainer = "container:Mumla.xcodeproj">
             </BuildableReference>
@@ -46,7 +46,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "TEMP_EAFBD1FE-95B3-4B66-9361-36482DBD1207"
-            BuildableName = "MumlaMac.app"
+            BuildableName = "Mumla.app"
             BlueprintName = "MumlaMac"
             ReferencedContainer = "container:Mumla.xcodeproj">
          </BuildableReference>
@@ -63,7 +63,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "TEMP_EAFBD1FE-95B3-4B66-9361-36482DBD1207"
-            BuildableName = "MumlaMac.app"
+            BuildableName = "Mumla.app"
             BlueprintName = "MumlaMac"
             ReferencedContainer = "container:Mumla.xcodeproj">
          </BuildableReference>
