@@ -76,10 +76,6 @@ actor DictationLibraryReceiver {
         return lastPassChanged
     }
 
-    func receiveLocal() async throws {
-        try await request(.local).value
-    }
-
     private func markLocalChanges() { localChanges += 1 }
 
     private func request(_ pass: Pass) -> Task<Void, any Error> {

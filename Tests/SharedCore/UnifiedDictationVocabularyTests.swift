@@ -99,11 +99,13 @@ struct UnifiedDictationVocabularyTests {
         let fixture = try await Self.refreshedLibrary()
         defer { Self.remove(fixture) }
         let library = fixture.library
-        let account = try #require(library.accountSession)
-        let profile = try #require(library.profile)
+        try #require(library.profile?.archiveEnabled == true)
 
         fixture.dataStore.addVocabularyTerm("Synthetic Pending", now: Self.pendingAt)
-        try await library.updateProfile(.archiveEnabled(false), account: account, creatingFrom: profile)
+        library.setSharesDictations(false)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while library.profile?.archiveEnabled != false, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(library.profile?.archiveEnabled == false)
         let capture = try #require(try await library.capturePlan(context: .prose))
 
         #expect(library.profile?.dictionary == ["Synthetic Uploaded"])

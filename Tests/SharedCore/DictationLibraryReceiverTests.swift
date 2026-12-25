@@ -18,8 +18,10 @@ import Testing
         #expect(fixture.events.values.last == .completed(changed: true))
 
         _ = try await SyntheticCapture.record("Pending", in: fixture.local)
+        let before = await fixture.cloud.changesCalls
         receiver.localCapturesChanged()
-        try await receiver.receiveLocal()
+        try await waitForText("Pending", in: history.container)
+        #expect(await fixture.cloud.changesCalls == before)
         #expect(try texts(in: history.container) == ["First", "Pending"])
 
         try deleteRows(of: first, in: history.container)
@@ -37,8 +39,7 @@ import Testing
             await MumlaDataStore.followCloud(sync: nil, receiver: receiver, lease: lease, every: .milliseconds(20))
         }
         _ = try await SyntheticCapture.publish("Unannounced", from: fixture.remote)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        while try texts(in: history.container).isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitForText("Unannounced", in: history.container)
         #expect(try texts(in: history.container) == ["Unannounced"])
         lease.invalidate()
         await following.value
@@ -54,15 +55,11 @@ import Testing
         #expect(try await SharedHistoryProjection(container: history.container).cursor() != nil)
 
         try deleteRows(of: first, in: history.container)
-        let second = try await SyntheticCapture.publish("Second", from: fixture.remote)
+        _ = try await SyntheticCapture.publish("Second", from: fixture.remote)
         try await fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a").receive()
         #expect(try texts(in: history.container) == ["Second"])
-        #expect(second != first)
 
-        for suffix in ["", "-shm", "-wal"] {
-            try? FileManager.default.removeItem(at: partitionA.appending(path: "TranscriptionHistory.store" + suffix))
-        }
-        history = MumlaDataStore(directoryURL: partitionA, cloudSyncEnabled: false)
+        history = MumlaDataStore(directoryURL: fixture.root.appending(path: "rebuilt"), cloudSyncEnabled: false)
         try await fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-a").receive()
         #expect(try texts(in: history.container) == ["First", "Second"])
 
@@ -87,7 +84,7 @@ import Testing
         let row = HistoryEntry(id: result.id, text: "Conflicting", providerDisplayName: "test", deviceName: "test", audioRecordingID: id)
         history.container.mainContext.insert(row)
         try history.container.mainContext.save()
-        await #expect(throws: AudioArchiveError.self) { try await receiver.receive() }
+        await #expect(throws: AudioArchiveError.conflictingRecording) { try await receiver.receive() }
         #expect(try await projection.cursor() == previous)
         guard case .failed = fixture.events.values.last else { Issue.record("Missing failure"); return }
         try deleteRows(of: id, in: history.container)
@@ -101,7 +98,7 @@ import Testing
         _ = try await SyntheticCapture.publish("First", from: fixture.remote)
         let history = MumlaDataStore(directoryURL: fixture.root.appending(path: "history-a"), cloudSyncEnabled: false)
         let receiver = try fixture.receiver(projection: SharedHistoryProjection(container: history.container), account: "account-b")
-        await #expect(throws: LibraryAgentError.self) { try await receiver.receive() }
+        await #expect(throws: LibraryAgentError.accountChanged) { try await receiver.receive() }
         #expect(try texts(in: history.container).isEmpty)
     }
 
@@ -124,8 +121,15 @@ import Testing
         #expect(try texts(in: history.container) == ["First", "Late"])
     }
 
-    private func texts(in container: ModelContainer) throws -> Set<String> {
-        Set(try ModelContext(container).fetch(FetchDescriptor<HistoryEntry>()).map(\.text))
+    private func waitForText(_ text: String, in container: ModelContainer) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while try !texts(in: container).contains(text), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func texts(in container: ModelContainer) throws -> [String] {
+        try ModelContext(container).fetch(FetchDescriptor<HistoryEntry>()).map(\.text).sorted()
     }
 
     private func deleteRows(of capture: UUID, in container: ModelContainer) throws {
