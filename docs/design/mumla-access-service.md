@@ -305,9 +305,9 @@ it observed in the same run on SpeechKit's `DictationRetrySchedule` (10 s,
 30 s, 1, 5 and 10 minutes) through the Transcribe Again path, each attempt a new
 grant-backed request and one at a time per recording, skipping failures a retry
 cannot fix; nothing is persisted, so a failure from an earlier run keeps only
-the button. The service's own Azure leg is streamed
-HTTP over loopback through the router, without Cloudflare. Azure's streaming model was rejected: it is
-a preview without phrase lists or the clean style.
+the button. The service's own Azure leg is streamed HTTP over loopback through
+the router, without Cloudflare. Azure's streaming model was rejected: it is a
+preview without phrase lists or the clean style.
 
 #### Provider request limit
 
