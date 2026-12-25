@@ -230,6 +230,22 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: "Offline all along, quit, back online after the next launch",
+    async run(bench) {
+      const launch = await bench.record();
+      bench.network.cut();
+      launch.start();
+      await stopped(launch);
+      await Bun.sleep(1500);
+      await launch.quit();
+      const next = bench.recover();
+      await next.until(["ready"], 10);
+      await Bun.sleep(2000);
+      await bench.network.restore();
+      return outcome(next, retrySeconds);
+    },
+  },
+  {
     name: "Killed mid-speech, killed again while recovering",
     spokenUntilKill: spoken.length / 2,
     async run(bench) {
