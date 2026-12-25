@@ -388,10 +388,8 @@ private enum CaptureFixture {
 
     static func configure(_ coordinator: DictationCoordinator, for screen: CaptureScreen) throws {
         try showUntranscribedRecording(screen == .transcriptsUntranscribed, in: coordinator)
-        try coordinator.dataStore.wordSuggestions.replace(with: switch screen {
-        case .dictionarySuggestions, .dictionarySuggestionsLarge: CaptureContent.current.suggestions
-        default: []
-        })
+        let suggests = screen == .dictionarySuggestions || screen == .dictionarySuggestionsLarge
+        try coordinator.dataStore.wordSuggestions.replace(with: suggests ? CaptureContent.current.suggestions : [])
         coordinator.transcriptsPath = []
         coordinator.selectedTab = switch screen {
         case .dictionary, .dictionarySuggestions, .dictionarySuggestionsLarge: .dictionary
