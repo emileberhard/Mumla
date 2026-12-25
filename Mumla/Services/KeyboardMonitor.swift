@@ -1,8 +1,6 @@
 import Cocoa
-@preconcurrency import ApplicationServices
 import IOKit.hid
 import os
-import os.lock
 
 @MainActor
 final class KeyboardMonitor {
@@ -10,89 +8,85 @@ final class KeyboardMonitor {
     var onGlobeReleased: (() -> Void)?
     var onEscapePressed: (() -> Void)?
 
-    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Mumla", category: "KeyboardMonitor")
-
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
-    private var lastGlobePress: Date = .distantPast
-    private var globePressTime: Date?
-    private var isGlobeHeld = false
-    private var isToggleMode = false
-    private var holdRecordingStarted = false
-
-    // Track state for blocking - thread-safe access from CGEvent callback
-    private let fnStateLock = OSAllocatedUnfairLock(initialState: false)
-    private let holdRecordingLock = OSAllocatedUnfairLock(initialState: false)
-    private let shortcutModeLock = OSAllocatedUnfairLock(initialState: KeyboardShortcutMode.holdToTalk)
-    private var isMonitoringRecordingKeys = false
-
-    var shortcutMode: KeyboardShortcutMode {
-        get { shortcutModeLock.withLock { $0 } }
-        set {
-            shortcutModeLock.withLock { $0 = newValue }
-            resetShortcutState()
-        }
+    private enum Gesture {
+        case idle
+        case holding
+        case pinnedWhileHeld
+        case toggled
     }
 
+    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Mumla", category: "KeyboardMonitor")
+    private var eventTap: (port: CFMachPort, source: CFRunLoopSource)?
+    private var isMonitoringRecordingKeys = false
+    private var fnIsDown = false
+    private var lastGlobePress: Date = .distantPast
+    private var gesture: Gesture = .idle
+
+    var shortcutMode: KeyboardShortcutMode = .holdToTalk {
+        didSet { resetToggleMode() }
+    }
+
+    var inToggleMode: Bool { gesture == .pinnedWhileHeld || gesture == .toggled }
     var isRunning: Bool { eventTap != nil }
 
-    @discardableResult
-    func start() -> Bool {
-        logger.info("Starting keyboard monitor")
-        return installEventTap(includeRecordingKeys: isMonitoringRecordingKeys)
+    func resetToggleMode() {
+        gesture = .idle
     }
 
     func setRecordingKeyHandlingEnabled(_ isEnabled: Bool) {
         guard isMonitoringRecordingKeys != isEnabled else { return }
         isMonitoringRecordingKeys = isEnabled
 
-        guard eventTap != nil else { return }
-
-        removeEventTap()
-        if !installEventTap(includeRecordingKeys: isEnabled) {
+        guard let tap = eventTap else { return }
+        CGEvent.tapEnable(tap: tap.port, enable: false)
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), tap.source, .commonModes)
+        eventTap = nil
+        if !start() {
             logger.error("Failed to update keyboard monitor event mask")
             isMonitoringRecordingKeys = false
-            _ = installEventTap(includeRecordingKeys: false)
+            _ = start()
         }
     }
 
-    private func eventMask(includeRecordingKeys: Bool) -> CGEventMask {
-        var mask = 1 << CGEventType.flagsChanged.rawValue
-        if includeRecordingKeys {
+    private var eventMask: CGEventMask {
+        var mask: CGEventMask = 1 << CGEventType.flagsChanged.rawValue
+        if isMonitoringRecordingKeys {
             mask |= 1 << CGEventType.keyDown.rawValue
             mask |= 1 << CGEventType.keyUp.rawValue
         }
-        return CGEventMask(mask)
+        return mask
     }
 
-    @discardableResult
-    private func installEventTap(includeRecordingKeys: Bool) -> Bool {
-        let callback: CGEventTapCallBack = { _, type, event, refcon in
+    func start() -> Bool {
+        let callback: CGEventTapCallBack = { @Sendable _, type, event, refcon in
             guard let refcon else { return Unmanaged.passUnretained(event) }
             let monitor = Unmanaged<KeyboardMonitor>.fromOpaque(refcon).takeUnretainedValue()
-            return monitor.handleEvent(type: type, event: event)
+            let keyCode = type == .keyDown || type == .keyUp ? event.getIntegerValueField(.keyboardEventKeycode) : 0
+            let fnPressed = type == .flagsChanged && event.flags.contains(.maskSecondaryFn)
+            let blocked = MainActor.assumeIsolated {
+                monitor.shouldBlock(type: type, keyCode: keyCode, fnPressed: fnPressed)
+            }
+            return blocked ? nil : Unmanaged.passUnretained(event)
         }
 
-        eventTap = CGEvent.tapCreate(
+        guard let port = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: eventMask(includeRecordingKeys: includeRecordingKeys),
+            eventsOfInterest: eventMask,
             callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
-        )
-
-        guard let eventTap else {
+        ), let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else {
             let cgAllowed = CGPreflightListenEventAccess()
             let hidAccess = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
             logger.error("Failed to create event tap. InputMonitoring cg=\(cgAllowed, privacy: .public) hid=\(self.describe(hidAccess), privacy: .public)")
             return false
         }
 
-        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
-        CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
-        CGEvent.tapEnable(tap: eventTap, enable: true)
-        logger.info("Keyboard monitor started. recordingKeys=\(includeRecordingKeys, privacy: .public)")
+        eventTap = (port, source)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        logger.info("Keyboard monitor started. recordingKeys=\(self.isMonitoringRecordingKeys, privacy: .public)")
         return true
     }
 
@@ -109,53 +103,19 @@ final class KeyboardMonitor {
         }
     }
 
-    func stop() {
-        removeEventTap()
-    }
-
-    private func removeEventTap() {
-        if let eventTap {
-            CGEvent.tapEnable(tap: eventTap, enable: false)
-        }
-        if let runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
-        }
-        eventTap = nil
-        runLoopSource = nil
-    }
-
-    func resetToggleMode() {
-        resetShortcutState()
-    }
-
-    private func resetShortcutState() {
-        isToggleMode = false
-        isGlobeHeld = false
-        globePressTime = nil
-        holdRecordingStarted = false
-        holdRecordingLock.withLock { $0 = false }
-    }
-
-    var inToggleMode: Bool { isToggleMode }
-
     // MARK: - CGEvent Handling
 
-    private nonisolated func handleEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        // Re-enable tap if disabled
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+    private func shouldBlock(type: CGEventType, keyCode: Int64, fnPressed: Bool) -> Bool {
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            // Re-enable tap if disabled
             DispatchQueue.main.async { [weak self] in
-                if let eventTap = self?.eventTap {
-                    CGEvent.tapEnable(tap: eventTap, enable: true)
+                if let tap = self?.eventTap {
+                    CGEvent.tapEnable(tap: tap.port, enable: true)
                 }
             }
-            return Unmanaged.passUnretained(event)
-        }
-
-        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        let isGlobeKey = keyCode == 63 || keyCode == 179
-
-        // Block globe key keyDown/keyUp events
-        if type == .keyDown || type == .keyUp {
+            return false
+        case .keyDown, .keyUp:
             // Detect escape key (don't block, just notify)
             if type == .keyDown && keyCode == 53 {
                 DispatchQueue.main.async { [weak self] in
@@ -164,100 +124,64 @@ final class KeyboardMonitor {
             }
 
             // Space-to-pin: while in hold-recording, press space to switch to toggle mode immediately.
-            if type == .keyDown && keyCode == 49 && shortcutModeLock.withLock({ $0 }) == .holdToTalk {
-                let inHoldRecording = holdRecordingLock.withLock { $0 }
-                if inHoldRecording {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.isToggleMode = true
-                    }
-                    return nil  // Block space from going to app
+            if type == .keyDown && keyCode == 49 && (gesture == .holding || gesture == .pinnedWhileHeld) {
+                DispatchQueue.main.async { [weak self] in
+                    guard self?.gesture == .holding else { return }
+                    self?.gesture = .pinnedWhileHeld
                 }
+                return true
             }
 
-            return isGlobeKey ? nil : Unmanaged.passUnretained(event)
-        }
-
-        // Handle flagsChanged
-        let isFnPressed = event.flags.contains(.maskSecondaryFn)
-        let fnState = fnStateLock.withLock { lastFnState -> (changed: Bool, shouldBlock: Bool) in
-            let wasPressed = lastFnState
-            let changed = wasPressed != isFnPressed
-            lastFnState = isFnPressed
-            return (changed, isFnPressed || wasPressed)
-        }
-
-        if fnState.changed {
+            // Block globe key keyDown/keyUp events
+            return keyCode == 63 || keyCode == 179
+        case .flagsChanged:
+            guard fnIsDown != fnPressed else { return fnPressed }
+            fnIsDown = fnPressed
             DispatchQueue.main.async { [weak self] in
-                self?.handleFlagChange(isFnPressed: isFnPressed)
+                self?.handleFlagChange(isFnPressed: fnPressed)
             }
+            // Block Fn key events (both press and release)
+            return true
+        default:
+            return false
         }
-
-        // Block Fn key events (both press and release)
-        return fnState.shouldBlock ? nil : Unmanaged.passUnretained(event)
     }
 
     private func handleFlagChange(isFnPressed: Bool) {
         switch shortcutMode {
-        case .holdToTalk:
-            handleHoldToTalkFlagChange(isFnPressed: isFnPressed)
         case .toggleOnly:
-            handleToggleOnlyFlagChange(isFnPressed: isFnPressed)
-        }
-    }
-
-    private func handleHoldToTalkFlagChange(isFnPressed: Bool) {
-        if isFnPressed {
-            let now = Date()
-            let timeSinceLast = now.timeIntervalSince(lastGlobePress)
-
-            if isToggleMode {
+            guard isFnPressed else { return }
+            if inToggleMode {
+                gesture = .idle
                 onGlobeReleased?()
-                isToggleMode = false
-                holdRecordingStarted = false
-                holdRecordingLock.withLock { $0 = false }
-            } else if timeSinceLast < 0.3 {
-                isToggleMode = true
+            } else {
+                gesture = .toggled
                 onGlobePressed?()
+            }
+        case .holdToTalk where isFnPressed:
+            let now = Date()
+            let doubleTap = now.timeIntervalSince(lastGlobePress) < 0.3
+            lastGlobePress = now
+            if inToggleMode {
+                onGlobeReleased?()
+                gesture = .idle
             } else {
                 // Start recording immediately (no delay)
-                isGlobeHeld = true
-                globePressTime = Date()
-                holdRecordingStarted = true
-                holdRecordingLock.withLock { $0 = true }
+                gesture = doubleTap ? .toggled : .holding
                 onGlobePressed?()
             }
-            lastGlobePress = now
-        } else {
-            isGlobeHeld = false
-            let duration = globePressTime.map { Date().timeIntervalSince($0) } ?? 0
-
-            if holdRecordingStarted && duration < 0.5 && !isToggleMode {
+        case .holdToTalk:
+            switch gesture {
+            case .pinnedWhileHeld, .toggled:
+                gesture = .toggled
+            case .holding where Date().timeIntervalSince(lastGlobePress) < 0.5:
                 // Too short - cancel like Escape (only for hold mode, not toggle)
+                gesture = .idle
                 onEscapePressed?()
-            } else if !isToggleMode {
+            case .idle, .holding:
+                gesture = .idle
                 onGlobeReleased?()
             }
-
-            holdRecordingStarted = false
-            holdRecordingLock.withLock { $0 = false }
-        }
-    }
-
-    private func handleToggleOnlyFlagChange(isFnPressed: Bool) {
-        guard isFnPressed else { return }
-
-        if isToggleMode {
-            isToggleMode = false
-            holdRecordingStarted = false
-            holdRecordingLock.withLock { $0 = false }
-            onGlobeReleased?()
-        } else {
-            isToggleMode = true
-            isGlobeHeld = true
-            globePressTime = Date()
-            holdRecordingStarted = false
-            holdRecordingLock.withLock { $0 = false }
-            onGlobePressed?()
         }
     }
 }
