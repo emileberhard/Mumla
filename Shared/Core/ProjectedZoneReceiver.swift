@@ -25,6 +25,7 @@ nonisolated enum ProjectedZoneReceiver {
             configurationsByRecordZoneID: [HistoryCloudSchema.zoneID: configuration]
         )
         operation.fetchAllChanges = false
+        operation.qualityOfService = .userInitiated
         let page = Mutex(Page())
         operation.recordWasChangedBlock = { _, result in
             page.withLock { value in
