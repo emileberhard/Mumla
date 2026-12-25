@@ -441,7 +441,8 @@
     {
       "path": "ios/Shared/DictationBridge.swift",
       "target-membership": [
-        "MumlaKeyboardTests/compile-sources"
+        "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
       ]
     },
     {
@@ -466,7 +467,14 @@
     {
       "path": "ios/Shared/CaptureLease.swift",
       "target-membership": [
-        "MumlaKeyboardTests/compile-sources"
+        "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
+      "path": "ios/Shared/KeyboardInbox.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
       ]
     },
     {
@@ -496,6 +504,12 @@
     },
     {
       "path": "ios/MumlaiOS/Sources/Services/AudioRouteValidationPolicy.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
+      "path": "ios/MumlaiOS/Sources/Services/KeyboardCaptureAdoption.swift",
       "target-membership": [
         "MumlaSharedTests/compile-sources"
       ]

@@ -5,9 +5,10 @@ import SpeechKit
 @MainActor
 struct KeyboardCaptureAdoption {
     let dataStore: MumlaDataStore
+    var inbox = KeyboardInbox.shared
 
     func run() async -> [UUID] {
-        guard let inbox = KeyboardInbox.shared, let owner = dataStore.partitionOwner else { return [] }
+        guard let inbox, let owner = dataStore.partitionOwner else { return [] }
         var undispatched: [UUID] = []
         for attempt in inbox.attempts().sorted(by: { $0.startedAt < $1.startedAt })
         where attempt.owner == owner && KeyboardInbox.isAdoptable(attempt) {
