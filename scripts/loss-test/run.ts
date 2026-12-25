@@ -313,6 +313,7 @@ interface Result {
   waited: number | undefined;
   seconds: number;
   events: string[];
+  problems: string[];
 }
 
 function judge(
@@ -352,11 +353,13 @@ async function measure(
   const startedAt = Date.now();
   const bench = await Bench.open(binary, library);
   let verdict: ReturnType<typeof judge>;
+  let problems: string[] = [];
   try {
     verdict = judge(await scenario.run(bench), scenario);
   } catch (error) {
     verdict = { passed: false, finding: `bench error: ${error}` };
   } finally {
+    problems = await bench.problems();
     await bench.close();
   }
   return {
@@ -367,6 +370,7 @@ async function measure(
     waited: secondsToText(bench),
     seconds: (Date.now() - startedAt) / 1000,
     events: bench.events,
+    problems,
   };
 }
 
