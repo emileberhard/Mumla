@@ -77,11 +77,7 @@ final class FloatingWindowController {
         centerOnActiveScreen()
     }
 
-    func refreshMouseEventHandling() {
-        updateMouseEventHandling()
-    }
-
-    private func updateMouseEventHandling() {
+    func updateMouseEventHandling() {
         let mouseLocation = NSEvent.mouseLocation
         let windowFrame = window.frame
 
@@ -117,9 +113,6 @@ final class FloatingWindowController {
         centerOnActiveScreen()
         
         window.orderFront(nil)
-    }
-
-    func hideWindow() {
     }
 
     private func centerOnActiveScreen() {

@@ -1,76 +1,39 @@
 import Foundation
-import Observation
 import os
 
-// Thread-safe storage - explicitly nonisolated for cross-thread access
-private final class AtomicLevel: @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock(initialState: Float(0.0))
-
-    nonisolated func store(_ level: Float) {
-        lock.withLock { $0 = level }
+nonisolated enum AudioAnalyzer {
+    private struct Meter {
+        static let minimumPeak: Float = 0.015
+        var peakRMS = minimumPeak
+        var level: Float = 0
     }
 
-    nonisolated func load() -> Float {
-        lock.withLock { $0 }
+    private static let meter = OSAllocatedUnfairLock(initialState: Meter())
+
+    static var currentLevel: Float {
+        meter.withLock { $0.level }
     }
-}
 
-// Adaptive normalizer with fast attack, slow decay
-private final class AdaptiveNormalizer: @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock(initialState: Float(0.015))
-
-    nonisolated func normalize(_ rms: Float) -> Float {
-        lock.withLock { peakRMS in
+    static func pushExternalRMS(_ rms: Float) {
+        guard rms.isFinite else { return }
+        let rms = max(0, rms)
+        meter.withLock { state in
             // Fast attack, slow decay
-            if rms > peakRMS {
-                peakRMS = rms
+            if rms > state.peakRMS {
+                state.peakRMS = rms
             } else {
-                peakRMS *= 0.995  // Slow decay
+                state.peakRMS *= 0.995
             }
 
             // Clamp peak to reasonable range (higher floor = less sensitive)
-            peakRMS = max(0.015, min(0.5, peakRMS))
+            state.peakRMS = max(Meter.minimumPeak, min(0.5, state.peakRMS))
 
             // Normalize with soft compression and output scaling
-            let normalized = rms / peakRMS
-            return min(1.0, sqrt(normalized) * 0.7)
+            state.level = min(1.0, sqrt(rms / state.peakRMS) * 0.7)
         }
     }
 
-    nonisolated func reset() {
-        lock.withLock { $0 = 0.015 }
-    }
-}
-
-private nonisolated let sharedLevel = AtomicLevel()
-private nonisolated let sharedNormalizer = AdaptiveNormalizer()
-
-@MainActor
-@Observable
-final class AudioAnalyzer {
-    static let shared = AudioAnalyzer()
-
-    private init() {}
-
-    var currentLevel: Float {
-        sharedLevel.load()
-    }
-
-    nonisolated static func pushExternalRMS(_ rms: Float) {
-        guard rms.isFinite else { return }
-        let normalized = sharedNormalizer.normalize(max(0, rms))
-        sharedLevel.store(normalized)
-    }
-
-    nonisolated static func pushRecorderAveragePower(_ averagePower: Float) {
-        guard averagePower.isFinite else { return }
-        let clamped = max(-160, min(0, averagePower))
-        let rms = pow(10, clamped / 20)
-        pushExternalRMS(rms)
-    }
-
-    nonisolated static func resetLevel() {
-        sharedLevel.store(0)
-        sharedNormalizer.reset()
+    static func resetLevel() {
+        meter.withLock { $0 = Meter() }
     }
 }

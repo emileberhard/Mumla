@@ -221,7 +221,7 @@ struct GeneralSettingsTab: View {
             Section("Permissions") {
                 PermissionStatusRow(
                     title: "Dictation Shortcut",
-                    isGranted: coordinator.inputMonitoringPermissionState == .granted
+                    isGranted: coordinator.inputMonitoringPermissionGranted
                 ) {
                     await coordinator.guideInputMonitoringAccess()
                 }
