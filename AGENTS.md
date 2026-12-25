@@ -459,7 +459,7 @@ git tag -a x.y.z -F notes.txt
 git push origin x.y.z
 ```
 
-`.github/workflows/release.yml` (hosted runners, [Canonical build](docs/design/canonical-build.md))
+`.github/workflows/release.yml` ([Canonical build](docs/design/canonical-build.md))
 checks the tag, then starts both archives beside `admit`, which passes on green
 `ci.yml` for the commit; all publishing waits for it.
 The iOS lane writes the `testflight` environment's `MUMLA_CLOUDKIT_API_TOKEN`
