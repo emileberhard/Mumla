@@ -5,6 +5,7 @@ import SpeakerRecognition
 
 nonisolated enum AccessTranscriptionError: Error, Equatable {
     case recordingTooLong
+    case notEnoughAllowance
     case unsupportedAudio
 }
 

@@ -67,6 +67,7 @@ enum LossTest {
         ) { error in FileHandle.standardError.write(Data("persistence \(DiagnosticError(error).metadata)\n".utf8)) }
         let client = AccessClient(origin: options.origin, identity: iCloud, store: FileAccessSessionStore(file: options.data.appending(path: "session.json")))
         var microphone: FileMicrophone?
+        let desk = Desk()
         let coordinator = FlowCoordinator(
             access: MumlaAccess(client: client), dataStore: store,
             makeMicrophone: { audio in
@@ -75,6 +76,7 @@ enum LossTest {
                 microphone = made
                 return made
             },
+            pasteTarget: { desk.frontmost },
             deliver: { text, _ in report(Line(state: "text", text: text)) }
         )
 
@@ -118,6 +120,7 @@ enum LossTest {
                 coordinator.startRealtimeRecording()
                 dictating = true
             case "cancel": coordinator.cancel()
+            case "switch": desk.frontmost += 1
             default: break
             }
         }
@@ -131,6 +134,10 @@ enum LossTest {
         let history = (try? context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden }))) ?? []
         return (history.map(\.text), (try? context.fetchCount(FetchDescriptor<AudioRecording>())) ?? 0)
     }
+}
+
+private final class Desk {
+    var frontmost: pid_t = 1
 }
 
 private final class FileMicrophone: DictationMicrophone {
@@ -212,7 +219,7 @@ private nonisolated struct SyntheticICloud: AccessIdentity, LibraryCloud {
     func webAuthToken() async throws -> String { try reachable("synthetic-proof") }
 
     func accountIdentifier() async throws -> String? { try reachable(status == .available ? "synthetic-account" : nil) }
-    func profile() async throws -> DictationProfile? { try reachable(await DictationProfile(languages: ["en"], dictionary: [])) }
+    func profile() async throws -> DictationProfile? { try reachable(DictationProfile(languages: ["en"], dictionary: [])) }
     func saveProfile(_ profile: DictationProfile) async throws { try reachable(()) }
     func create(_ record: CKRecord) async throws { throw CKError(.networkUnavailable) }
     func missing(_ ids: [CKRecord.ID]) async throws -> Set<CKRecord.ID> { try reachable(Set(ids)) }

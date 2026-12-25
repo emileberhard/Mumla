@@ -172,3 +172,5 @@ final class MumlaAccess {
     }
     #endif
 }
+
+extension MumlaAccess: nonisolated DictationGrants {}

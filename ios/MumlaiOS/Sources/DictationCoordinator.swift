@@ -1250,7 +1250,7 @@ final class DictationCoordinator {
             DictationCoordinator.publishAppTerminated()
         }
 
-        let accountChanged = NotificationCenter.default.addObserver(forName: .mumlaAccountInvalidated, object: nil, queue: .main) { [weak self] _ in
+        let accountChanged = NotificationCenter.default.addObserver(forName: .mumlaAccountInvalidated, object: nil, queue: .main) { [audioCommands] _ in
             audioCommands.yield(.abandonDictation)
         }
         notificationObservers = [interruption, mediaReset, routeChange, willTerminate, accountChanged]

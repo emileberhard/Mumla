@@ -1,6 +1,7 @@
 import DictationLibrary
 import Foundation
 import Observation
+import SpeechKit
 
 @MainActor
 @Observable

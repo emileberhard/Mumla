@@ -4,8 +4,6 @@ import Network
 import Observation
 import SpeechKit
 
-extension MumlaAccess: nonisolated DictationGrants {}
-
 struct DictationInboxSource {
     let inbox: DictationInbox
     let name: String
@@ -270,7 +268,8 @@ final class UnfinishedDictations {
             }
             dictation.entry.state = .ready
             save(dictation.entry, in: app)
-            let settlement = await settle(&dictation.entry, in: app)
+            var entry = dictation.entry
+            let settlement = await settle(&entry, in: app)
             live[dictation.id] = nil
             busy.remove(dictation.id)
             if settlement != .done { retries.retryLater() }
