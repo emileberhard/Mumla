@@ -35,6 +35,7 @@ def main():
             destination.write_text((root / path).read_text() + f"\n{marker} = loaded\n")
         (probe / ".local").mkdir()
         (probe / ".local/GrantKit").symlink_to((root / ".local/GrantKit").resolve(strict=True))
+        (probe / "Packages").symlink_to(root / "Packages")
         for configuration, shared_file in configurations.items():
             result = subprocess.run(
                 [

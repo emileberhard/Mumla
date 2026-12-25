@@ -41,6 +41,7 @@ for the owner. Machine-specific values belong in ignored local files.
 | `Mumla.xcodeproj/project.xcproj` | The JSON Xcode project: targets, deployment versions, signing and entitlement wiring |
 | `Apple/Config/` | Shared build settings (`Mumla.xcconfig`), per-target Info.plists and the per-channel entitlement maps `entitlements-{ios,macos,developer-id}.json` |
 | `Mumla/*.entitlements`, `ios/*/*.entitlements` | Entitlement values; every containing-app build uses the same CloudKit container and KVS identifier, Debug pins CloudKit to Production, and the keyboard has no iCloud |
+| `Packages/Sentry` | The Sentry binary the apps link, pinned by URL and checksum |
 | `.local/GrantKit`, `scripts/prepare-packages`, `scripts/GrantKit.revision` | GrantKit, checked out by `just packages` at one revision; replace it with a symlink to your checkout for GrantKit work |
 | `Evaluations/RealtimeTranscription/` | Live-provider transcription evaluation corpus and tooling; its fixture manifest is canonical |
 | `scripts/sign-bundles`, `scripts/app-store-connect`, `.github/` | Release signing checks, App Store Connect automation, CI and release |
@@ -258,8 +259,7 @@ container `iCloud.emileberhard.WisprClone`.
 - The download URL is `https://mumla.esmadil.se/`. `distribution/mumla-mbag/`
   holds the page, published with `just publish-page`; it links to the newest
   GitHub release's `Mumla.dmg` and reads its version, size and digest from the
-  GitHub API. Never upload a DMG by hand. The iOS card links to the
-  Public Beta TestFlight link.
+  GitHub API. Never upload a DMG by hand.
 - The access session lives in the data-protection Keychain (`KeychainStore`,
   DP-only queries). macOS grants keychain access groups only from a
   provisioning profile (TN3137), so Debug signs with "Mumla Mac Development"
@@ -458,15 +458,16 @@ git tag -a x.y.z -F notes.txt
 git push origin x.y.z
 ```
 
-`.github/workflows/release.yml` (hosted runners, [Canonical build](docs/design/canonical-build.md))
-admits the tag after `ci.yml` passes on its commit and reserves build numbers.
+`.github/workflows/release.yml` ([Canonical build](docs/design/canonical-build.md))
+checks the tag, then starts both archives beside `admit`, which passes on green
+`ci.yml` for the commit; all publishing waits for it.
 The iOS lane writes the `testflight` environment's `MUMLA_CLOUDKIT_API_TOKEN`
 into `Local.xcconfig`, signs ad hoc with `Apple/Config/entitlements-ios.json`,
-cloud-signs the export and runs `scripts/sign-bundles check` and
-`scripts/check-access-configuration`. Upload, the `Public Beta` review and the
-App Store submission wait up to 30 minutes for the access service to report the
-tag's version and commit and for the notarized DMG, so a Mac failure ships no
-channel. The GitHub release rechecks the service and publishes `Mumla.dmg`.
+cloud-signs one export, checks it (`scripts/sign-bundles check`,
+`scripts/check-access-configuration`) and uploads that file. Every publishing
+step waits up to 30 minutes for the access service to report the tag's version
+and commit, and the upload also for the notarized DMG, so a Mac failure ships
+no channel.
 
 - Once the app has a release, the pipeline submits each version for App Review
   but never withdraws one already in review; the newer tag waits. The first

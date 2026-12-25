@@ -27,15 +27,12 @@
       }
     },
     {
-      "kind": "remote",
-      "repository": "https://github.com/getsentry/sentry-cocoa.git",
-      "version": {
-        "up-to-next-major-version": "9.8.0"
-      }
+      "kind": "local",
+      "path": ".local/GrantKit"
     },
     {
       "kind": "local",
-      "path": ".local/GrantKit"
+      "path": "Packages/Sentry"
     }
   ],
   "files": [

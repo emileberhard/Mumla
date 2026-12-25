@@ -7,7 +7,11 @@ project and delivery contracts; the access-service design owns inference policy.
 The committed JSON Xcode project replaces Tuist. Shared xcconfigs own compiler
 settings; target settings own their distinct identities and entitlements.
 Synchronized source folders discover target-owned files; shared subsets retain
-explicit membership. Package.resolved pins remote packages; GrantKit stays a
+explicit membership. Package.resolved pins remote packages. `Packages/Sentry`
+names the one Sentry xcframework the apps link by URL and checksum, because
+Sentry's own package downloads all seven of its variants, 900 MB, in every clean
+build; a bump copies the version and the `Sentry` target's checksum from
+sentry-cocoa's `Package.swift` at that tag. GrantKit stays a
 local package hydrated at one recorded revision using anonymous HTTPS on hosted
 runners. For GrantKit development the same path can be a symlink to a working
 checkout.
@@ -18,18 +22,33 @@ every target and configuration with `xcodebuild -showBuildSettings`, using
 non-secret markers in isolated copies of the configured xcconfigs. The probe
 reuses resolved packages and never reads local credential overrides.
 
+CI restores what pushes to main saved: each lane's package checkouts and Xcode
+compilation cache (`.github/compiler-cache.xcconfig`, applied through
+`XCODE_XCCONFIG_FILE`), and one simulator that has finished settling, which
+`capture app-store --keep-simulator` reuses because a new one spends most of a
+capture on its first boot and install. A cached module is keyed by its real
+inputs, so a miss only makes CI slower. Pull requests read these caches and never
+write them. The release restores none of them: everything it ships is compiled
+from the tag on a clean runner, and its screenshots use a new simulator.
+
 Push/PR CI compiles every shipping target and runs the existing macOS Swift
-Testing suites on hosted Xcode runners. Signed release jobs start only after
-admission checks an annotated, highest plain SemVer tag on main and passing CI
-on its exact commit. Hosted Xcode archives unsigned, attaches the intended
-entitlements, cloud-signs and verifies exports before uploading iOS. No lane
+Testing suites on hosted Xcode runners. The release's `tag` job first checks an
+annotated, highest plain SemVer tag on main. The build numbers and both archives
+then start beside `admit`, which passes only when CI is green on the exact
+commit. The Developer ID signing job needs `admit`, and the iOS upload
+waits for that job, so a red CI ships nothing. Hosted Xcode archives unsigned,
+attaches the intended entitlements, cloud-signs one export, verifies it and
+uploads exactly that file with `altool`. No lane
 uploads the sandboxed Mac App Store build, which cannot create event taps or
 synthetic paste; the Mac ships only through Developer ID. One job seeds the global build numbers; each upload lane selects its exact
 new or previously uploaded build, which downstream jobs reuse. TestFlight retains the explicit assignment of the iOS build to the external
 groups and its beta review.
-App Store preparation selects the exact reserved iOS build, captures the
-app's screenshot mode on a simulator, composes the slides (`just screenshots`)
-and, once the app has a release, submits it for App Review with manual release.
+After `admit`, the credential-free `screenshots` job captures the app's
+screenshot mode on a simulator and composes the slides (`just screenshots`)
+while the iOS build is made, uploaded and processed. Starting it at the tag would
+take a sixth hosted Mac while CI still runs; the account has five.
+App Store preparation selects the exact reserved iOS build, takes that job's
+slides and, once the app has a release, submits it for App Review with manual release.
 
 The unsandboxed Developer ID channel is the Mac's only distribution, because
 only it can create event taps and synthetic paste. Its hosted lane runs in
