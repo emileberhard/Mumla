@@ -196,8 +196,10 @@ jobs:
           app="$RUNNER_TEMP/check/Payload/MumlaiOS.app"
           scripts/sign-bundles check "$app" ios
           scripts/check-access-configuration "$app/Info.plist"
-          plutil -extract CFBundleShortVersionString raw "$app/Info.plist"
-          plutil -extract CFBundleVersion raw "$app/Info.plist"
+          for info in "$app/Info.plist" "$app"/PlugIns/*.appex/Info.plist; do
+            shipped="$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")"
+            [[ $shipped == "$VERSION $BUILD_NUMBER" ]] || { echo "::error::$info carries $shipped instead of $VERSION $BUILD_NUMBER."; exit 1; }
+          done
 
       - name: Wait for green CI and the Developer ID DMG
         if: steps.build.outputs.uploaded != 'true'
@@ -206,13 +208,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           until conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
-            --jq '[.jobs[] | {(.name): (.conclusion // "")}] | add // {}
-              | if (.["developer-id-archive"] // "" | . != "" and . != "success")
-                then .["developer-id-archive"] else .["developer-id"] // "" end') \
+            --jq '[.jobs[] | {(.name): .conclusion}] | add // {}
+              | [.admit, .["developer-id-archive"], .["developer-id"]]
+              | map(select(. != null and . != "success"))[0] // if all(. == "success") then "success" else "" end') \
             && [[ -n $conclusion ]]; do
             sleep 20
           done
-          [[ $conclusion == success ]] || { echo "::error::The Developer ID lane ended $conclusion, so nothing is uploaded."; exit 1; }
+          [[ $conclusion == success ]] || { echo "::error::CI or the Developer ID lane ended $conclusion, so nothing is uploaded."; exit 1; }
 
       - name: Wait for the ready access-service release
         if: steps.build.outputs.uploaded != 'true'
@@ -379,7 +381,7 @@ jobs:
           scripts/app-store-connect testflight IOS "$VERSION" "$IOS_BUILD" "$RUNNER_TEMP/notes.md"
 
   screenshots:
-    needs: tag
+    needs: admit
     runs-on: xcode-27
     timeout-minutes: 60
     steps:

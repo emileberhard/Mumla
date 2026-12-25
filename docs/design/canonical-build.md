@@ -20,9 +20,9 @@ reuses resolved packages and never reads local credential overrides.
 
 Push/PR CI compiles every shipping target and runs the existing macOS Swift
 Testing suites on hosted Xcode runners. The release's `tag` job first checks an
-annotated, highest plain SemVer tag on main. The build numbers, both archives and
-the screenshots then start beside `admit`, which passes only when CI is green on
-the exact commit. The Developer ID signing job needs `admit`, and the iOS upload
+annotated, highest plain SemVer tag on main. The build numbers and both archives
+then start beside `admit`, which passes only when CI is green on the exact
+commit. The Developer ID signing job needs `admit`, and the iOS upload
 waits for that job, so a red CI ships nothing. Hosted Xcode archives unsigned,
 attaches the intended entitlements, cloud-signs one export, verifies it and
 uploads exactly that file with `altool`. No lane
@@ -30,8 +30,10 @@ uploads the sandboxed Mac App Store build, which cannot create event taps or
 synthetic paste; the Mac ships only through Developer ID. One job seeds the global build numbers; each upload lane selects its exact
 new or previously uploaded build, which downstream jobs reuse. TestFlight retains the explicit assignment of the iOS build to the external
 groups and its beta review.
-The credential-free `screenshots` job captures the app's screenshot mode on a
-simulator beside the archives and composes the slides (`just screenshots`).
+After `admit`, the credential-free `screenshots` job captures the app's
+screenshot mode on a simulator and composes the slides (`just screenshots`)
+while the iOS build is made, uploaded and processed. Starting it at the tag would
+take a sixth hosted Mac while CI still runs; the account has five.
 App Store preparation selects the exact reserved iOS build, takes that job's
 slides and, once the app has a release, submits it for App Review with manual release.
 

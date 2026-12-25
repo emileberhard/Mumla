@@ -460,9 +460,8 @@ git push origin x.y.z
 ```
 
 `.github/workflows/release.yml` (hosted runners, [Canonical build](docs/design/canonical-build.md))
-checks the tag, then starts both archives and the screenshots beside `admit`,
-which passes once `ci.yml` is green on the commit; the access service, DMG
-signing and every upload wait for it.
+checks the tag, then starts both archives beside `admit`, which passes on green
+`ci.yml` for the commit; all publishing waits for it.
 The iOS lane writes the `testflight` environment's `MUMLA_CLOUDKIT_API_TOKEN`
 into `Local.xcconfig`, signs ad hoc with `Apple/Config/entitlements-ios.json`,
 cloud-signs one export, checks it (`scripts/sign-bundles check`,
