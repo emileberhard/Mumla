@@ -47,6 +47,7 @@ enum SpokenLanguagesEdit: Equatable {
 struct DictationLibraryBackend {
     let makeStore: @MainActor (_ rootDirectory: URL) throws -> DictationLibraryStore
     let makeArchive: @MainActor (_ rootDirectory: URL) throws -> DictationArchive
+    var syncsHistory = false
 
     static let iCloud = DictationLibraryBackend(
         makeStore: { try UnifiedDictationLibrary.makeStore(rootDirectory: $0, recent: UnifiedDictationLibrary.hostRecentSharing) },
@@ -55,7 +56,8 @@ struct DictationLibraryBackend {
                 directory: root.appendingPathComponent("UnifiedDictationArchive", isDirectory: true),
                 capacityBytes: 64 * 1_024 * 1_024 * 1_024, containerIdentifier: MumlaDataStore.cloudContainerIdentifier
             )
-        }
+        },
+        syncsHistory: true
     )
 }
 

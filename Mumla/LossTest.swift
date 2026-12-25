@@ -14,7 +14,6 @@ enum LossTest {
         let audio: URL?
         let library: Bool
         let pace: Double
-        let seconds: Double
         let killAt: String?
 
         init?(_ arguments: [String]) {
@@ -22,13 +21,12 @@ enum LossTest {
                 arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
             }
             guard let command = value("--loss-test"), let data = value("--data"), let origin = value("--origin").flatMap(URL.init(string:)),
-                  origin.host() == "127.0.0.1", let seconds = value("--seconds").flatMap(Double.init) else { return nil }
+                  origin.host() == "127.0.0.1" else { return nil }
             let audio = value("--audio").map { URL(fileURLWithPath: $0) }
             guard command == "record" && audio != nil || command == "recover" && audio == nil else { return nil }
             self.data = URL(fileURLWithPath: data, isDirectory: true)
             self.origin = origin
             self.audio = audio
-            self.seconds = seconds
             library = arguments.contains("--library")
             pace = value("--pace").flatMap(Double.init) ?? 1
             killAt = value("--kill-at")
@@ -86,25 +84,39 @@ enum LossTest {
         }
         report(Line(state: "ready"))
 
-        if options.audio != nil {
-            await Task.detached { _ = readLine() }.value
-            coordinator.startRealtimeRecording()
-            while coordinator.state == .recording {
-                if let microphone, microphone.progress > 0 { report(Line(state: "recording")) }
-                if let microphone, microphone.progress >= 0.5 { report(Line(state: "half")) }
-                if let microphone, microphone.progress >= 1 { coordinator.stopRecording() }
+        let (commands, input) = AsyncStream.makeStream(of: String.self)
+        Thread.detachNewThread {
+            while let line = readLine() { input.yield(line) }
+            input.finish()
+        }
+        let watch = Task {
+            while !Task.isCancelled {
+                if let microphone, coordinator.state == .recording {
+                    if microphone.progress > 0 { report(Line(state: "recording")) }
+                    if microphone.progress >= 0.5 { report(Line(state: "half")) }
+                    if microphone.progress >= 1 { coordinator.stopRecording() }
+                }
+                if let started = microphone, coordinator.state != .recording {
+                    report(Line(state: started.progress >= 1 ? "stopped" : "gaveUp"))
+                    microphone = nil
+                }
+                let (history, recordings) = contents(of: store)
+                if recordings > 0 { report(Line(state: "sealed")) }
+                if !history.isEmpty { report(Line(state: "recorded")) }
                 try? await Task.sleep(for: .milliseconds(5))
             }
-            report(Line(state: (microphone?.progress ?? 0) >= 1 ? "stopped" : "gaveUp"))
         }
-
-        let deadline = ContinuousClock.now + .seconds(options.seconds)
-        while ContinuousClock.now < deadline {
-            let (history, recordings) = contents(of: store)
-            if recordings > 0 { report(Line(state: "sealed")) }
-            if !history.isEmpty { report(Line(state: "recorded")) }
-            try? await Task.sleep(for: .milliseconds(5))
+        for await command in commands {
+            switch command {
+            case "start":
+                while coordinator.state == .recording || coordinator.state == .processing { try? await Task.sleep(for: .milliseconds(5)) }
+                reported.subtract(["recording", "half", "stopped", "gaveUp"])
+                coordinator.startRealtimeRecording()
+            case "cancel": coordinator.cancel()
+            default: break
+            }
         }
+        watch.cancel()
         let (history, recordings) = contents(of: store)
         report(Line(state: "history", history: history, recordings: recordings))
     }

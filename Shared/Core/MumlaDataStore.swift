@@ -195,6 +195,7 @@ final class MumlaDataStore {
     private let rootDirectory: URL
     private let offloadRootDirectory: URL
     private let accountPartitioningEnabled: Bool
+    private let syncsHistory: Bool
     private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "emileberhard.WisprClone",
         category: "CloudSync"
@@ -226,6 +227,7 @@ final class MumlaDataStore {
         #endif
         let directory = accountPartitioningEnabled ? AccountPartition.directory(root: root, ownerID: nil) : root
         self.onPersistenceError = onPersistenceError
+        syncsHistory = libraryBackend.syncsHistory
         let initialContainer = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
         let initialArchive = AudioArchive(
             directory: directory,
@@ -441,6 +443,7 @@ final class MumlaDataStore {
             }
             #endif
             receiver?.scheduleReceive()
+            guard syncsHistory else { return recoverUnindexedRecordings() }
             let sync = AppCloudSyncCoordinator(
                 container: container, directoryURL: directory, audioPersistence: audioPersistence,
                 accountLease: lease,
@@ -461,6 +464,10 @@ final class MumlaDataStore {
                 if lease.isActive { startArchivalMaintenance() }
             }
         }
+        recoverUnindexedRecordings()
+    }
+
+    private func recoverUnindexedRecordings() {
         let persistence = audioPersistence
         Task {
             do { try await persistence.recoverUnindexedRecordings() }
