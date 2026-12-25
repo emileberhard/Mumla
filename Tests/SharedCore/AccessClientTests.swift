@@ -166,6 +166,18 @@ struct AccessClientTests {
         #expect(service.requests.isEmpty)
     }
 
+    @Test func anOfflineLaunchCannotAssignDictationToTheLastAccount() async throws {
+        let service = StubAccessService()
+        let identity = FakeAccessIdentity(status: .couldNotDetermine)
+        let session = StoredAccessSession(token: "s0", expiresAt: .now + 86_400, account: "previous", subject: FakeAccessIdentity.subject)
+        let client = service.client(identity: identity, store: MemoryAccessSessionStore(session))
+
+        await #expect(throws: AccessFailure.iCloudUnavailable(.couldNotDetermine)) { try await client.allowance() }
+
+        #expect(await client.sessionOwner == nil)
+        #expect(service.requests.isEmpty)
+    }
+
     @Test func anAccountNotificationKeepsTheSessionUntilAnotherAccountIsConfirmed() async throws {
         let service = StubAccessService()
         service.reply("POST /v1/dictations", 201, StubAccessService.grant("g1", samples: 16_000))

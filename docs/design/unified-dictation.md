@@ -26,7 +26,8 @@ access; the narrow publisher API is an application boundary.
 
 Account changes invalidate leases and isolate cached state and pending writes.
 Mumla binds each attempt to its partition, plan or active access session
-at capture time. Unowned attempts stay in the local inbox for explicit
+at capture time. A stored access session can supply the owner only after
+verification in this launch. Unowned attempts stay in the local inbox for explicit
 reconciliation. A later sign-in cannot claim them. Older local history
 also stays separate until inspected and explicitly reconciled.
 
