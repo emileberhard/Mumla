@@ -149,6 +149,10 @@ suggested for your dictionary with the spellings they were heard as, sync
 through iCloud key-value storage. The suggestions key includes a hash of
 your account identifier to keep accounts separate.
 
+If Mumla cannot identify your account when you dictate, the recording stays
+on this device. Once signed in, you can select it by date in Transcripts to
+add it to your current iCloud account and resume transcription.
+
 Mumla never deletes recordings on its own. Deleting or clearing transcripts in
 Transcripts removes them from your devices and iCloud and keeps their recordings;
 transcripts another app saved to the shared library are only hidden, on the

@@ -38,7 +38,16 @@ final class LiveDictation {
 }
 
 @MainActor
+@Observable
 final class UnfinishedDictations {
+    struct OfflineDictation: Identifiable {
+        let id: UUID
+        let startedAt: Date
+        fileprivate let partition: UUID
+    }
+
+    private(set) var offlineDictations: [OfflineDictation] = []
+
     static let maximumUncertainDispatches = 3
     static let shortestDictation: Duration = .milliseconds(500)
     static let pauseBeforeLastSend: TimeInterval = 600
@@ -62,10 +71,10 @@ final class UnfinishedDictations {
     private let work = DictationLibraryWork(background: AppDictationBackgroundExecution(), onExpiration: {})
     private let passing = DictationLibraryWork(background: AppDictationBackgroundExecution(), onExpiration: {})
     private let sleep: @MainActor (Duration) async throws -> Void
-    private(set) lazy var retries = TranscriptionRetries(sleep: sleep) { [weak self] in await self?.pass() ?? false }
+    @ObservationIgnored private(set) lazy var retries = TranscriptionRetries(sleep: sleep) { [weak self] in await self?.pass() ?? false }
     private var busy: Set<UUID> = []
     private var reported: Set<UUID> = []
-    private var triggers: [Task<Void, Never>] = []
+    @ObservationIgnored private var triggers: [Task<Void, Never>] = []
 
     init(
         dataStore: MumlaDataStore, access: MumlaAccess, keyboard: DictationInbox? = nil, launch: UUID = UUID(),
@@ -98,7 +107,7 @@ final class UnfinishedDictations {
             Task { [weak self, dataStore] in
                 for await owner in Observations({ dataStore.partitionOwner }) {
                     guard let self else { return }
-                    if owner != nil { retries.retryNow() }
+                    if owner != nil { retries.retryNow() } else { offlineDictations = [] }
                 }
             },
             Task { [weak self, access] in
@@ -215,6 +224,18 @@ final class UnfinishedDictations {
         close(dictation)
     }
 
+    func recover(_ recording: OfflineDictation) throws {
+        guard recording.partition == dataStore.partitionID, let owner = dataStore.partitionOwner,
+              var entry = app.inbox.entry(recording.id), entry.owner == nil,
+              DictationInbox.isAdoptable(entry, launch: launch, after: app.abandonedAfter) else {
+            throw DictationLibraryError.accountChanged
+        }
+        entry.owner = owner
+        entry.archive = .local
+        try app.inbox.save(entry)
+        retries.retryNow()
+    }
+
     func transcribeAgain(_ id: UUID) async throws {
         defer { access.refreshInBackground() }
         if let source = sources.first(where: { $0.inbox.entry(id) != nil }), busy.insert(id).inserted {
@@ -282,12 +303,18 @@ final class UnfinishedDictations {
         let owner = dataStore.partitionOwner
         let waiting = sources.flatMap { source in source.inbox.entries().map { (source: source, entry: $0) } }
             .filter { $0.entry.lease.launch != launch || $0.entry.state == .ready }
+            .sorted { $0.entry.startedAt > $1.entry.startedAt }
+        offlineDictations = waiting.compactMap { source, entry in
+            guard owner != nil, source.inbox.root == app.inbox.root, entry.owner == nil,
+                  DictationInbox.isAdoptable(entry, launch: launch, after: source.abandonedAfter) else { return nil }
+            return OfflineDictation(id: entry.id, startedAt: entry.startedAt, partition: dataStore.partitionID)
+        }
         guard dataStore.canSettleDictations else {
             if !waiting.isEmpty { dataStore.refreshAccount() }
             return !waiting.isEmpty
         }
         var stillWaiting = false
-        for (source, found) in waiting.sorted(by: { $0.entry.startedAt > $1.entry.startedAt }) where found.owner == owner {
+        for (source, found) in waiting where found.owner == owner {
             guard busy.insert(found.id).inserted else { continue }
             defer { busy.remove(found.id) }
             guard var entry = source.inbox.entry(found.id) else { continue }

@@ -315,6 +315,30 @@ struct UnfinishedDictationsTests {
 
         #expect(bench.inbox.entry(id)?.result?.text == "Synthetic answer")
         #expect(bench.history.isEmpty)
+        let recording = try #require(bench.unfinished.offlineDictations.first)
+        await bench.cloud.setAccount("next-account")
+        await bench.store.library?.refresh()
+        #expect(throws: DictationLibraryError.accountChanged) { try bench.unfinished.recover(recording) }
+        #expect(bench.inbox.entry(id)?.owner == nil)
+    }
+
+    @Test func anOfflineRecordingCanBeRecoveredAfterSignIn() async throws {
+        let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false)
+        let id = try await bench.leave(.neverSent, in: bench.inbox)
+        await bench.cloud.setReachable(true)
+        await bench.store.library?.refresh()
+        try #require(bench.store.partitionOwner != nil)
+        await bench.unfinished.retries.retryAndWait()
+        #expect(bench.finishes == 0)
+        let recording = try #require(bench.unfinished.offlineDictations.first)
+        #expect(recording.id == id)
+
+        try bench.unfinished.recover(recording)
+
+        #expect(await bench.settled())
+        #expect(try bench.store.hasRecording(id))
+        #expect(bench.history == ["Synthetic text. "])
+        #expect(bench.finishes == 1)
     }
 
     @Test func anotherAccountsDictationStaysUntouched() async throws {

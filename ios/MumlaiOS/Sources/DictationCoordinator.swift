@@ -260,7 +260,7 @@ final class DictationCoordinator {
     private var finishingDictation: LiveDictation?
     private var recordingStopTask: Task<Void, Never>?
     private var accessPublishTask: Task<Void, Never>?
-    @ObservationIgnored private lazy var unfinished = UnfinishedDictations(
+    @ObservationIgnored private(set) lazy var unfinished = UnfinishedDictations(
         dataStore: dataStore, access: access, keyboard: CloudKitEnvironment.isIsolated ? nil : .keyboard,
         settings: { [unowned self] in DictationRequest(languages: dictationLanguages, vocabulary: customVocabulary, style: transcriptStyle) },
         voice: { [weak self] in await self?.onlyMyVoice() },
