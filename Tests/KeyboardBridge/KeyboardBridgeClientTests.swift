@@ -256,6 +256,55 @@ struct KeyboardBridgeClientTests {
         #expect(command.documentIdentifier == attempt.documentIdentifier)
     }
 
+    @Test func aMicrophoneFailureLastsUntilTheKeyboardAppearsAgain() {
+        let fixture = Fixture(sessionActive: false)
+        defer { fixture.cleanUp() }
+        let client = fixture.makeClient()
+        defer { client.deactivate() }
+        fixture.show(client)
+        #expect(client.canDictateNow)
+
+        client.microphoneFailed(attempt: LaunchAttempt(id: UUID(), documentIdentifier: nil, createdAt: .now))
+        client.preflight = nil
+        client.refresh()
+        #expect(client.route == .launch(.microphone))
+        #expect(!client.canDictateNow)
+
+        fixture.show(client)
+        #expect(client.route == .keyboard)
+        #expect(client.canDictateNow)
+    }
+
+    @Test(arguments: [(true, DictationRoute.app), (false, .launch(.microphone))])
+    func aLaunchForAFailedMicrophoneRecordsInTheAppEvenOnANewKeyboard(sessionActive: Bool, route: DictationRoute) {
+        let fixture = Fixture(sessionActive: sessionActive)
+        defer { fixture.cleanUp() }
+        let client = fixture.makeClient()
+        defer { client.deactivate() }
+        fixture.show(client)
+
+        #expect(client.resumeRoute(for: LaunchAttempt(id: UUID(), documentIdentifier: nil, createdAt: .now, launchReason: .microphone)) == route)
+    }
+
+    @Test func aRefusedAllowanceBlocksUntilTheAppReportsMinutesOrTheMonthEnds() throws {
+        let fixture = Fixture(sessionActive: false)
+        defer { fixture.cleanUp() }
+        let client = fixture.makeClient()
+        defer { client.deactivate() }
+        let refusedAt = try Date("2026-01-31T23:30:00-02:00", strategy: .iso8601)
+        let refused = KeyboardAccessState.spentThisMonth(now: refusedAt)
+        #expect(refused == .allowanceSpent(resetsAt: try Date("2026-03-01T00:00:00Z", strategy: .iso8601)))
+        #expect(refused.blocksDictation(now: refusedAt))
+        #expect(!refused.blocksDictation(now: try Date("2026-03-01T00:00:00Z", strategy: .iso8601)))
+
+        KeyboardAccessState.spentThisMonth().write(to: fixture.shared)
+        fixture.show(client)
+        #expect(!client.canDictateNow)
+        KeyboardAccessState.available.write(to: fixture.shared)
+        client.refresh()
+        #expect(client.canDictateNow)
+    }
+
     @Test(arguments: [(0.0, true), (60.0, false)])
     func aResultForAnotherFieldIsOfferedOnlyWhileFresh(age: TimeInterval, offered: Bool) {
         let fixture = Fixture()
@@ -324,10 +373,10 @@ struct KeyboardBridgeClientTests {
         let sharedSuite = "test.Mumla.shared.\(UUID().uuidString)"
         let shared: UserDefaults
 
-        init() {
+        init(sessionActive: Bool = true) {
             shared = UserDefaults(suiteName: sharedSuite)!
             DictationBridge.publishLiveness(foreground: false, defaults: shared)
-            shared.set(true, forKey: DictationBridge.DefaultsKey.sessionActive)
+            shared.set(sessionActive, forKey: DictationBridge.DefaultsKey.sessionActive)
             shared.set(DictationPhase.success.rawValue, forKey: DictationBridge.DefaultsKey.phase)
         }
 

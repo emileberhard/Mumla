@@ -4,6 +4,7 @@ nonisolated struct LaunchAttempt: Codable, Equatable, Sendable {
     let id: UUID
     let documentIdentifier: UUID?
     let createdAt: Date
+    var launchReason: DictationRoute.LaunchReason?
 }
 
 nonisolated struct LaunchAttempts: Sendable {

@@ -163,8 +163,8 @@ final class MumlaDataStore {
     private var sharedHistoryProjection: SharedHistoryProjection
     private var libraryReceiver: DictationLibraryReceiver?
     private var recentFeed: RecentDictationFeed?
-    private var sharedProjectionWrites: [UUID: Task<Void, Never>] = [:]
     let activity = LibraryActivity()
+    let wordSuggestions: WordSuggestions
     private var cloudSync: AppCloudSyncCoordinator?
     private(set) var partitionID = UUID()
     private(set) var confirmedAccountID: String?
@@ -173,14 +173,6 @@ final class MumlaDataStore {
     private(set) var library: UnifiedDictationLibrary?
     private(set) var voiceProfiles: VoiceProfileStore?
     private(set) var voiceProfileFile: URL?
-    private var captureContexts: [UUID: ModelContainer] = [:]
-    private struct CaptureDestination {
-        let recordingID: UUID?
-        let container: ModelContainer
-        let persistence: AudioRecordingPersistence
-        let sync: AppCloudSyncCoordinator?
-    }
-    private var originalDestinations: [URL: CaptureDestination] = [:]
     private var legacyImportStore: MumlaDataStore?
     private var archiveMaintenanceTask: Task<Void, Never>?
     private var exportTask: Task<URL, any Error>?
@@ -195,6 +187,7 @@ final class MumlaDataStore {
     private let rootDirectory: URL
     private let offloadRootDirectory: URL
     private let accountPartitioningEnabled: Bool
+    private let syncsHistory: Bool
     private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "emileberhard.WisprClone",
         category: "CloudSync"
@@ -211,6 +204,7 @@ final class MumlaDataStore {
     init(
         directoryURL: URL? = nil,
         cloudSyncEnabled: Bool = true,
+        libraryBackend: DictationLibraryBackend = .iCloud,
         onPersistenceError: (@MainActor @Sendable (Error) -> Void)? = nil
     ) {
         let root = directoryURL ?? Self.defaultDirectoryURL()
@@ -225,6 +219,8 @@ final class MumlaDataStore {
         #endif
         let directory = accountPartitioningEnabled ? AccountPartition.directory(root: root, ownerID: nil) : root
         self.onPersistenceError = onPersistenceError
+        syncsHistory = libraryBackend.syncsHistory
+        self.wordSuggestions = WordSuggestions(preferences: cloudSyncEnabled ? CloudPreferenceStore() : nil)
         let initialContainer = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
         let initialArchive = AudioArchive(
             directory: directory,
@@ -238,7 +234,7 @@ final class MumlaDataStore {
         initialContainer.mainContext.autosaveEnabled = false
         if accountPartitioningEnabled {
             do {
-                library = UnifiedDictationLibrary(store: try UnifiedDictationLibrary.makeStore(rootDirectory: root, recent: UnifiedDictationLibrary.hostRecentSharing),
+                library = UnifiedDictationLibrary(store: try libraryBackend.makeStore(root), makeArchive: libraryBackend.makeArchive,
                     rootDirectory: root, background: AppDictationBackgroundExecution(),
                     languages: { DictationLanguages.stored(in: CloudPreferenceStore()) },
                     vocabulary: { [weak self] in self?.vocabularyTerms ?? [] },
@@ -262,7 +258,7 @@ final class MumlaDataStore {
 
     private func executeAgentRequest(_ request: LibraryAgentRequest) async throws -> Data {
         await accountTask?.value
-        guard container.configurations.allSatisfy({ !$0.isStoredInMemoryOnly }) else { throw LibraryAgentError.unavailable }
+        guard hasPersistentHistory else { throw LibraryAgentError.unavailable }
         guard let library, let session = library.accountSession else { throw LibraryAgentError.unavailable }
         try library.store.validateAccountSession(session)
         guard let lease = accountLease, lease.isActive, lease.ownerID == session.accountIdentifier,
@@ -271,6 +267,7 @@ final class MumlaDataStore {
         if let expected = request.accountHash, hash != expected { throw LibraryAgentError.accountChanged }
         try await sync.catchUpForArchive()
         try await receiveLibrary()
+        try Task.checkCancellation()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -301,6 +298,15 @@ final class MumlaDataStore {
             output["changed"] = changed
             output["termCount"] = try activeVocabularyEntries().count
             output["pendingDictionaryChanges"] = try context.fetchCount(FetchDescriptor<VocabularySyncChange>())
+        case "dictionary-suggest":
+            guard let suggestions = request.suggestions else { throw LibraryAgentError.invalidRequest }
+            let outcome = try suggestWords(suggestions)
+            output["kept"] = outcome.kept
+            output["known"] = outcome.known
+            output["refused"] = outcome.refused
+        case "dictionary-suggestions":
+            output["pending"] = try JSONSerialization.jsonObject(with: encoder.encode(pendingWordSuggestions()))
+            output["refused"] = try refusedVocabularyTerms()
         case "list", "search":
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let catalog = try await library.fullCatalog()
@@ -402,6 +408,7 @@ final class MumlaDataStore {
             NotificationCenter.default.post(name: .mumlaAccountInvalidated, object: nil)
         }
         confirmedAccountID = ownerID
+        wordSuggestions.owner = partitionOwner
         cloudDeletionNeedsDecision = false
         cloudSync = nil
         let directory = AccountPartition.directory(root: rootDirectory, ownerID: ownerID)
@@ -415,8 +422,6 @@ final class MumlaDataStore {
             offloadDirectory: AccountPartition.directory(root: offloadRootDirectory, ownerID: ownerID)
         )
         audioPersistence = AudioRecordingPersistence(container: container, archive: audioArchive)
-        for task in sharedProjectionWrites.values { task.cancel() }
-        sharedProjectionWrites = [:]
         sharedHistoryProjection = SharedHistoryProjection(container: container)
         partitionID = UUID()
         accountLease = ownerID.map(AccountPartitionLease.init)
@@ -440,6 +445,7 @@ final class MumlaDataStore {
             }
             #endif
             receiver?.scheduleReceive()
+            guard syncsHistory else { return recoverUnindexedRecordings() }
             let sync = AppCloudSyncCoordinator(
                 container: container, directoryURL: directory, audioPersistence: audioPersistence,
                 accountLease: lease,
@@ -458,8 +464,15 @@ final class MumlaDataStore {
             Task {
                 await sync.start()
                 if lease.isActive { startArchivalMaintenance() }
+                #if os(macOS)
+                await Self.followCloud(sync: sync, receiver: receiver, lease: lease, every: Self.cloudCheckInterval)
+                #endif
             }
         }
+        recoverUnindexedRecordings()
+    }
+
+    private func recoverUnindexedRecordings() {
         let persistence = audioPersistence
         Task {
             do { try await persistence.recoverUnindexedRecordings() }
@@ -656,30 +669,31 @@ final class MumlaDataStore {
         ]
     }
 
-    func makeOriginalAudioWriter(context: DictationContext) async throws -> OriginalAudioWriter {
-        let partition = partitionID
-        let target = container
-        let persistence = audioPersistence
-        let sync = cloudSync
-        let prepared = try await library?.prepareCapture(context: context)
-        let destination = CaptureDestination(recordingID: prepared?.id, container: target, persistence: persistence, sync: sync)
-        let writer = try OriginalAudioWriter(dictation: prepared)
-        guard partitionID == partition else {
-            writer.discard()
-            throw CancellationError()
-        }
-        originalDestinations[writer.url] = destination
-        if let prepared { captureContexts[prepared.id] = destination.container }
-        return writer
+    var unfinishedDictations: DictationInbox {
+        DictationInbox(root: rootDirectory.appending(path: "DictationInbox", directoryHint: .isDirectory))
     }
 
-    func retranscribe(_ id: UUID, using transcriber: AccessTranscriber) async throws {
-        guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
-        try await receiveLibrary()
-        let retranscribed = try await library.retranscribe(id, using: transcriber)
-        guard !retranscribed.result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AudioArchiveError.noSpeech }
-        try await sharedHistoryProjection.insertLocal(SharedDictation.result(retranscribed.result), source: retranscribed.source,
-                                                      unfilteredText: retranscribed.unfilteredText, lease: lease)
+    private var hasPersistentHistory: Bool { container.configurations.allSatisfy { !$0.isStoredInMemoryOnly } }
+    var canSettleDictations: Bool { hasPersistentHistory && (!accountPartitioningEnabled || partitionOwner != nil) }
+
+    func retranscribe(_ id: UUID, request: DictationRequest, transcribe: @MainActor (URL, DictationRequest) async throws -> DictationEntry.Result) async throws {
+        let partition = partitionID
+        do {
+            guard try recordingInfo(for: id).source.hasPrefix("unified/") else {
+                let transcript = try await transcribe(audioFile(for: id), request)
+                guard partitionID == partition else { throw DictationLibraryError.accountChanged }
+                record(text: transcript.text, audioRecordingID: id, unfilteredText: transcript.unfilteredText)
+                return
+            }
+            guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
+            if try await !library.hasOriginal(id) { try await receiveLibrary() }
+            let retranscribed = try await library.retranscribe(id, transcribe: transcribe)
+            try await sharedHistoryProjection.insertLocal(SharedDictation.result(retranscribed.result), source: retranscribed.source,
+                                                          unfilteredText: retranscribed.unfilteredText, lease: lease)
+        } catch AudioArchiveError.noSpeech {
+            if partitionID == partition { hideRecording(id) }
+            throw AudioArchiveError.noSpeech
+        }
     }
 
     @discardableResult
@@ -691,33 +705,6 @@ final class MumlaDataStore {
     ) -> UUID? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if let audioRecordingID, let result = library?.historyResult(for: audioRecordingID, text: text),
-           captureContexts[audioRecordingID] === container, let lease = accountLease, lease.isActive {
-            let projection = sharedHistoryProjection
-            if sharedProjectionWrites[result.id] == nil {
-                sharedProjectionWrites[result.id] = Task {
-                    defer { sharedProjectionWrites.removeValue(forKey: result.id) }
-                    do { try await projection.insertLocal(SharedDictation.result(result), source: Self.deviceName, unfilteredText: unfilteredText, lease: lease) }
-                    catch { onPersistenceError?(error) }
-                }
-            }
-            return result.id
-        }
-        if let audioRecordingID, let captureContainer = captureContexts[audioRecordingID] {
-            let entry = HistoryEntry(text: text, createdAt: createdAt, providerDisplayName: TranscriptionProviderType.dictationDisplayName,
-                                     deviceName: Self.deviceName, audioRecordingID: audioRecordingID)
-            entry.unfilteredText = unfilteredText
-            let destination = captureContainer.mainContext
-            do {
-                destination.insert(entry)
-                if try !Self.isUnifiedRecording(audioRecordingID, in: destination) {
-                    destination.insert(HistorySyncChange(entryID: entry.id, kind: .save))
-                }
-                try destination.save()
-                if let sync = cloudSync { Task { await sync.uploadPendingChanges() } }
-                return entry.id
-            } catch { destination.rollback(); onPersistenceError?(error); return nil }
-        }
         let entry = HistoryEntry(
             text: text,
             createdAt: createdAt,
@@ -755,48 +742,6 @@ final class MumlaDataStore {
         guard try destination.fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == existingID })).isEmpty else { return }
         destination.insert(try AudioRecording(info: info))
         try destination.save()
-    }
-
-    func saveOriginalAudio(
-        _ original: Result<URL, any Error>,
-        source: String,
-        durationMilliseconds: Int?
-    ) async throws -> UUID {
-        let url: URL
-        do { url = try original.get() } catch {
-            onPersistenceError?(error)
-            throw error
-        }
-        let providerRawValue = TranscriptionProviderType.dictation.rawValue
-        let destination = originalDestinations.removeValue(forKey: url)
-        if let library, let id = library.captureID(for: url), let target = captureContexts[id] {
-            let bytes: Data
-            do { bytes = try Data(contentsOf: url, options: .mappedIfSafe) }
-            catch where !FileManager.default.fileExists(atPath: url.path) {
-                bytes = try Data(contentsOf: try await library.original(for: id), options: .mappedIfSafe)
-            }
-            try insertLibraryRecording(id: id, original: bytes, createdAt: .now, source: source,
-                                       durationMilliseconds: durationMilliseconds, into: target.mainContext)
-            return id
-        }
-        let id: UUID
-        if let destination {
-            id = try await destination.persistence.save(
-                .file(url), id: destination.recordingID ?? UUID(), createdAt: .now,
-                providerRawValue: providerRawValue, providerDisplayName: TranscriptionProviderType.dictationDisplayName,
-                deviceName: Self.deviceName, source: source,
-                durationMilliseconds: durationMilliseconds, fileType: .caf
-            )
-            captureContexts[id] = destination.container
-            if let sync = destination.sync { Task { await sync.uploadPendingChanges() } }
-        } else {
-            id = try await saveAudio(
-                .file(url), providerRawValue: providerRawValue, providerDisplayName: TranscriptionProviderType.dictationDisplayName,
-                source: source, durationMilliseconds: durationMilliseconds, fileType: .caf
-            )
-        }
-        try? FileManager.default.removeItem(at: url)
-        return id
     }
 
     func saveAudio(
@@ -846,11 +791,6 @@ final class MumlaDataStore {
         async let legacy = audioPersistence.localOriginals()
         let unified = try await library?.localOriginals() ?? []
         return try await legacy + unified
-    }
-
-    func providerWAV(for id: UUID) async throws -> Data {
-        let info = try recordingInfo(for: id)
-        return try await OriginalAudio.providerWAV(from: audioFile(for: id), fileType: info.fileType)
     }
 
     func recordingInfo(for id: UUID) throws -> AudioRecordingInfo {
@@ -936,37 +876,49 @@ final class MumlaDataStore {
         confirmedAccountID.map(AccountPartition.name(ownerID:))
     }
 
-    func importKeyboardCapture(id: UUID, folder: URL, archive: KeyboardCaptureArchive, createdAt: Date, durationMilliseconds: Int?) async throws {
-        if archive == .library { captureContexts[id] = container }
-        guard !hasRecording(id) else { return }
-        switch archive {
+    func importCapture(_ entry: DictationEntry, folder: URL, source: String) async throws {
+        guard entry.owner == partitionOwner else { throw DictationLibraryError.accountChanged }
+        guard try !hasRecording(entry.id) else { return }
+        let partition = partitionID
+        switch entry.archive {
         case .library:
             guard let library else { throw DictationLibraryError.accountUnavailable }
-            let original = try await library.adoptKeyboardCapture(id: id, folder: folder)
-            try insertLibraryRecording(id: id, original: try Data(contentsOf: original, options: .mappedIfSafe), createdAt: createdAt,
-                                       source: "keyboard", durationMilliseconds: durationMilliseconds, into: context)
+            let original = try await library.adoptCapture(id: entry.id, folder: folder)
+            guard partitionID == partition else { throw DictationLibraryError.accountChanged }
+            try insertLibraryRecording(id: entry.id, original: try Data(contentsOf: original, options: .mappedIfSafe), createdAt: entry.startedAt,
+                                       source: source, durationMilliseconds: entry.durationMilliseconds, into: context)
         case .local:
-            _ = try await saveAudio(.file(try DictationCaptureWriter.sealedOriginal(in: folder)), id: id, createdAt: createdAt,
+            _ = try await saveAudio(.file(folder.appending(path: "original.caf")), id: entry.id, createdAt: entry.startedAt,
                                     providerRawValue: TranscriptionProviderType.dictation.rawValue,
-                                    providerDisplayName: TranscriptionProviderType.dictationDisplayName, source: "keyboard",
-                                    durationMilliseconds: durationMilliseconds, fileType: .caf)
-            try? FileManager.default.removeItem(at: folder)
+                                    providerDisplayName: TranscriptionProviderType.dictationDisplayName, source: source,
+                                    durationMilliseconds: entry.durationMilliseconds, fileType: .caf)
+            guard partitionID == partition else { throw DictationLibraryError.accountChanged }
         }
     }
 
-    func hasRecording(_ id: UUID) -> Bool {
-        (try? Self.recording(id, in: context)) != nil
+    func recordTranscript(_ transcript: DictationEntry.Result, for entry: DictationEntry) async throws {
+        guard try needsTranscript(entry.id) else { return }
+        guard entry.archive == .library else {
+            guard record(text: transcript.text, audioRecordingID: entry.id, unfilteredText: transcript.unfilteredText, createdAt: entry.startedAt) != nil else {
+                throw AudioArchiveError.transcriptNotSaved
+            }
+            return
+        }
+        guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
+        let result = try await library.recordTranscript(transcript.text, captureID: entry.id, model: transcript.model)
+        try await sharedHistoryProjection.insertLocal(SharedDictation.result(result), source: Self.deviceName,
+                                                      unfilteredText: transcript.unfilteredText, lease: lease)
     }
 
-    func needsTranscript(_ id: UUID) -> Bool {
+    func hasRecording(_ id: UUID) throws -> Bool {
+        try Self.recording(id, in: context) != nil
+    }
+
+    func needsTranscript(_ id: UUID) throws -> Bool {
+        guard let recording = try Self.recording(id, in: context) else { throw AudioArchiveError.invalidRecording }
+        guard !recording.isHidden else { return false }
         let recordingID: UUID? = id
-        do {
-            guard let recording = try Self.recording(id, in: context), !recording.isHidden else { return false }
-            return try context.fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.audioRecordingID == recordingID })) == 0
-        } catch {
-            onPersistenceError?(error)
-            return false
-        }
+        return try context.fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.audioRecordingID == recordingID })) == 0
     }
 
     func hideRecording(_ id: UUID) {
@@ -1094,6 +1046,19 @@ final class MumlaDataStore {
             entry.isTombstone = true
             entry.modifiedAt = now
             return true
+        }
+    }
+
+    func refuseVocabularyTerm(_ rawText: String, now: Date = .now) {
+        do {
+            let refused = try changeVocabulary([rawText]) { term, entry in
+                guard entry == nil else { return false }
+                context.insert(VocabularyEntry(id: term.id, text: term.text, normalizedText: term.normalizedText, createdAt: now, modifiedAt: now, isTombstone: true))
+                return true
+            }
+            if !refused.isEmpty { try saveAndSync() }
+        } catch {
+            onPersistenceError?(error)
         }
     }
 
@@ -1285,6 +1250,22 @@ final class MumlaDataStore {
     }
 
     nonisolated static let legacyRefreshInterval: Duration = .seconds(60)
+
+    #if os(macOS)
+    nonisolated static let cloudCheckInterval: Duration = .seconds(60)
+
+    @concurrent
+    nonisolated static func followCloud(sync: AppCloudSyncCoordinator?, receiver: DictationLibraryReceiver?,
+                                        lease: AccountPartitionLease, every interval: Duration) async {
+        while true {
+            do { try await Task.sleep(for: interval, tolerance: interval / 6) } catch { return }
+            guard lease.isActive else { return }
+            async let library = receiver?.receive()
+            await sync?.fetchRemoteChanges()
+            _ = try? await library
+        }
+    }
+    #endif
 
     func historyStats() async -> HistoryStats? {
 #if MUMLA_SCREENSHOTS

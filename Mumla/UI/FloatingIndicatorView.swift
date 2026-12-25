@@ -12,7 +12,7 @@ struct FloatingIndicatorView: View {
     static let idleWidth: CGFloat = 48
     static let idleHoverWidth: CGFloat = 59
     static let activeWidth: CGFloat = 128
-    static let errorWidth: CGFloat = 320
+    static let messageWidth: CGFloat = 320
     static let idleHeight: CGFloat = 10.5
     static let idleHoverHeight: CGFloat = 14.5
     static let activeHeight: CGFloat = 44
@@ -21,7 +21,7 @@ struct FloatingIndicatorView: View {
     static let verticalSpacing: CGFloat = 6
 
     static var windowSize: CGSize {
-        CGSize(width: errorWidth, height: activeHeight + tooltipHeight + verticalSpacing)
+        CGSize(width: messageWidth, height: activeHeight + tooltipHeight + verticalSpacing)
     }
 
     static func capsuleSize(isIdle: Bool, isHovering: Bool) -> CGSize {
@@ -64,10 +64,10 @@ struct FloatingIndicatorView: View {
         if isIdle {
             return isHovering ? Self.idleHoverWidth : Self.idleWidth
         }
-        if case .error = coordinator.state {
-            return Self.errorWidth
+        switch coordinator.state {
+        case .error, .notice: return Self.messageWidth
+        case .idle, .recording, .processing, .success: return Self.activeWidth
         }
-        return Self.activeWidth
     }
 
     private var containerHeight: CGFloat {
@@ -87,6 +87,8 @@ struct FloatingIndicatorView: View {
             return .yellow.opacity(0.5)
         case .success:
             return .green.opacity(0.5)
+        case .notice:
+            return .secondary.opacity(0.3)
         case .error:
             return .orange.opacity(0.5)
         }
@@ -190,24 +192,37 @@ struct FloatingIndicatorView: View {
                 .symbolEffect(.bounce, options: .nonRepeating)
                 .matchedGeometryEffect(id: "icon", in: animationNamespace)
 
-        case .error(let message):
-            HStack(spacing: 8) {
+        case .notice(let text):
+            message(text) {
+                Image(systemName: "waveform.badge.checkmark")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+            }
+
+        case .error(let text):
+            message(text) {
                 Image(systemName: "exclamationmark.circle.fill")
                     .font(.title2)
                     .foregroundStyle(.red)
                     .symbolEffect(.wiggle, options: .nonRepeating)
-                    .matchedGeometryEffect(id: "icon", in: animationNamespace)
-
-                Text(message)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.opacity)
             }
-            .padding(.horizontal, 14)
         }
+    }
+
+    private func message(_ text: String, @ViewBuilder icon: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            icon()
+                .matchedGeometryEffect(id: "icon", in: animationNamespace)
+
+            Text(text)
+                .font(.callout.weight(.medium))
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(.opacity)
+        }
+        .padding(.horizontal, 14)
     }
 }
 

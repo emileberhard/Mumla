@@ -1,254 +1,37 @@
 @preconcurrency import AVFoundation
 import CoreAudio
-import DictationLibrary
 import Foundation
 import OSLog
-import SpeechKit
 
-@MainActor
-final class RealtimeDictationController {
-    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Mumla", category: "RealtimeDictation")
-    let diagnosticsSessionID = UUID().uuidString
+protocol DictationMicrophone: AnyObject {
+    var metadata: [String: String] { get }
+    func start(timeoutMilliseconds: Int) async throws
+    func stop()
+}
 
-    private let makeOriginalAudio: @MainActor () async throws -> OriginalAudioWriter
-    private let makeProviderConfiguration: @MainActor (OriginalAudioWriter) async throws -> RealtimeDictationProviderConfiguration
-    private var providerConfiguration: RealtimeDictationProviderConfiguration?
-    private var microphoneCapture: BuiltInMicrophoneCapture?
-    private var originalAudio: OriginalAudioWriter?
-    private var finishedOriginalAudio: Result<URL, any Error>?
-    private var dictation: RealtimeDictation?
-    private var session: GrantedRealtimeTranscriptionSession?
-    private var isRunning = false
-    private var isTerminating = false
-    private var startedAt: Date?
+typealias MakeDictationMicrophone = @MainActor (CapturedAudio) throws -> any DictationMicrophone
 
-    init(makeProviderConfiguration: @escaping @MainActor (OriginalAudioWriter) async throws -> RealtimeDictationProviderConfiguration, makeOriginalAudio: @escaping @MainActor () async throws -> OriginalAudioWriter) {
-        self.makeOriginalAudio = makeOriginalAudio
-        self.makeProviderConfiguration = makeProviderConfiguration
-    }
+nonisolated final class CapturedAudio: Sendable {
+    let providerSampleRate: Int
+    private let original: OriginalAudioWriter
+    private let converter: OSAllocatedUnfairLock<StreamingAudioConverter>
+    private let onPCM16Data: @Sendable (Data) -> Void
 
-    func start() async throws {
-        guard !isRunning else { return }
-        let originalAudio = try await makeOriginalAudio()
-        self.originalAudio = originalAudio
-        do {
-            try Task.checkCancellation()
-            let configuration = try await makeProviderConfiguration(originalAudio)
-            providerConfiguration = configuration
-            let session = configuration.makeSession()
-            let dictation = RealtimeDictation(session: session)
-            self.session = session
-            self.dictation = dictation
-            isRunning = true
-            isTerminating = false
-            startedAt = Date()
-            AppDiagnostics.info("Starting realtime recording", category: "realtime", metadata: baseDiagnosticsMetadata)
-
-            try Task.checkCancellation()
-            try await startMicrophoneCapture(dictation: dictation, initialOriginal: originalAudio)
-        } catch {
-            isTerminating = true
-            await cleanup()
-            throw error
+    init(providerSampleRate: Int, original: OriginalAudioWriter, onPCM16Data: @escaping @Sendable (Data) -> Void) throws {
+        guard providerSampleRate > 0, let format = OriginalAudio.pcm16Format(sampleRate: providerSampleRate) else {
+            throw MicrophoneCaptureStartupError.invalidSampleRate(providerSampleRate)
         }
+        self.providerSampleRate = providerSampleRate
+        self.original = original
+        self.onPCM16Data = onPCM16Data
+        converter = OSAllocatedUnfairLock(uncheckedState: StreamingAudioConverter(outputFormat: format))
     }
 
-    func stop() async -> RealtimeDictationResult {
-        guard isRunning else {
-            return RealtimeDictationResult(
-                diagnosticsSessionID: diagnosticsSessionID,
-                text: nil,
-                originalAudio: await finishOriginalAudio(),
-                fallbackReason: "realtime_not_started",
-                failure: RealtimeDictationNotStarted(),
-                timing: nil,
-                voices: nil,
-                unfilteredText: nil
-            )
-        }
-
-        isTerminating = true
-        prepareAudioForArchiving()
-        async let original = finishOriginalAudio()
-        guard let dictation else {
-            let originalAudio = await original
-            await cleanup()
-            return RealtimeDictationResult(
-                diagnosticsSessionID: diagnosticsSessionID,
-                text: nil,
-                originalAudio: originalAudio,
-                fallbackReason: "realtime_not_started",
-                failure: RealtimeDictationNotStarted(),
-                timing: nil,
-                voices: nil,
-                unfilteredText: nil
-            )
-        }
-        let completion = await RealtimeDictationCompletion.finish(dictation)
-        if completion.error != nil {
-            AppDiagnostics.warning(
-                "Realtime transcription failed; using saved audio",
-                category: "realtime",
-                metadata: baseDiagnosticsMetadata.merging([
-                    "fallback_reason": completion.fallbackReason ?? "unknown",
-                    "recording_elapsed_ms": startedAt.map { String(Self.elapsedMilliseconds(since: $0)) } ?? "unknown",
-                ]) { _, new in new }
-            )
-        }
-
-        let voices = await session?.voices
-        let unfilteredText = await session?.unfilteredText
-        if completion.error == nil {
-            AppDiagnostics.info(
-                "Realtime recording stopped",
-                category: "realtime",
-                metadata: baseDiagnosticsMetadata.merging([
-                    "fallback_reason": completion.fallbackReason ?? "none",
-                    "final_text_length": String(completion.text?.count ?? 0),
-                ]) { _, new in new }.merging(voices?.metadata ?? [:]) { _, new in new }
-            )
-        }
-        let timing = await session?.timing
-        let originalAudio = await original
-        await cleanup()
-        return RealtimeDictationResult(
-            diagnosticsSessionID: diagnosticsSessionID,
-            text: completion.text,
-            originalAudio: originalAudio,
-            fallbackReason: completion.fallbackReason,
-            failure: completion.error,
-            timing: timing,
-            voices: voices,
-            unfilteredText: unfilteredText
-        )
-    }
-
-    func prepareAudioForArchiving() {
-        stopAudioCapture()
-    }
-
-    func cancelAndRecoverAudio() async -> Result<URL, any Error>? {
-        isTerminating = true
-        prepareAudioForArchiving()
-        let originalAudio = await finishOriginalAudio()
-        await cleanup()
-        return originalAudio
-    }
-
-    func cancel() async {
-        guard isRunning else { return }
-        isTerminating = true
-        stopAudioCapture()
-        await cleanup()
-    }
-
-    private func finishOriginalAudio() async -> Result<URL, any Error>? {
-        if let finishedOriginalAudio { return finishedOriginalAudio }
-        prepareAudioForArchiving()
-        guard let originalAudio else { return nil }
-        let result = await Self.finish(originalAudio)
-        finishedOriginalAudio = result
-        return result
-    }
-
-    @concurrent
-    private static func finish(_ originalAudio: OriginalAudioWriter) async -> Result<URL, any Error> {
-        do { return .success(try await originalAudio.finishArchived()) }
-        catch { return .failure(error) }
-    }
-
-    private var baseDiagnosticsMetadata: [String: String] {
-        (providerConfiguration?.diagnosticsMetadata ?? [:]).merging([
-            "realtime_session_id": diagnosticsSessionID,
-            "sample_rate": dictation.map { String($0.sampleRate) } ?? "unknown",
-        ]) { _, new in new }
-    }
-
-    private static func elapsedMilliseconds(since startDate: Date) -> Int {
-        max(0, Int(Date().timeIntervalSince(startDate) * 1_000))
-    }
-
-    private func startMicrophoneCapture(dictation: RealtimeDictation, initialOriginal: OriginalAudioWriter) async throws {
-        var lastStartupError: Error?
-
-        for attempt in 1...MicrophoneCaptureStartup.maxAttemptCount {
-            try Task.checkCancellation()
-            let originalAudio = attempt == 1 ? initialOriginal : try await makeOriginalAudio()
-            try Task.checkCancellation()
-            guard originalAudio.dictationPlan == initialOriginal.dictationPlan else {
-                originalAudio.discard()
-                throw DictationLibraryError.accountChanged
-            }
-            let capture = try BuiltInMicrophoneCapture(
-                providerSampleRate: dictation.sampleRate,
-                originalAudio: originalAudio
-            ) { [dictation] pcmData in
-                AudioAnalyzer.pushExternalRMS(PCM16AudioLevel.rms(from: pcmData))
-                dictation.append(pcmData)
-            }
-            let startupMetadata = capture.metadata
-                .merging([
-                    "capture_startup_attempt": String(attempt),
-                    "capture_startup_timeout_ms": String(MicrophoneCaptureStartup.firstBufferTimeoutMilliseconds),
-                ]) { _, new in new }
-            AppDiagnostics.info("Configured realtime microphone", category: "audio", metadata: startupMetadata)
-
-            do {
-                try await capture.start(timeoutMilliseconds: MicrophoneCaptureStartup.firstBufferTimeoutMilliseconds)
-            } catch is CancellationError {
-                originalAudio.discard()
-                throw CancellationError()
-            } catch {
-                originalAudio.discard()
-                lastStartupError = error
-                AppDiagnostics.warning(
-                    "Realtime microphone capture startup failed; rebuilding capture session",
-                    category: "audio",
-                    metadata: startupMetadata
-                        .merging(capture.metadata) { _, new in new }
-                        .merging(DiagnosticError(error).metadata) { _, new in new }
-                )
-                continue
-            }
-            guard !Task.isCancelled, !isTerminating else {
-                capture.stop()
-                originalAudio.discard()
-                throw CancellationError()
-            }
-
-            logger.info("Realtime microphone capture started")
-            AppDiagnostics.info(
-                "Realtime microphone capture started",
-                category: "audio",
-                metadata: startupMetadata.merging(capture.metadata) { _, new in new }
-            )
-            microphoneCapture = capture
-            self.originalAudio = originalAudio
-            return
-        }
-
-        throw lastStartupError ?? MicrophoneCaptureStartupError.noInputBuffers(
-            timeoutMilliseconds: MicrophoneCaptureStartup.firstBufferTimeoutMilliseconds,
-            attempt: MicrophoneCaptureStartup.maxAttemptCount
-        )
-    }
-
-    private func stopAudioCapture() {
-        microphoneCapture?.stop()
-        microphoneCapture = nil
-        AudioAnalyzer.resetLevel()
-    }
-
-    private func cleanup() async {
-        stopAudioCapture()
-        await dictation?.cancel()
-        dictation = nil
-        session = nil
-        originalAudio?.discard()
-        originalAudio = nil
-        isRunning = false
-        isTerminating = false
-        startedAt = nil
+    func receive(_ buffer: AVAudioPCMBuffer, delivering willDeliver: (Data) -> Void = { _ in }) {
+        original.write(buffer)
+        guard let pcm = converter.withLockUnchecked({ $0.convert(buffer)?.pcm16MonoData }), !pcm.isEmpty else { return }
+        willDeliver(pcm)
+        onPCM16Data(pcm)
     }
 }
 
@@ -346,6 +129,32 @@ enum PreferredInputMicrophoneError: LocalizedError {
 enum MicrophoneCaptureStartup {
     static let maxAttemptCount = 2
     static let firstBufferTimeoutMilliseconds = 1_000
+
+    static func start(_ makeMicrophone: @MainActor () throws -> any DictationMicrophone) async throws -> any DictationMicrophone {
+        var attempt = 1
+        while true {
+            let microphone = try makeMicrophone()
+            let metadata = microphone.metadata.merging([
+                "capture_startup_attempt": String(attempt),
+                "capture_startup_timeout_ms": String(firstBufferTimeoutMilliseconds),
+            ]) { _, new in new }
+            do {
+                try await microphone.start(timeoutMilliseconds: firstBufferTimeoutMilliseconds)
+                guard !Task.isCancelled else {
+                    microphone.stop()
+                    throw CancellationError()
+                }
+                AppDiagnostics.info("Realtime microphone capture started", category: "audio",
+                                    metadata: metadata.merging(microphone.metadata) { _, new in new })
+                return microphone
+            } catch where !Task.isCancelled && attempt < maxAttemptCount {
+                AppDiagnostics.warning("Realtime microphone capture startup failed; rebuilding capture session", category: "audio",
+                                       metadata: metadata.merging(microphone.metadata) { _, new in new }
+                                        .merging(DiagnosticError(error).metadata) { _, new in new })
+                attempt += 1
+            }
+        }
+    }
 }
 
 enum MicrophoneCaptureStartupError: LocalizedError {
@@ -419,32 +228,18 @@ private nonisolated final class MicrophoneCaptureActivityMonitor: Sendable {
     }
 }
 
-final class BuiltInMicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let captureSession = AVCaptureSession()
     private let captureOutput = AVCaptureAudioDataOutput()
-    private let providerSampleRate: Int
-    private let providerConverter: OSAllocatedUnfairLock<StreamingAudioConverter>
-    private let originalAudio: OriginalAudioWriter
-    private let onPCM16Data: @Sendable (Data) -> Void
+    private let audio: CapturedAudio
     private let captureQueue = DispatchQueue(label: "emileberhard.WisprClone.built-in-microphone-capture")
     private let sessionQueue = DispatchQueue(label: "emileberhard.WisprClone.built-in-microphone-session")
     private let captureActivity = MicrophoneCaptureActivityMonitor()
     private let deliversPCM = OSAllocatedUnfairLock(initialState: true)
     private let device: AVCaptureDevice
 
-    init(
-        providerSampleRate: Int,
-        originalAudio: OriginalAudioWriter,
-        onPCM16Data: @escaping @Sendable (Data) -> Void
-    ) throws {
-        guard providerSampleRate > 0, let providerFormat = OriginalAudio.pcm16Format(sampleRate: providerSampleRate) else {
-            throw MicrophoneCaptureStartupError.invalidSampleRate(providerSampleRate)
-        }
-
-        self.providerSampleRate = providerSampleRate
-        self.providerConverter = OSAllocatedUnfairLock(uncheckedState: StreamingAudioConverter(outputFormat: providerFormat))
-        self.originalAudio = originalAudio
-        self.onPCM16Data = onPCM16Data
+    init(_ audio: CapturedAudio) throws {
+        self.audio = audio
         self.device = try Self.builtInMicrophone()
         super.init()
         try configureCaptureSession()
@@ -461,7 +256,7 @@ final class BuiltInMicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBu
             "capture_sample_rate": String(Int(OriginalAudioWriter.format.sampleRate)),
             "capture_channel_count": String(OriginalAudioWriter.format.channelCount),
             "capture_format": "pcm_f32le",
-            "provider_sample_rate": String(providerSampleRate),
+            "provider_sample_rate": String(audio.providerSampleRate),
             "capture_source": "av_capture_session",
             "available_capture_devices": Self.captureDevicesSummary(),
         ].merging(PreferredInputMicrophone.systemDefaultInputMetadata()) { _, new in new }
@@ -509,17 +304,9 @@ final class BuiltInMicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBu
         guard deliversPCM.withLock({ $0 }), let buffer = Self.pcmBuffer(from: sampleBuffer) else {
             return
         }
-        originalAudio.write(buffer)
-        guard let pcmData = providerConverter.withLockUnchecked({ $0.convert(buffer)?.pcm16MonoData }),
-              !pcmData.isEmpty else {
-            return
+        audio.receive(buffer) { pcmData in
+            captureActivity.record(sampleCount: Int(buffer.frameLength), byteCount: pcmData.count)
         }
-
-        captureActivity.record(
-            sampleCount: CMSampleBufferGetNumSamples(sampleBuffer),
-            byteCount: pcmData.count
-        )
-        onPCM16Data(pcmData)
     }
 
     private func configureCaptureSession() throws {

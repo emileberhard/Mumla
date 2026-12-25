@@ -24,7 +24,8 @@ speech model. The apps contain no provider credentials.
 
 - **Mac.** A menu bar app. Hold the Globe or Fn key to talk, or press it once
   to start and again to stop. Mumla puts the transcript on the clipboard and
-  pastes it, and can press Return for you. A setup wizard walks through the
+  pastes it, and can press Return if the same app is still in front.
+  A setup wizard walks through the
   Microphone, Input Monitoring and Accessibility permissions.
 - **iPhone.** After setup, the keyboard records through the built-in
   microphone, sends the audio to Mumla's transcription service and inserts
@@ -34,8 +35,8 @@ speech model. The apps contain no provider credentials.
   for letters.
 - **Library.** Every dictation keeps its original audio, so a failed or poor
   transcription can be transcribed again. History, the dictionary
-  and recordings sync through CloudKit, and settings through iCloud key-value
-  storage.
+  and recordings sync through CloudKit, and settings and suggested words
+  through iCloud key-value storage.
 
 [PRIVACY.md](PRIVACY.md) describes exactly what goes where.
 
@@ -49,7 +50,17 @@ just                # list every recipe
 just build-mac      # compile the Mac app without signing
 just build-sim      # compile the iPhone app and keyboard for the simulator
 just test-keyboard  # keyboard delivery tests
+just loss-test      # cut the network and kill the app during dictations
 ```
+
+`just loss-test` needs [Bun](https://bun.sh). It feeds a synthetic recording to
+the Mac app's own recording, streaming, archive and retry code, against the
+code in `services/access/` on localhost with a stand-in provider and iCloud.
+Each scenario cuts or stalls the connection, breaks the service or kills the
+app, with and without the shared library, and passes only when History ends up
+with the whole transcript exactly once and it was pasted at most once. It uses no microphone, account or
+provider, and pastes nothing. `just loss-test "mid-speech"` runs the scenarios
+with that name; `.local/loss-test/report.json` holds each one's timeline.
 
 `just packages`, which these run first, anonymously checks out public GrantKit
 at the revision in `scripts/GrantKit.revision` into `.local/GrantKit`. Other packages

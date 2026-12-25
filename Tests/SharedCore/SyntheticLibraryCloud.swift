@@ -15,6 +15,7 @@ actor SyntheticLibraryCloud: LibraryCloud {
     private var profileValue: DictationProfile
     private var zones: [String: Zone] = [:]
     private(set) var changesCalls = 0
+    private var isReachable = true
     private var holdNextChanges = false
     private var heldChanges: CheckedContinuation<Void, Never>?
     private var changesHeld: CheckedContinuation<Void, Never>?
@@ -25,6 +26,7 @@ actor SyntheticLibraryCloud: LibraryCloud {
     }
 
     func setAccount(_ value: String) { account = value }
+    func setReachable(_ value: Bool) { isReachable = value }
     func holdChanges() { holdNextChanges = true }
     func waitUntilChangesHeld() async {
         if heldChanges != nil { return }
@@ -32,8 +34,16 @@ actor SyntheticLibraryCloud: LibraryCloud {
     }
     func releaseChanges() { heldChanges?.resume(); heldChanges = nil }
 
-    func accountIdentifier() -> String? { account }
-    func profile() -> DictationProfile? { profileValue }
+    func accountIdentifier() throws -> String? {
+        guard isReachable else { throw CKError(.networkUnavailable) }
+        return account
+    }
+
+    func profile() throws -> DictationProfile? {
+        guard isReachable else { throw CKError(.networkUnavailable) }
+        return profileValue
+    }
+
     func saveProfile(_ profile: DictationProfile) { profileValue = profile }
 
     func create(_ record: CKRecord) throws {
@@ -119,13 +129,18 @@ enum SyntheticCapture {
     }
 
     static func appendAudio(to writer: DictationCaptureWriter) throws {
-        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-        let audio = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
-        audio.frameLength = 4_800
-        let samples = try #require(audio.floatChannelData?[0])
-        for index in 0..<4_800 { samples[index] = Float(sin(Double(index) * 0.1)) * 0.2 }
-        try writer.configure(format: format)
+        let audio = try audio(frames: 4_800)
+        try writer.configure(format: audio.format)
         writer.append(audio)
+    }
+
+    static func audio(frames: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let audio = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        audio.frameLength = frames
+        let samples = try #require(audio.floatChannelData?[0])
+        for index in 0..<Int(frames) { samples[index] = Float(sin(Double(index) * 0.1)) * 0.2 }
+        return audio
     }
 
     static func switchAccount(of stores: [DictationLibraryStore], in cloud: SyntheticLibraryCloud, to account: String) async throws {

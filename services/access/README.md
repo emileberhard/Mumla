@@ -8,8 +8,13 @@ one shared monthly transcription allowance. The approved boundary is recorded in
 bun install --frozen-lockfile
 bun run check
 bun test --timeout 5000
+MUMLA_LONG_STREAM=1 bun test tests/process.test.ts -t seven-minute
 bun build.ts 1.2.3 <full-source-commit> <output-file>
 ```
+
+The `MUMLA_LONG_STREAM` run is opt-in: it paces seven minutes of audio against a
+local router stand-in that refuses requests longer than five minutes, as the
+provider does.
 
 Use the exact Bun version in `.bun-version`; the build refuses another runtime.
 The build produces one Linux x64 executable with its version and commit embedded.
@@ -182,12 +187,16 @@ The private poller applies the reopening policy above once readiness succeeds.
 A transcription may use at most 1,800 seconds or the
 account's remaining minutes, shared with its other running attempt, expires
 unclaimed after 30 seconds and must finish within its audio length plus 70
-seconds of the grant. Meter actual 16 kHz samples. Charge a
-produced transcript or a client-caused failure of a claimed attempt, rounded
-up to whole seconds with a one-second minimum; a provider 400 or 422 input
-refusal costs exactly one second. Connection failures, router refusals, other
-provider 4xx and 5xx, invalid 200 responses, pre-dispatch fences and service
-crashes release the attempt without charge. Never forward or meter
+seconds of the grant. A live dictation past four minutes continues in a new
+provider request, described under [the
+design](../../docs/design/mumla-access-service.md#provider-request-limit); Bun's
+own five-minute idle timeout is off for those requests, because the provider
+answers only after a request's last audio. Meter actual 16 kHz samples. Charge a
+produced transcript or a client-caused failure of a claimed attempt, rounded up
+to whole seconds with a one-second minimum; a provider 400 or 422 input refusal
+costs exactly one second. Connection failures, router refusals, other provider
+4xx and 5xx, invalid 200 responses, pre-dispatch fences and service crashes
+release the attempt without charge. Never forward or meter
 beyond the grant limit. Incomplete uploads have
 a cumulative floor of 8,000 parser-received PCM samples per second of
 client-input waiting, after a ten-second grace. Waiting on upstream consumption

@@ -237,7 +237,7 @@ struct MumlaDataStoreTests {
         #expect(changes.count == 1)
         #expect(change.entryID == entry.id)
         #expect(change.kind == .save)
-        #expect(entry.providerDisplayName == "Microsoft MAI-Transcribe-2 (Clean)")
+        #expect(entry.providerDisplayName == "Microsoft MAI-Transcribe-2.5")
     }
 
     @Test func deleteReplacesPendingSaveWithDelete() throws {

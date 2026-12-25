@@ -7,7 +7,7 @@ import Testing
 
 @Suite("Unified dictation archive")
 struct UnifiedDictationArchiveTests {
-    @Test @MainActor func archivedJournalYieldsAMeasurableWAVAndMergesResultVersions() async throws {
+    @Test @MainActor func archivedJournalYieldsAMeasurableOriginalAndMergesResultVersions() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("UnifiedAppIntegration-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = try DictationLibraryStore(directory: directory, source: "synthetic-app-integration", capacityBytes: 16 * 1_024 * 1_024, cloud: ArchiveFixtureCloud())
@@ -18,18 +18,17 @@ struct UnifiedDictationArchiveTests {
         let capture = try await library.beginCapture(plan: plan)
         let host = UnifiedDictationLibrary(store: library, rootDirectory: directory, background: TestDictationBackgroundExecution(), languages: { [] }, vocabulary: { [] }, transcriptStyle: { .clean },
             onAccountChange: { _ in }, onCapturesChanged: {})
-        let writer = try OriginalAudioWriter(dictation: .init(id: capture.id, plan: plan, writer: capture, library: host))
+        let writer = try OriginalAudioWriter(capture)
         let file = try AVAudioFile(forReading: SyntheticSpeechFixture.url)
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
         try file.read(into: buffer)
         writer.write(buffer)
-        _ = try await writer.finishArchived()
+        _ = try await writer.finish()
         _ = try await host.publish()
         let local = try #require(try await library.entries().first { $0.id == capture.id })
         #expect(local.capture.account?.accountIdentifier == "synthetic-account")
         let original = try #require(local.originalURL)
-        let wav = try await OriginalAudio.providerWAV(from: original, fileType: .caf)
-        #expect(PCM16WAVHeader.sampleCount(of: wav, sampleRate: AccessGrant.sampleRate) != nil)
+        #expect(try OriginalAudioReader(url: original).sampleCount > 0)
         let text = "Synthetic transcript."
         let raw = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: .now, kind: .providerOutput,
             text: text, model: TranscriptionProviderType.dictation.batchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)

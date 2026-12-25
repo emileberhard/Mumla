@@ -4,19 +4,20 @@ import Testing
 @Suite("Archived original recovery")
 struct ArchivedOriginalRecoveryTests {
     @Test @MainActor
-    func transcribeAgainDerivesAWAVTheAccessServiceMeasures() async throws {
+    func aSavedOriginalDecodesToTheAudioTheAccessServiceMeasures() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ArchivedOriginalRecovery-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
-        let id = try await store.saveOriginalAudio(
-            Result { try OriginalAudioWriter.encode(contentsOf: SyntheticSpeechFixture.url) },
-            source: "realtime", durationMilliseconds: nil
+        let id = try await store.saveAudio(
+            .file(OriginalAudioWriter.encode(contentsOf: SyntheticSpeechFixture.url)), providerRawValue: "synthetic", providerDisplayName: "Synthetic",
+            source: "realtime", durationMilliseconds: nil, fileType: .caf
         )
         #expect(try store.recordingInfo(for: id).fileType == .caf)
 
-        let wav = try await store.providerWAV(for: id)
+        let original = try await store.audioFile(for: id)
+        let samples = try await OriginalAudio.pcm16(from: original).count / 2
 
-        let samples = try #require(PCM16WAVHeader.sampleCount(of: wav, sampleRate: AccessGrant.sampleRate))
+        #expect(try OriginalAudioReader(url: original).sampleCount == samples)
         let expected = SyntheticSpeechFixture.durationSeconds * Double(AccessGrant.sampleRate)
         #expect(abs(Double(samples) - expected) < 0.1 * Double(AccessGrant.sampleRate))
     }

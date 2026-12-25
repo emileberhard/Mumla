@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import SpeechKit
 import Testing
@@ -26,39 +27,30 @@ struct AccessTranscriptionTests {
         #expect(try JSONEncoder().encode(Array(large.prefix(sent.count + 1))).count > AccessStream.vocabularyBudgetBytes)
     }
 
-    @Test func onlyCanonicalMonoPCM16AtTheGrantRateIsMeasured() throws {
-        let pcm = Data(repeating: 0, count: 32_000)
-        let canonical = try RealtimePCM16WAVFile.data(pcmData: pcm, sampleRate: 16_000)
-
-        #expect(PCM16WAVHeader.sampleCount(of: canonical, sampleRate: 16_000) == 16_000)
-        #expect(PCM16WAVHeader.sampleCount(of: try RealtimePCM16WAVFile.data(pcmData: pcm, sampleRate: 48_000), sampleRate: 16_000) == nil)
-        #expect(PCM16WAVHeader.sampleCount(of: canonical.dropLast(2), sampleRate: 16_000) == nil)
-        var stereo = canonical
-        stereo[22] = 2
-        #expect(PCM16WAVHeader.sampleCount(of: stereo, sampleRate: 16_000) == nil)
+    @Test(arguments: [
+        (AccessStreamFailure.refused(status: 401), true),
+        (AccessStreamFailure.refused(status: 503), true),
+        (AccessStreamFailure.refused(status: 503, dictationID: "d1"), true),
+        (AccessStreamFailure.refused(status: 502), false),
+        (AccessStreamFailure.refused(status: 413), false),
+        (AccessStreamFailure.invalidReply, false),
+        (URLError(.timedOut), false),
+        (RealtimeDictationError.streamFailed(AccessStreamFailure.refused(status: 503)), true),
+        (RealtimeDictationError.commitFailed(AccessStreamFailure.refused(status: 503)), true),
+        (RealtimeDictationError.streamFailed(AccessStreamFailure.refused(status: 502)), false),
+        (RealtimeDictationError.streamFailed(URLError(.networkConnectionLost)), false),
+    ] as [(any Error & Sendable, Bool)])
+    func onlyAServiceRefusalProvesTheAudioWasNeverDispatched(error: any Error & Sendable, isUndispatched: Bool) {
+        #expect(AccessStreamFailure.isUndispatched(error) == isUndispatched)
     }
 
     @Test(arguments: [
-        (AccessStreamFailure.refused(status: 401), TranscriptionRecovery.resendArchived),
-        (AccessStreamFailure.refused(status: 503), .resendArchived),
-        (AccessStreamFailure.refused(status: 503, dictationID: "d1"), .resendArchived),
-        (AccessStreamFailure.refused(status: 502), .keepForRetry),
-        (AccessStreamFailure.refused(status: 413), .keepForRetry),
-        (AccessStreamFailure.invalidReply, .keepForRetry),
-        (URLError(.timedOut), .keepForRetry),
-        (RealtimeDictationError.streamFailed(AccessStreamFailure.refused(status: 503)), .resendArchived),
-        (RealtimeDictationError.streamFailed(AccessStreamFailure.refused(status: 502)), .keepForRetry),
-        (RealtimeDictationError.streamFailed(URLError(.networkConnectionLost)), .keepForRetry),
-        (RealtimeDictationError.connectionFailed(AccessStreamFailure.refused(status: 401)), .resendArchived),
-        (RealtimeDictationError.connectionFailed(AccessFailure.allowanceExhausted), .refused(.allowanceExhausted)),
-        (RealtimeDictationError.connectionFailed(URLError(.cannotConnectToHost)), .resendArchived),
-        (RealtimeDictationError.connectionFailed(CancellationError()), .canceled),
-        (RealtimeDictationNotStarted(), .resendArchived),
-        (AccessFailure.allowanceBusy, .refused(.allowanceBusy)),
-        (CancellationError(), .canceled),
-    ] as [(any Error & Sendable, TranscriptionRecovery)])
-    func onlyAttemptsThatNeverReachedTheProviderAreResent(error: any Error & Sendable, recovery: TranscriptionRecovery) {
-        #expect(TranscriptionRecovery(after: error) == recovery)
+        (.allowanceExhausted, true), (.iCloudUnavailable(.noAccount), true), (.iCloudUnavailable(.restricted), true),
+        (.iCloudUnavailable(.couldNotDetermine), false), (.iCloudUnavailable(.temporarilyUnavailable), false),
+        (.allowanceBusy, false), (.serviceUnavailable, false),
+    ] as [(AccessFailure, Bool)])
+    func onlyAnAnswerThatWaitingCannotChangeStopsADictation(failure: AccessFailure, refuses: Bool) {
+        #expect(failure.refusesDictation == refuses)
     }
 
     @Test func aRefusalReportsTheServiceDictationIDItCarries() {
@@ -68,24 +60,23 @@ struct AccessTranscriptionTests {
         #expect(DiagnosticError(AccessStreamFailure.refused(status: 502)).metadata["service_dictation_id"] == nil)
     }
 
-    @MainActor
-    @Test func transcribeAgainReservesUpToTheBatchBoundAndRefusesLongerRecordingsWithoutAsking() async throws {
-        let service = StubAccessService()
-        service.reply("POST /v1/dictations", 402, #"{"error":{"code":"allowance_exhausted"}}"#)
-        let store = MemoryAccessSessionStore(.init(token: "s0", expiresAt: .now + 20 * 86_400, account: FakeAccessIdentity.account, subject: FakeAccessIdentity.subject))
-        let transcriber = AccessTranscriber(access: MumlaAccess(client: service.client(store: store)), voice: { nil })
-        func wav(seconds: Int) throws -> Data {
-            try RealtimePCM16WAVFile.data(pcmData: Data(count: seconds * AccessGrant.sampleRate * 2), sampleRate: AccessGrant.sampleRate)
+    @Test func aResendReservesTheRecordingAndRefusesALongerOneWithoutAsking() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "SyntheticResend-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let grants = SyntheticGrants([.failure(AccessFailure.allowanceExhausted)])
+        let request = DictationRequest(languages: [], vocabulary: [], style: .clean)
+        func recording(seconds: Int, tail: Int = 0) throws -> URL {
+            let url = folder.appending(path: "\(seconds).wav")
+            try RealtimePCM16WAVFile.data(pcmData: Data(count: (seconds * AccessGrant.sampleRate + tail) * 2), sampleRate: AccessGrant.sampleRate).write(to: url)
+            return url
         }
 
-        await #expect(throws: AccessFailure.allowanceExhausted) {
-            try await transcriber.transcribe(wav: wav(seconds: AccessGrant.maximumAudioSeconds), languageHints: [], customVocabulary: [], style: .clean)
-        }
-        await #expect(throws: AccessTranscriptionError.recordingTooLong) {
-            try await transcriber.transcribe(wav: wav(seconds: AccessGrant.maximumAudioSeconds + 1), languageHints: [], customVocabulary: [], style: .clean)
-        }
-
-        let reservations = service.requests.filter { $0.route == "POST /v1/dictations" }
-        #expect(try reservations.map { try $0.json([String: Int].self) } == [["maximum_audio_seconds": AccessGrant.maximumAudioSeconds]])
+        let refused = await GrantedDictation.transcribe(original: try recording(seconds: AccessGrant.maximumAudioSeconds, tail: 320), request: request, grants: grants, voice: nil)
+        #expect(refused.failure as? AccessFailure == .allowanceExhausted)
+        #expect(refused.disposition == .neverDispatched)
+        let tooLong = await GrantedDictation.transcribe(original: try recording(seconds: AccessGrant.maximumAudioSeconds + 1), request: request, grants: grants, voice: nil)
+        #expect(tooLong.failure as? AccessTranscriptionError == .recordingTooLong)
+        #expect(grants.requested == [AccessGrant.maximumAudioSeconds])
     }
 }

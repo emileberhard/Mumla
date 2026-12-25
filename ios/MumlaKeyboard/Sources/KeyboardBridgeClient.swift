@@ -17,6 +17,7 @@ final class KeyboardBridgeClient {
         var recordingStartDate: Date?
         var recordingDeadline: Date?
         var level: Double
+        var isOpening = false
     }
 
     private(set) var phase: DictationPhase = .idle
@@ -33,7 +34,8 @@ final class KeyboardBridgeClient {
     private(set) var heldResult: DeliveryResult?
     var hasFullAccess = false
     var needsInputModeSwitchKey = true
-    var blocker: DictationRoute.LaunchReason?
+    var preflight: DictationRoute.LaunchReason?
+    private var microphoneUnavailable = false
     var local = LocalCapture(phase: .idle, recordingStartDate: nil, recordingDeadline: nil, level: 0) {
         didSet {
             var levelOnly = local
@@ -64,13 +66,14 @@ final class KeyboardBridgeClient {
     private var levelTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var reportedDeliveryDecision: String?
+    private var reportedLaunchReason: DictationRoute.LaunchReason?
 
     init(sharedDefaults: UserDefaults? = DictationBridge.sharedDefaults) {
         self.sharedDefaults = sharedDefaults
     }
 
     var route: DictationRoute {
-        .resolve(blocker: blocker, appIsLive: appIsAlive && sessionActive, appInForeground: appInForeground)
+        .resolve(blocker: preflight ?? (microphoneUnavailable ? .microphone : nil), appIsLive: appIsAlive && sessionActive, appInForeground: appInForeground)
     }
 
     var canDictateNow: Bool {
@@ -97,11 +100,12 @@ final class KeyboardBridgeClient {
         access = snapshot.access
         hasFullAccess = snapshot.hasFullAccess
         needsInputModeSwitchKey = snapshot.needsInputModeSwitchKey
-        blocker = snapshot.sessionActive ? nil : .noSession
+        preflight = snapshot.sessionActive ? nil : .noSession
     }
 #endif
 
     func activate() {
+        microphoneUnavailable = false
         if !isActive {
             isActive = true
             Self.activeClientCount += 1
@@ -138,6 +142,7 @@ final class KeyboardBridgeClient {
         refreshTask = nil
         levelTask?.cancel()
         levelTask = nil
+        reportedLaunchReason = nil
         appPhase = .idle
         publishPhase(.idle)
     }
@@ -202,7 +207,7 @@ final class KeyboardBridgeClient {
 
     func prepareLaunch() -> URL? {
         guard hasFullAccess, let attempts = LaunchAttempts.shared else { return nil }
-        let attempt = LaunchAttempt(id: UUID(), documentIdentifier: documentIdentifier?(), createdAt: .now)
+        let attempt = LaunchAttempt(id: UUID(), documentIdentifier: documentIdentifier?(), createdAt: .now, launchReason: launchReason)
         do {
             try attempts.request(attempt)
             DictationBridge.markAutomaticStartHapticPending(attempt: attempt.id)
@@ -218,8 +223,14 @@ final class KeyboardBridgeClient {
         insertTranscript(from: defaults) { $0.attempt == heldResult.attempt }
     }
 
+    func resumeRoute(for attempt: LaunchAttempt) -> DictationRoute {
+        if attempt.launchReason == .microphone { microphoneUnavailable = true }
+        refresh()
+        return route
+    }
+
     func microphoneFailed(attempt: LaunchAttempt) {
-        blocker = .microphone
+        microphoneUnavailable = true
         if route == .app { start(attempt) }
     }
 
@@ -272,7 +283,21 @@ final class KeyboardBridgeClient {
             publishPhase(displayed)
             updateLevelPolling()
         }
+        reportLaunchReason()
         deliverResultIfNeeded(from: defaults)
+    }
+
+    private var launchReason: DictationRoute.LaunchReason? {
+        guard case .launch(let reason) = route else { return nil }
+        return reason
+    }
+
+    private func reportLaunchReason() {
+        let reason = isLocal || accessBlocksDictation ? nil : launchReason
+        guard reason != reportedLaunchReason else { return }
+        reportedLaunchReason = reason
+        guard let reason else { return }
+        CrashReporting.breadcrumb("Keyboard offers Start Session", category: "keyboard", metadata: ["reason": reason.rawValue])
     }
 
     private func deliverResultIfNeeded(from defaults: UserDefaults) {

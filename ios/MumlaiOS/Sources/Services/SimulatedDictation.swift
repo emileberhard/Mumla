@@ -10,11 +10,11 @@ enum SimulatedDictation {
 #endif
     }
 
-    static func dictation(id: UUID, request: DictationRequest, grants: any DictationGrants,
+    static func dictation(request: DictationRequest, grants: any DictationGrants,
                           grant: Task<AccessGrant, any Error>) -> GrantedDictation? {
 #if DEBUG && targetEnvironment(simulator)
         guard let transcript else { return nil }
-        return GrantedDictation(id: id, request: request, grants: grants, voice: nil, grant: grant, session: nil,
+        return GrantedDictation(request: request, grants: grants, grant: grant, session: nil,
                                 realtime: RealtimeDictation(session: SimulatedRealtimeTranscriptionSession(transcript: transcript)))
 #else
         nil

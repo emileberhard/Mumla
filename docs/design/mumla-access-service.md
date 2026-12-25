@@ -186,10 +186,12 @@ its longer lifetime does not raise that cap.
 
 The app's one credential owner serializes refresh and keeps session credentials
 in device-only Keychain storage. It validates local account continuity on foreground activation and
-account notifications and observes `.CKAccountChanged`. Account
-change invalidates local credentials and outstanding grants, publishes blocked
-state and rebinds through a fresh proof; existing account-partition leases are
-also respected. It must not transfer an in-flight result into the next account.
+account notifications. `.CKAccountChanged` says only that something about the
+account may have changed, so the stored session stays, for the keyboard, while
+the app asks iCloud again before using it. A confirmed sign-out, restriction or
+other account deletes and revokes the session, publishes blocked state and
+rebinds through a fresh proof; existing account-partition leases are also
+respected. It must not transfer an in-flight result into the next account.
 A compromised client can retain an issued credential until expiry or server revocation;
 local sign-out is not remotely provable. The shared quota still applies.
 
@@ -215,8 +217,9 @@ A grant binds subject, account period, fixed transcription contract, reservation
 and deadlines. Its opaque token is also 256 random bits, stored only by hash.
 An unused grant expires after 30 seconds and frees its attempt slot. First
 claim is an atomic transition; a second upload with it fails. A dispatched grant
-is not reusable even if its client never receives the response. Do not retry an
-uncertain inference send automatically. A new, explicitly requested attempt has
+is not reusable even if its client never receives the response. An
+uncertain inference send is repeated only within the apps'
+[limit of three](unified-dictation.md#no-dictation-is-lost), and every attempt has
 its own grant and charge. A lost grant response can hold one of the account's
 two attempt slots until its short claim deadline; it cannot produce upstream
 work twice.
@@ -299,17 +302,47 @@ lasts as long as the recording, so the former HTTP route capped dictations at
 110 seconds. Proxied WebSockets on every plan have no such read timeout, only an
 idle timeout, and live capture sends audio continuously; that is why the
 stream exists (decided 2026-11-04). Cloudflare can still end a WebSocket when it
-restarts its edge; that attempt fails like any lost connection and keeps the
-archived original for Transcribe Again. The app retries a capture whose failure
-it observed in the same run on SpeechKit's `DictationRetrySchedule` (10 s,
-30 s, 1, 5 and 10 minutes) through the Transcribe Again path, each attempt a new
-grant-backed request and one at a time per recording, skipping failures a retry
-cannot fix; nothing is persisted, so a failure from an earlier run keeps only
-the button. The service's own Azure leg stays one
-streamed HTTP request over loopback through the router, without Cloudflare;
-a 200-second paced upload and a 30-minute recording both finalized in about 3.4
-seconds there (observed 2026-11-04). Azure's streaming model was rejected: it is
-a preview without phrase lists or the clean style.
+restarts its edge; that attempt fails like any lost connection, and the app
+resends the archived original. Until 2026-12-25 an attempt that might have reached
+the provider was never resent, which lost the text whenever an answer went
+missing. Now the app resends at once and then on SpeechKit's
+`DictationRetrySchedule`, across launches, each attempt a new grant-backed
+request and one at a time. The price is that speech whose answer was lost can be
+charged again, so a recording that may have been dispatched goes out at most three
+times ([unified dictation](unified-dictation.md#no-dictation-is-lost)). The service's own Azure leg is streamed HTTP over loopback through
+the router, without Cloudflare. Azure's streaming model was rejected: it is a
+preview without phrase lists or the clean style.
+
+#### Provider request limit
+
+Azure refuses a transcription request that stays open longer than five minutes,
+whatever audio it holds (measured 2026-12-25 through the router with real-time
+synthetic speech). Requests of 180, 220, 260 and 290 seconds were transcribed;
+320, 360 and 450 seconds got HTTP 408 after the last audio; and an 870- and a
+960-second request were cut off with 408 at ten minutes, before their audio
+ended. The same endpoint transcribed 1,800 seconds of audio sent in 31 seconds.
+
+The service therefore ends a live dictation's provider request and continues in
+a new one. From 4:00 it switches at the first 300 ms pause; without a pause, it
+holds five seconds of audio at 4:25 and switches at the quietest tenth of a
+second among them. The request's age decides, so a saved recording sent faster
+than real time stays whole, and no dictation under four minutes changes. The
+next request opens as soon as the previous one has its last sample, before that
+one answers. No sample is lost or sent twice, every part has the same languages,
+vocabulary and style, and the texts are joined with one space, because the apps
+read a line break as another speaker. One failed part fails the dictation with
+the usual error. Metering, the grant deadline, cancellation and the single
+result do not change.
+
+Diarized requests are never split, since each request numbers its speakers from
+zero; the apps send them only for recorded audio, faster than real time.
+
+Keeping the whole recording and sending it again after a refusal was rejected:
+it holds up to 57.6 MB per dictation and makes the user wait for a full upload.
+Parts also keep every request far below the router's 900-second request
+lifetime and within the five minutes an old router worker gets to finish.
+Bun ends a fetch without response bytes after five minutes by default, so these
+requests set `timeout: false` and leave the limit to the rules above.
 
 The authoritative unit is integer PCM samples. At 16,000 samples/second, the
 free month contains 57,600,000 samples. Report human-readable seconds in the
@@ -348,8 +381,8 @@ capture counts the converted provider samples and stops normally at the bound,
 finishes the stream and receives the transcript. It does not cancel
 and lose the captured result. The archived original is retained. The server
 independently refuses bytes beyond that bound; a malicious client cannot turn it
-into a longer request. Batch recovery validates its complete WAV duration and
-requests the required rounded duration before dispatch; recordings beyond the
+into a longer request. Batch recovery measures the archived original and
+requests its rounded duration before dispatch; recordings beyond the
 operation's maximum remain available for Listen/Export with a clear limit error.
 
 No separate cleanup or screenshot bytes are sent in this first operation. Future

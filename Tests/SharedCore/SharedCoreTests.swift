@@ -10,7 +10,7 @@ struct TranscriptionProviderContractTests {
         profile.preferredModel = TranscriptionProviderType.elevenLabsScribeV2.libraryModelID
         profile.cleanupEnabled = true
         let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: .clean))
-        #expect(plan.effectiveModel == TranscriptionProviderType.dictation.libraryModelID)
+        #expect(plan.effectiveModel == TranscriptionProviderType.sharedProfileModel.libraryModelID)
         #expect(!plan.cleanupEnabled)
         #expect(plan.providerOptions == ["transcribeStyle": "clean"])
     }
@@ -26,6 +26,7 @@ struct TranscriptionProviderContractTests {
 
     @Test func historicalModelIDsStayReadable() {
         #expect(TranscriptionProviderType(libraryModelID: "elevenlabs/scribe_v2/batch") == .elevenLabsScribeV2)
+        #expect(TranscriptionProviderType.displayName(libraryModelID: TranscriptionProviderType.sharedProfileModel.libraryModelID) == "Microsoft MAI-Transcribe-2 (Clean)")
     }
 }
 

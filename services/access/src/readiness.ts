@@ -2,7 +2,7 @@ import type { AccessConfig } from "./config";
 import { boundedBytes, parseJSON, record } from "./protocol";
 
 export async function checkRouter(config: AccessConfig) {
-  const signal = AbortSignal.timeout(3000);
+  const signal = AbortSignal.timeout(6000);
   const response = await fetch(`${config.routerOrigin}/health`, {
     signal,
     redirect: "error",

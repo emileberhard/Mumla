@@ -25,12 +25,10 @@ CloudKit entitlements do not provide server-enforced per-app append-only
 access; the narrow publisher API is an application boundary.
 
 Account changes invalidate leases and isolate cached state and pending writes.
-SpeechKit assigns ownerless captures to the confirmed account on its own; a
-capture expected for another account waits for that account and is never
-adopted. Older local Mumla history has no proven owner, so
-it stays separate until it is inspected and explicitly reconciled; it is never
-assigned to the current account or included in that account's backup
-implicitly.
+Mumla binds each attempt to its partition, plan or active access session
+at capture time. Unowned attempts stay in the local inbox for explicit
+reconciliation. A later sign-in cannot claim them. Older local history
+also stays separate until inspected and explicitly reconciled.
 
 Producer storage is capped at 512 MiB. Each publication pass releases the
 oldest fully uploaded originals whose capture and chunks still exist in CloudKit
@@ -82,7 +80,7 @@ model or cleanup controls and always dictates with MAI-Transcribe-2.5 without
 separate cleanup; Transcribe Word for Word, a synced setting, picks the model's
 clean or verbatim style and each plan records it. Spoken Languages in Settings is the one place for languages, and it
 edits exactly what dictation reads: `UnifiedDictationLibrary.dictationProfileSource`
-is the one decision behind both `prepareCapture` and the section's owner.
+is the one decision behind both `capturePlan` and the section's owner.
 Settings applies it to the library's cached profile state and capture to the
 store's live state, so the two can disagree briefly during a refresh. A
 ready shared profile owns languages (an empty list means Automatic). Without
@@ -103,9 +101,39 @@ shared profile's dictionary is the uploaded vocabulary and lags pending edits. L
 and delivery behavior remain host-owned.
 
 No screen shows archival status, ownership or storage. Original sealing runs
-independently of text delivery and is drained by its library owner. Mumla ends
-microphone buffering before overlapping original sealing and provider
-finalization. PCM journals remain recoverable throughout sealing.
+independently of text delivery. Mumla ends microphone buffering before
+overlapping original sealing and provider finalization. PCM journals remain
+recoverable throughout sealing.
+
+## No dictation is lost
+
+`UnfinishedDictations` owns every dictation from start to History on both apps,
+with the library on or off. The order is what makes it safe:
+
+1. Save the ID, owner and launch in `DictationInbox` before input.
+2. Journal audio with a detached `DictationCaptureWriter`.
+3. Count the send when the live stream ends and persist the answer before
+   pasting. A failed stream reserves its retry before resending a complete
+   original, reusing an unopened grant.
+4. Save the recording and any text to persistent history. Read failures
+   and a memory-only store leave the entry pending.
+
+Recovery waits for a matching owner, an expired capture lease and available
+minutes. Launch, a
+confirmed account, new minutes, a regained network, wake and activation start a
+pass at once; otherwise `TranscriptionRetries` follows `DictationRetrySchedule`
+and then every ten minutes, and on iOS the background refresh task runs one pass.
+
+A resend after an unanswered send can charge the same speech twice, so an entry
+counts each send before it leaves, takes the count back when the service never
+dispatched it, and stops at three. The recording then keeps its Transcribe Again
+button, as does one the service cannot take. The third send waits until ten
+minutes after the second, so one bad connection cannot use them all; Transcribe
+Again never waits. Cancellation keeps the recording. If replacing the entry
+fails, renaming it with a `.canceled` suffix records that decision. A tap
+shorter than half a second without text leaves no row. Text that arrives after a
+minute, with another app in front (Mac) or in another document (keyboard), goes
+to Transcripts without being pasted.
 
 The implementation follows Apple's [Task lifetime contract](https://developer.apple.com/documentation/swift/task)
 and [structured-concurrency guidance](https://developer.apple.com/videos/play/wwdc2023/10170/).
@@ -153,6 +181,15 @@ store, so a recreated store rebuilds everything and a launch costs only what
 changed. Nothing is mirrored in memory and no pass scans the whole catalog;
 agent requests and exports read the catalog on demand.
 
+CloudKit announces changes with silent pushes, which Apple rations: its
+guidance is two or three an hour, and every dictation sends three. Within that
+ration a Mac hears of a dictation in a second; past it, pushes came exactly
+every 30 minutes, for as long as two days in December 2026. So on the Mac,
+`MumlaDataStore.followCloud` also checks both zones every minute for as long as
+the account's lease lasts, and a push only makes it faster. Waking from sleep
+checks at once if a minute has passed. iOS suspends the app instead, and
+Transcripts there fetches as it appears.
+
 While Transcripts is visible the receiver polls on `VisibleRefreshSchedule`,
 1 s after a change and backing off to 60 s, beside the legacy zone fetch every
 60 s. `LibraryActivity` turns receiver events into the navigation subtitle only
@@ -186,11 +223,11 @@ one afterwards.
 
 ## Publication lifetime and diagnostics
 
-The library owns one coalesced producer task. Sealing enters its background
-work owner before `finish()` starts and admits publication before releasing
-that work. Result writes follow the same pattern, so overlapping operations
+The library owns one coalesced producer task. `UnfinishedDictations` holds
+background time from the stop through sealing, resending and saving, and
+adoption admits publication before that hold ends. Result writes follow the same pattern, so overlapping operations
 share one UIKit background assertion until idle. Expiration cancels the pass
-and ends the assertion. Finishing a seal after expiration cannot start another
+and ends the assertion. Adopting a recording after expiration cannot start another
 pass in that expired work interval; durable originals and receipts let later
 admitted work resume.
 The Mac implementation needs no UIKit assertion.

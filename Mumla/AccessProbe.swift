@@ -19,7 +19,6 @@ enum AccessProbe {
         var forgedProof: Rejection?
         var transcribeAgain: Transcription?
         var grantedRealtime: Transcription?
-        var grantedBatch: Transcription?
         var voicesOnRequest: Voices?
         var voicesDiarized: Voices?
         var voicesAtSpeakerTurn: Voices?
@@ -35,7 +34,7 @@ enum AccessProbe {
             if let proofLifetime { return health?.ready == true && proofLifetime.expired?.rejectedAsIdentity == true }
             return health?.ready == true && enrolledNatively && freshProof?.status == 201
                 && replayedProof != nil && forgedProof?.rejectedAsIdentity == true
-                && transcribeAgain?.passed == true && grantedRealtime?.passed == true && grantedBatch?.passed == true
+                && transcribeAgain?.passed == true && grantedRealtime?.passed == true
                 && voicesOnRequest?.passed == true && voicesOnRequest?.request == "watcher"
                 && voicesDiarized?.passed == true && voicesAtSpeakerTurn?.passed == true && voicesAtSpeakerTurn?.request == "transcript"
                 && pacedCompletion?.passed == true && pacedCompletion?.reachedBound == false
@@ -76,17 +75,9 @@ enum AccessProbe {
         }
     }
     private struct InFlightEnvelope: Decodable { let allowance: InFlight }
-    private nonisolated struct ProbeGrants: DictationGrants {
-        let access: MumlaAccess
-
-        func grant(maximumAudioSeconds: Int) async throws -> AccessGrant {
-            try await access.grant(maximumAudioSeconds: maximumAudioSeconds)
-        }
-    }
-
     private static let languages = ["en", "sv"]
     private static let vocabulary = (1...10_001).map { "T\($0)" }
-    private static let pacedSeconds = 150
+    private static let pacedSeconds = ProcessInfo.processInfo.environment["MUMLA_ACCESS_PROBE_PACED_SECONDS"].flatMap(Int.init) ?? 150
     private static let speakerTurnAttempts = 3
     private static let boundedGrantSeconds = 10
     private static let canceledAfterSeconds = 20
@@ -159,28 +150,21 @@ enum AccessProbe {
         receipt.enrolledNatively = store.hasSession
         receipt.stage = "transcribe-again"
 
-        let original = try OriginalAudioWriter.encode(contentsOf: fixture)
+        let original = try await OriginalAudioWriter.encode(contentsOf: fixture)
         defer { try? FileManager.default.removeItem(at: original) }
-        let wav = try await OriginalAudio.providerWAV(from: original, fileType: .caf)
+        let speech = try await OriginalAudio.pcm16(from: original)
         let started = ContinuousClock.now
-        let text = try await AccessTranscriber(access: access, voice: { nil }).transcribe(wav: wav, languageHints: languages, customVocabulary: vocabulary, style: .verbatim).text
+        let request = DictationRequest(languages: languages, vocabulary: vocabulary, style: .verbatim)
+        let again = await GrantedDictation.transcribe(original: original, request: request, grants: access, voice: nil)
+        guard again.disposition == .complete else { throw again.failure ?? AccessFailure.serviceUnavailable }
+        let text = again.text ?? ""
         receipt.transcribeAgain = Transcription(
-            audioSeconds: Double(wav.count - PCM16WAVHeader.byteCount) / Double(2 * AccessGrant.sampleRate), streamedSeconds: 0,
+            audioSeconds: Double(speech.count) / Double(2 * AccessGrant.sampleRate), streamedSeconds: 0,
             finishToFinalMilliseconds: milliseconds(started.duration(to: .now)), characters: text.count, anchors: anchors(in: text)
         )
 
         receipt.stage = "granted-dictation"
-        let grants = ProbeGrants(access: access)
-        let request = DictationRequest(languages: languages, vocabulary: vocabulary, style: .verbatim)
-        let speech = Data(wav.dropFirst(PCM16WAVHeader.byteCount))
-        receipt.grantedRealtime = try await grantedRealtime(speech, original: original, request: request, grants: grants)
-        let batchStarted = ContinuousClock.now
-        let batched = await GrantedDictation.transcribe(original: original, request: request, grants: grants, voice: nil)
-        guard batched.disposition == .complete else { throw batched.failure ?? AccessFailure.serviceUnavailable }
-        receipt.grantedBatch = Transcription(
-            audioSeconds: Double(speech.count) / Double(2 * AccessGrant.sampleRate), streamedSeconds: 0,
-            finishToFinalMilliseconds: milliseconds(batchStarted.duration(to: .now)), characters: batched.text?.count ?? 0, anchors: anchors(in: batched.text ?? "")
-        )
+        receipt.grantedRealtime = try await grantedRealtime(speech, original: original, request: request, grants: access)
 
         receipt.stage = "voices"
         let fixtures = fixture.deletingLastPathComponent()
@@ -195,9 +179,12 @@ enum AccessProbe {
         twoVoices.append(try await providerPCM(of: fixtures.appending(path: "en-teen-note.wav")))
         twoVoices.append(Data(repeating: 0, count: AccessGrant.sampleRate * 2))
         receipt.voicesOnRequest = try await streamVoices(twoVoices, access: access, voice: voice, failures: failures, other: "charger")
-        let batch = try await AccessTranscriber(access: access, voice: { voice })
-            .transcribe(wav: try RealtimePCM16WAVFile.data(pcmData: twoVoices, sampleRate: AccessGrant.sampleRate), languageHints: languages, customVocabulary: vocabulary, style: .clean)
-        receipt.voicesDiarized = Voices(text: batch.text, outcome: batch.voices, unfilteredText: batch.unfilteredText,
+        let twoVoicesFile = profileDirectory.appending(path: "two-voices.wav")
+        try RealtimePCM16WAVFile.write(pcmData: twoVoices, sampleRate: AccessGrant.sampleRate, to: twoVoicesFile)
+        let batch = await GrantedDictation.transcribe(
+            original: twoVoicesFile, request: DictationRequest(languages: languages, vocabulary: vocabulary, style: .clean), grants: access, voice: voice)
+        guard batch.disposition == .complete else { throw batch.failure ?? AccessFailure.serviceUnavailable }
+        receipt.voicesDiarized = Voices(text: batch.text ?? "", outcome: batch.transcript?.voices, unfilteredText: batch.transcript?.unfilteredText,
                                         failures: failures.withLock { $0 }, other: "charger", request: nil)
         var shortRemark = try await providerPCM(of: fixtures.appending(path: "en-short-long-rushed.wav"))
         shortRemark.append(Data(repeating: 0, count: AccessGrant.sampleRate / 10 * 2))
@@ -210,7 +197,7 @@ enum AccessProbe {
             guard !voices.brokeLine else { break }
         }
 
-        let paced = pacedPCM(speech: wav.dropFirst(PCM16WAVHeader.byteCount))
+        let paced = pacedPCM(speech: speech)
         receipt.stage = "paced-completion"
         let remaining = try await client.allowance().remaining
         let reader = InFlightReader(origin: configuration.origin, transport: transport, store: store)
@@ -233,9 +220,9 @@ enum AccessProbe {
     }
 
     private static func providerPCM(of fixture: URL) async throws -> Data {
-        let original = try OriginalAudioWriter.encode(contentsOf: fixture)
+        let original = try await OriginalAudioWriter.encode(contentsOf: fixture)
         defer { try? FileManager.default.removeItem(at: original) }
-        return Data(try await OriginalAudio.providerWAV(from: original, fileType: .caf).dropFirst(PCM16WAVHeader.byteCount))
+        return try await OriginalAudio.pcm16(from: original)
     }
 
     private struct UntrustedSyntheticVoice: Error {}
@@ -258,9 +245,8 @@ enum AccessProbe {
     private static func streamVoices(_ pcm: Data, access: MumlaAccess, voice: OnlyMyVoice, failures: OSAllocatedUnfairLock<[String]>,
                                      other: String) async throws -> Voices {
         let grant = Task { try await access.grant(maximumAudioSeconds: AccessGrant.maximumAudioSeconds) }
-        let session = RealtimeDictationProviderConfiguration(
-            grant: grant, customVocabulary: vocabulary, languageHints: languages, transcriptStyle: .clean, voice: voice, onAudioLimitReached: {}
-        ).makeSession()
+        let session = GrantedRealtimeTranscriptionSession(grant: grant, languageHints: languages, customVocabulary: vocabulary, style: .clean,
+                                                          voice: Task { voice }, onAudioLimitReached: {})
         let dictation = RealtimeDictation(session: session)
         let bytesPerSecond = dictation.sampleRate * 2
         let started = ContinuousClock.now
@@ -275,8 +261,8 @@ enum AccessProbe {
                       failures: failures.withLock { $0 }, other: other, request: await session.timing.labelRequest)
     }
 
-    private static func grantedRealtime(_ speech: Data, original: URL, request: DictationRequest, grants: ProbeGrants) async throws -> Transcription {
-        let dictation = GrantedDictation.live(id: UUID(), request: request, grants: grants, grant: GrantedDictation.requestGrant(from: grants),
+    private static func grantedRealtime(_ speech: Data, original: URL, request: DictationRequest, grants: any DictationGrants) async throws -> Transcription {
+        let dictation = GrantedDictation.live(request: request, grants: grants, grant: GrantedDictation.requestGrant(from: grants),
                                               voice: nil) {}
         let bytesPerSecond = dictation.sampleRate * 2
         let started = ContinuousClock.now
@@ -286,7 +272,7 @@ enum AccessProbe {
             dictation.append(speech.subdata(in: offset..<end))
         }
         let stopped = ContinuousClock.now
-        let outcome = await dictation.finish { original }
+        let outcome = await dictation.finish { _ in original }
         guard outcome.disposition == .complete else { throw outcome.failure ?? AccessFailure.serviceUnavailable }
         let text = outcome.text ?? ""
         let streamed = Double(speech.count) / Double(bytesPerSecond)
@@ -310,10 +296,10 @@ enum AccessProbe {
     ) async throws -> (completion: Transcription?, streamedSeconds: Double) {
         let grant = Task { try await access.grant(maximumAudioSeconds: grantSeconds) }
         let limitReached = OSAllocatedUnfairLock(initialState: false)
-        let dictation = RealtimeDictation(session: RealtimeDictationProviderConfiguration(
-            grant: grant, customVocabulary: vocabulary, languageHints: languages, transcriptStyle: .clean, voice: nil,
+        let dictation = RealtimeDictation(session: GrantedRealtimeTranscriptionSession(
+            grant: grant, languageHints: languages, customVocabulary: vocabulary, style: .clean, voice: nil,
             onAudioLimitReached: { limitReached.withLock { $0 = true } }
-        ).makeSession())
+        ))
         let bytesPerSecond = dictation.sampleRate * 2
         let chunk = bytesPerSecond / 10
         let started = ContinuousClock.now

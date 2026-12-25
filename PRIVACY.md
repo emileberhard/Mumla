@@ -24,7 +24,10 @@ session runs. Mumla keeps no audio from outside a dictation.
 
 Before transcribing, Mumla saves the original audio of every dictation on your
 device, including dictations that fail, are very short or are canceled, so a
-failed transcription can be retried. The keyboard writes its recordings into the
+failed transcription can be retried. While a dictation is unfinished, Mumla also
+keeps its time, state, account reference and any text until saved in history.
+If ownership is unknown, the recording stays separate on this device.
+The keyboard writes its recordings into the
 container it shares with the app, which moves them into your history the next
 time it runs.
 
@@ -33,8 +36,10 @@ time it runs.
 Mumla sends each dictation to Microsoft's MAI-Transcribe-2.5 speech model on
 Azure. Microsoft receives the audio while you speak, together with your
 dictation languages, dictionary terms, which help it recognize names and
-words, and whether you chose word-for-word transcripts. If that fails, and when you use Transcribe Again, Mumla sends the saved
-recording again. Mumla never captures your screen.
+words, and whether you chose word-for-word transcripts. If no text comes back,
+Mumla sends the saved recording again by itself, also after it has been
+restarted, and it does so when you use Transcribe Again. Canceled or
+incomplete recordings are never resent automatically. Mumla never captures your screen.
 
 The official builds send each recording to Mumla's access service, which the
 maintainer operates, over an encrypted connection through Cloudflare's network. The service
@@ -137,8 +142,10 @@ maintainer, can read that database. Transcripts, dictionary terms and recording
 details are stored in CloudKit's encrypted fields, which your device encrypts
 with keys from your iCloud Keychain before uploading; recordings are stored as
 CloudKit assets, which iCloud encrypts. With Advanced Data Protection on, only
-your devices hold these keys. Settings such as your languages sync through
-iCloud key-value storage.
+your devices hold these keys. Settings such as your languages, and words
+suggested for your dictionary with the spellings they were heard as, sync
+through iCloud key-value storage. The suggestions key includes a hash of
+your account identifier to keep accounts separate.
 
 Mumla never deletes recordings on its own. Deleting or clearing transcripts in
 Transcripts removes them from your devices and iCloud and keeps their recordings;

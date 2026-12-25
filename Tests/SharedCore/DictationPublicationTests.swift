@@ -1,4 +1,3 @@
-import AVFAudio
 import CloudKit
 @testable import DictationLibrary
 import Foundation
@@ -6,20 +5,12 @@ import Testing
 
 @MainActor
 @Suite struct DictationPublicationTests {
-    @Test func sealingAndLateResultsShareOneHoldThroughPublication() async throws {
+    @Test func adoptionAndALateResultShareOneHoldThroughPublication() async throws {
         let fixture = try await fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let prepared = try #require(try await fixture.library.prepareCapture(context: .chat))
-        let writer = try OriginalAudioWriter(dictation: prepared)
-        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-        let audio = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
-        audio.frameLength = 4_800
-        let samples = try #require(audio.floatChannelData?[0])
-        for index in 0..<4_800 { samples[index] = Float(sin(Double(index) * 0.1)) * 0.2 }
-        writer.write(audio)
-        _ = try await writer.finishArchived()
+        let id = try await adoptRecording(fixture)
         await fixture.cloud.waitUntilHeld()
-        try await fixture.library.recordProviderOutput("Synthetic result", captureID: prepared.id, model: "synthetic")
+        _ = try await fixture.library.recordTranscript("Synthetic result", captureID: id, model: "synthetic")
         #expect(fixture.background.holds == 1)
         #expect(fixture.background.releases == 0)
         await fixture.cloud.release()
@@ -30,19 +21,22 @@ import Testing
         #expect(await fixture.cloud.resultCount == 1)
     }
 
+    @Test func aTranscriptIsRecordedOnceForACapture() async throws {
+        let fixture = try await fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let id = try await adoptRecording(fixture)
+        let first = try await fixture.library.recordTranscript("Synthetic result", captureID: id, model: "synthetic")
+        let again = try await fixture.library.recordTranscript("Synthetic result", captureID: id, model: "synthetic")
+        #expect(again.id == first.id)
+        #expect(try await fixture.library.store.entry(for: id)?.results.count == 1)
+        fixture.background.expire()
+        await fixture.cloud.release()
+    }
+
     @Test func expirationCancelsPublicationAndReleasesBackgroundTime() async throws {
         let fixture = try await fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let prepared = try #require(try await fixture.library.prepareCapture(context: .chat))
-        let writer = try #require(prepared.writer)
-        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-        let audio = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
-        audio.frameLength = 4_800
-        let samples = try #require(audio.floatChannelData?[0])
-        samples.initialize(repeating: 0.1, count: 4_800)
-        try writer.configure(format: format)
-        writer.append(audio)
-        try await fixture.library.finish(writer)
+        _ = try await adoptRecording(fixture)
         await fixture.cloud.waitUntilHeld()
         fixture.background.expire()
         #expect(fixture.background.releases == 1)
@@ -55,77 +49,51 @@ import Testing
         #expect(fixture.background.releases == 1)
     }
 
-    @Test func expirationBeforeSealingFinishesDoesNotAdmitPublication() async throws {
+    @Test func expirationBeforeAdoptionFinishesDoesNotAdmitPublication() async throws {
         let fixture = try await fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let prepared = try #require(try await fixture.library.prepareCapture(context: .chat))
-        let writer = try #require(prepared.writer)
-        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-        let audio = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
-        audio.frameLength = 4_800
-        let samples = try #require(audio.floatChannelData?[0])
-        samples.initialize(repeating: 0.1, count: 4_800)
-        try writer.configure(format: format)
-        writer.append(audio)
         fixture.background.expireOnHold = true
-        try await fixture.library.finish(writer)
+        _ = try await adoptRecording(fixture)
         #expect(try await fixture.library.store.status().pendingCaptureCount == 1)
         #expect(await fixture.cloud.createCount == 0)
         #expect(fixture.background.holds == 1)
         #expect(fixture.background.releases == 1)
     }
 
-    @Test func aCaptureSealedDuringAPassIsIncludedBeforePublishReturns() async throws {
+    @Test func aCaptureAdoptedDuringAPassIsIncludedBeforePublishReturns() async throws {
         let fixture = try await fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let first = try #require(try await fixture.library.prepareCapture(context: .chat))
-        let second = try #require(try await fixture.library.prepareCapture(context: .chat))
-        try appendAudio(to: #require(first.writer))
-        try appendAudio(to: #require(second.writer))
-        try await fixture.library.finish(#require(first.writer))
+        let first = try await adoptRecording(fixture)
         await fixture.cloud.waitUntilHeld()
-        try await fixture.library.finish(#require(second.writer))
+        let second = try await adoptRecording(fixture)
         await fixture.cloud.release()
         let status = try await fixture.library.publish()
         #expect(status.pendingCaptureCount == 0)
         let names = await fixture.cloud.captureNames
-        #expect(Set(names) == Set(["capture-\(first.id.uuidString)", "capture-\(second.id.uuidString)"]))
+        #expect(Set(names) == Set(["capture-\(first.uuidString)", "capture-\(second.uuidString)"]))
     }
 
     @Test func anOfflinePassLeavesTheCapturePendingWithoutAFailure() async throws {
         let fixture = try await fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let prepared = try #require(try await fixture.library.prepareCapture(context: .chat))
-        let writer = try #require(prepared.writer)
-        try appendAudio(to: writer)
         await fixture.cloud.failCreates(CKError(.networkUnavailable))
-        try await fixture.library.finish(writer)
+        _ = try await adoptRecording(fixture)
         await #expect(throws: DictationLibraryError.cloudFailure(domain: CKErrorDomain, code: CKError.networkUnavailable.rawValue)) { try await fixture.library.publish() }
         let status = try await fixture.library.store.status()
         #expect(status.pendingCaptureCount == 1)
         #expect(status.failures.isEmpty)
     }
 
-    @Test func anEmptyCaptureStillAcceptsTheResultAfterFinish() async throws {
-        let fixture = try await fixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let prepared = try #require(try await fixture.library.prepareCapture(context: .chat))
-        await #expect(throws: DictationLibraryError.noAudio) { try await fixture.library.finish(#require(prepared.writer)) }
-        await fixture.background.waitUntilReleased()
-        try await fixture.library.recordProviderOutput("", captureID: prepared.id, model: "synthetic")
-        _ = try await fixture.library.publish()
-        #expect(try await fixture.library.store.capture(id: prepared.id) != nil)
-        #expect(try await fixture.library.store.entries().first?.results.count == 1)
-    }
-
-    private func appendAudio(to writer: DictationCaptureWriter) throws {
-        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-        let audio = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
-        audio.frameLength = 4_800
-        let samples = try #require(audio.floatChannelData?[0])
-        for index in 0..<4_800 { samples[index] = Float(sin(Double(index) * 0.1)) * 0.2 }
-        try writer.configure(format: format)
-        writer.append(audio)
+    private func adoptRecording(_ fixture: (root: URL, library: UnifiedDictationLibrary, cloud: PublicationCloud, background: TestDictationBackgroundExecution)) async throws -> UUID {
+        let planned = try #require(try await fixture.library.capturePlan(context: .chat))
+        let id = UUID()
+        let folder = fixture.root.appending(path: "inbox/\(id.uuidString)", directoryHint: .isDirectory)
+        let writer = try DictationCaptureWriter.detached(id: id, plan: planned.plan, source: "synthetic", expectedAccount: planned.account,
+                                                         folder: folder, capacityBytes: DictationInbox.capacityBytes)
+        try SyntheticCapture.appendAudio(to: writer)
+        _ = try await writer.finish()
+        _ = try await fixture.library.adoptCapture(id: id, folder: folder)
+        return id
     }
 
     @Test func diagnosticsRetainTypedCodesWithoutRecordContent() {
@@ -163,17 +131,12 @@ final class TestDictationBackgroundExecution: DictationBackgroundExecution {
     var releases = 0
     var expireOnHold = false
     private var expiration: (@MainActor () -> Void)?
-    private var releasedWaiter: CheckedContinuation<Void, Never>?
-    func waitUntilReleased() async {
-        if releases > 0 { return }
-        await withCheckedContinuation { releasedWaiter = $0 }
-    }
     func hold(onExpiration: @escaping @MainActor () -> Void) {
         holds += 1
         expiration = onExpiration
         if expireOnHold { onExpiration() }
     }
-    func release() { releases += 1; expiration = nil; releasedWaiter?.resume(); releasedWaiter = nil }
+    func release() { releases += 1; expiration = nil }
     func expire() { expiration?() }
     func reset() { holds = 0; releases = 0 }
 }

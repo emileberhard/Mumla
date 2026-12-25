@@ -491,6 +491,8 @@ private struct TryItStep: View {
                 Text("again when you're done")
             case (.processing, _), (.success, _):
                 Text("Transcribing…")
+            case (.notice(let message), _):
+                Text(message)
             case (.error(let message), _):
                 Text(message)
                     .foregroundStyle(.orange)

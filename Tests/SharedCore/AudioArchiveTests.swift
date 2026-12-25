@@ -1,3 +1,4 @@
+import DictationLibrary
 import SpeakerRecognition
 import AVFAudio
 import CloudKit
@@ -324,7 +325,7 @@ struct AudioArchiveTests {
     @Test @MainActor func opusReceivedByOlderClientIsRelabeledAndRestoresFromCloudRecords() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let encoded = try OriginalAudioWriter.encode(contentsOf: SyntheticSpeechFixture.url)
+        let encoded = try await OriginalAudioWriter.encode(contentsOf: SyntheticSpeechFixture.url)
         defer { try? FileManager.default.removeItem(at: encoded) }
         let data = try Data(contentsOf: encoded)
         var opus = info(for: data)
@@ -347,7 +348,7 @@ struct AudioArchiveTests {
         #expect(try store.recordingInfo(for: opus.id) == opus)
         let relabeled = try #require(store.audioArchive.localAudioURL(opus))
         #expect(relabeled.deletingLastPathComponent() == store.audioArchive.offloadDirectory)
-        #expect(try await store.providerWAV(for: opus.id).prefix(4) == Data("RIFF".utf8))
+        #expect(try await OriginalAudioReader(url: store.audioFile(for: opus.id)).sampleCount > 0)
 
         try FileManager.default.removeItem(at: relabeled)
         let receiver = AudioRecordingPersistence(container: store.container, archive: store.audioArchive)
@@ -357,8 +358,10 @@ struct AudioArchiveTests {
         #expect(try Data(contentsOf: #require(store.audioArchive.localAudioURL(opus))) == data)
     }
 
-    @Test func originalAudioIsCompactOpusAndDecodesToProviderWAV() async throws {
-        let writer = try OriginalAudioWriter()
+    @Test func originalAudioIsCompactOpusAndDecodesToProviderPCM() async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let writer = try originalWriter(in: folder)
         for (format, seconds) in [
             (OriginalAudioWriter.format, 2),
             (try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)), 1),
@@ -373,24 +376,29 @@ struct AudioArchiveTests {
             }
             writer.write(buffer)
         }
-        let url = try writer.finish()
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = try await writer.finish()
 
         let file = try AVAudioFile(forReading: url)
         #expect(file.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatOpus)
         #expect(file.fileFormat.sampleRate == 48_000)
         #expect(file.length == 3 * 48_000)
         let bytes = try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
-        #expect(bytes < 3 * Int(OriginalAudioWriter.bitRate) / 8 + 16_384)
-
-        let wav = try await OriginalAudio.providerWAV(from: url, fileType: .caf)
-        #expect(wav.count == 44 + 3 * OriginalAudio.batchProviderSampleRate * 2)
-        #expect(throws: OriginalAudioError.self) { try writer.finish() }
+        #expect(bytes < 3 * 96_000 / 8 + 16_384)
+        #expect(try await OriginalAudio.pcm16(from: url).count == 3 * AccessGrant.sampleRate * 2)
     }
 
-    @Test func emptyOriginalAudioIsRejectedAndRemoved() throws {
-        let writer = try OriginalAudioWriter()
-        #expect(throws: OriginalAudioError.self) { try writer.finish() }
-        #expect(!FileManager.default.fileExists(atPath: writer.url.path))
+    @Test func aRecordingWithoutAudioHasNoOriginal() async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let writer = try originalWriter(in: folder)
+        await #expect(throws: DictationLibraryError.noAudio) { try await writer.finish() }
+    }
+
+    private func originalWriter(in folder: URL) throws -> OriginalAudioWriter {
+        let id = UUID()
+        return try OriginalAudioWriter(DictationCaptureWriter.detached(
+            id: id, plan: .local(languages: [], dictionary: [], style: .clean), source: "synthetic", expectedAccount: nil,
+            folder: folder.appending(path: id.uuidString, directoryHint: .isDirectory), capacityBytes: DictationInbox.capacityBytes
+        ))
     }
 }

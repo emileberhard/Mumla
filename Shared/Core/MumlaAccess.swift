@@ -17,9 +17,9 @@ final class MumlaAccess {
 
         var blockingFailure: AccessFailure? {
             switch self {
-            case .iCloudUnavailable(let status): .iCloudUnavailable(status)
+            case .iCloudUnavailable(let status) where AccessFailure.iCloudUnavailable(status).refusesDictation: .iCloudUnavailable(status)
             case .available(let allowance) where allowance.isExhausted: .allowanceExhausted
-            case .available, .checking, .serviceUnavailable: nil
+            case .available, .checking, .iCloudUnavailable, .serviceUnavailable: nil
             }
         }
 
@@ -102,6 +102,8 @@ final class MumlaAccess {
         }
     }
 
+    var sessionOwner: String? { get async { await client?.sessionOwner } }
+
     func accountToken() async throws -> UUID {
         guard let client else { throw AccessFailure.serviceUnavailable }
         return try await client.accountToken()
@@ -140,7 +142,7 @@ final class MumlaAccess {
         refreshTask?.cancel()
         refreshTask = nil
         state = .checking
-        await client?.endSession()
+        await client?.accountMayHaveChanged()
         refreshInBackground()
     }
 
@@ -172,3 +174,5 @@ final class MumlaAccess {
     }
     #endif
 }
+
+extension MumlaAccess: nonisolated DictationGrants {}

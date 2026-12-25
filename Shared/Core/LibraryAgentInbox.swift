@@ -14,47 +14,63 @@ nonisolated struct LibraryAgentRequest: Codable, Sendable {
     let offset: Int?
     let id: UUID?
     let terms: [String]?
+    var suggestions: [WordSuggestion]?
 
     func validate(now: Date) throws {
         guard formatVersion == 1, abs(createdAt.timeIntervalSince(now)) < 600,
               ["status", "list", "search", "audio", "export", "legacy-inspect", "legacy-reconcile",
-               "dictionary-list", "dictionary-add", "dictionary-remove"].contains(operation),
+               "dictionary-list", "dictionary-add", "dictionary-remove", "dictionary-suggest", "dictionary-suggestions"].contains(operation),
               (1...200).contains(limit ?? 50), (offset ?? 0) >= 0,
               (text?.utf8.count ?? 0) <= 4_096 else { throw LibraryAgentError.invalidRequest }
         if operation == "search", text?.isEmpty != false { throw LibraryAgentError.invalidRequest }
         if operation == "dictionary-add" || operation == "dictionary-remove" {
             guard let terms, !terms.isEmpty, terms.allSatisfy({ VocabularyTerm.identifier(for: $0) != nil }) else { throw LibraryAgentError.invalidRequest }
         }
+        if operation == "dictionary-suggest" {
+            guard let suggestions, WordSuggestion.areValid(suggestions) else { throw LibraryAgentError.invalidRequest }
+        }
         if operation == "audio", id == nil { throw LibraryAgentError.invalidRequest }
         if operation == "legacy-reconcile", accountHash?.count != 64 { throw LibraryAgentError.invalidRequest }
     }
+
+    var runsAlone: Bool { operation == "legacy-reconcile" }
+    var hasTimeLimit: Bool { operation != "export" && !runsAlone }
 }
 
 nonisolated enum LibraryAgentError: String, LocalizedError {
-    case invalidRequest, busy, accountChanged, unavailable, responseTooLarge
+    case invalidRequest, busy, accountChanged, unavailable, responseTooLarge, timedOut
     var errorDescription: String? {
         switch self {
         case .invalidRequest: "The request is invalid or expired. Create a new request."
-        case .busy: "Another library command is running. Inspect its result before retrying."
+        case .busy: "A reconciliation must run alone, or too many commands are kept. Inspect its result before retrying."
         case .accountChanged: "The verified iCloud account changed. Inspect the library again."
         case .unavailable: "The library is unavailable. Open Mumla and check Settings."
         case .responseTooLarge: "The result exceeds the command budget. Request a smaller page."
+        case .timedOut: "iCloud did not answer in time. A dictionary change may already be saved; list the dictionary before repeating it."
         }
     }
 }
 
 @MainActor
 final class LibraryAgentInbox {
+    private struct Running {
+        let runsAlone: Bool
+        let responseURL: URL
+        let work: Task<Void, Never>
+        let limit: Task<Void, Never>?
+    }
+
     private let directory: URL
+    private let timeLimit: Duration
     private let execute: @MainActor (LibraryAgentRequest) async throws -> Data
-    private(set) var task: Task<Void, Never>?
-    private var runningID: UUID?
+    private var running: [UUID: Running] = [:]
     #if os(iOS)
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     #endif
 
-    init(directory: URL, execute: @escaping @MainActor (LibraryAgentRequest) async throws -> Data) {
+    init(directory: URL, timeLimit: Duration = .seconds(300), execute: @escaping @MainActor (LibraryAgentRequest) async throws -> Data) {
         self.directory = directory
+        self.timeLimit = timeLimit
         self.execute = execute
     }
 
@@ -68,33 +84,26 @@ final class LibraryAgentInbox {
         let requestURL = folder.appendingPathComponent("request.json")
         let responseURL = folder.appendingPathComponent("response.json")
         guard isRegularDirectory(folder), isRegularFile(requestURL), !FileManager.default.fileExists(atPath: responseURL.path),
-              runningID != id else { return true }
-        if task != nil {
-            try? respond(to: responseURL, id: id, result: .failure(LibraryAgentError.busy))
-            return true
-        }
+              running[id] == nil else { return true }
         do {
             try prune(excluding: folder)
             let size = try requestURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             guard size <= 16_384 else { throw LibraryAgentError.invalidRequest }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .secondsSince1970
-            let request = try decoder.decode(LibraryAgentRequest.self, from: Data(contentsOf: requestURL))
+            guard let request = try? decoder.decode(LibraryAgentRequest.self, from: Data(contentsOf: requestURL)) else {
+                throw LibraryAgentError.invalidRequest
+            }
             try request.validate(now: .now)
-            runningID = id
+            guard request.runsAlone ? running.isEmpty : !running.values.contains(where: \.runsAlone) else { throw LibraryAgentError.busy }
             #if os(iOS)
-            backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Library agent command") { [weak self] in
-                self?.expire()
+            if backgroundTask == .invalid {
+                backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Library agent command") { [weak self] in
+                    self?.expire()
+                }
             }
             #endif
-            task = Task { [self] in
-                defer {
-                    task = nil
-                    runningID = nil
-                    #if os(iOS)
-                    endBackgroundTask()
-                    #endif
-                }
+            let work = Task {
                 let result: Result<Data, any Error>
                 do {
                     let data = try await execute(request)
@@ -102,17 +111,32 @@ final class LibraryAgentInbox {
                     guard data.count <= 8 * 1_024 * 1_024 else { throw LibraryAgentError.responseTooLarge }
                     result = .success(data)
                 } catch { result = .failure(error) }
-                try? respond(to: responseURL, id: id, result: result)
+                finish(id, with: result)
             }
+            let limit = request.hasTimeLimit ? Task {
+                do { try await Task.sleep(for: timeLimit) } catch { return }
+                finish(id, with: .failure(LibraryAgentError.timedOut))
+            } : nil
+            running[id] = Running(runsAlone: request.runsAlone, responseURL: responseURL, work: work, limit: limit)
         } catch {
             try? respond(to: responseURL, id: id, result: .failure(error))
         }
         return true
     }
 
+    private func finish(_ id: UUID, with result: Result<Data, any Error>) {
+        guard let finished = running.removeValue(forKey: id) else { return }
+        finished.work.cancel()
+        finished.limit?.cancel()
+        try? respond(to: finished.responseURL, id: id, result: result)
+        #if os(iOS)
+        if running.isEmpty { endBackgroundTask() }
+        #endif
+    }
+
     #if os(iOS)
     private func expire() {
-        task?.cancel()
+        for command in running.values { command.work.cancel() }
         endBackgroundTask()
     }
 
@@ -142,8 +166,8 @@ final class LibraryAgentInbox {
 
     private func prune(excluding active: URL) throws {
         let folders = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])
-        for folder in folders where folder != active && folder.lastPathComponent != runningID?.uuidString {
-            guard UUID(uuidString: folder.lastPathComponent) != nil, isRegularDirectory(folder) else { continue }
+        for folder in folders where folder != active {
+            guard let id = UUID(uuidString: folder.lastPathComponent), running[id] == nil, isRegularDirectory(folder) else { continue }
             let date = try folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantFuture
             if date < Date.now.addingTimeInterval(-3_600) { try FileManager.default.removeItem(at: folder) }
         }

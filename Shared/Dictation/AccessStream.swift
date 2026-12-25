@@ -9,38 +9,17 @@ nonisolated enum AccessTranscriptionError: Error, Equatable {
     case unsupportedAudio
 }
 
-nonisolated enum TranscriptionRecovery: Equatable {
-    case resendArchived
-    case refused(AccessFailure)
-    case keepForRetry
-    case canceled
-
-    init(after error: any Error) {
-        switch error {
-        case is CancellationError:
-            self = .canceled
-        case is RealtimeDictationNotStarted:
-            self = .resendArchived
-        case let failure as AccessFailure:
-            self = .refused(failure)
-        case RealtimeDictationError.connectionFailed(let underlying):
-            self = (underlying as? AccessFailure).map(Self.refused) ?? (underlying is CancellationError ? .canceled : .resendArchived)
-        case RealtimeDictationError.streamFailed(let underlying):
-            self = Self.isUndispatched(underlying) ? .resendArchived : .keepForRetry
-        default:
-            self = Self.isUndispatched(error) ? .resendArchived : .keepForRetry
-        }
-    }
-
-    static func isUndispatched(_ error: any Error) -> Bool {
-        guard case AccessStreamFailure.refused(let status, _) = error else { return false }
-        return status == 401 || status == 503
-    }
-}
-
 nonisolated enum AccessStreamFailure: Error, Equatable, StructuredDiagnosticError {
     case refused(status: Int, dictationID: String? = nil)
     case invalidReply
+
+    static func isUndispatched(_ error: any Error) -> Bool {
+        switch error {
+        case RealtimeDictationError.streamFailed(let underlying), RealtimeDictationError.commitFailed(let underlying): isUndispatched(underlying)
+        case AccessStreamFailure.refused(let status, _): status == 401 || status == 503
+        default: false
+        }
+    }
 
     var diagnosticCode: Int? {
         guard case .refused(let status, _) = self else { return nil }
@@ -236,15 +215,16 @@ nonisolated final class AccessStream: Sendable {
 
 actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
     nonisolated let sampleRate = AccessGrant.sampleRate
-    nonisolated var finalizationTimeout: Duration { .seconds(60) }
+    nonisolated var finalizationTimeout: Duration { .seconds(15) }
 
     private let grant: Task<AccessGrant, any Error>
     private let languageHints: [String]
     private let customVocabulary: [String]
     private let style: TranscriptStyle
     private let onAudioLimitReached: @Sendable () -> Void
-    private let voice: OnlyMyVoice?
-    private let voiceCheck: VoiceCheck?
+    private let profile: Task<OnlyMyVoice?, Never>?
+    private(set) var voice: OnlyMyVoice?
+    private var voiceCheck: VoiceCheck?
     private var voiceSamples = 0
     private var stream: AccessStream?
     private var continuation: AsyncThrowingStream<RealtimeTranscriptionEvent, any Error>.Continuation?
@@ -258,13 +238,17 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
     private(set) var unfilteredText: String?
 
     init(grant: Task<AccessGrant, any Error>, languageHints: [String], customVocabulary: [String], style: TranscriptStyle,
-         voice: OnlyMyVoice?, onAudioLimitReached: @escaping @Sendable () -> Void) {
+         voice: Task<OnlyMyVoice?, Never>?, onAudioLimitReached: @escaping @Sendable () -> Void) {
         self.grant = grant
         self.languageHints = languageHints
         self.customVocabulary = customVocabulary
         self.style = style
-        self.voice = voice
+        self.profile = voice
         self.onAudioLimitReached = onAudioLimitReached
+    }
+
+    func connectTranscription() async throws -> AsyncThrowingStream<RealtimeTranscriptionEvent, any Error> {
+        voice = await profile?.value
         do {
             voiceCheck = try voice.map { voice in
                 try VoiceCheck(profile: voice.profile, store: voice.store, startedAt: voice.startedAt) { stage, failure in
@@ -276,9 +260,6 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
             voices = .failed
             voice?.onFailure(.filter, DiagnosticError(error))
         }
-    }
-
-    func connectTranscription() async throws -> AsyncThrowingStream<RealtimeTranscriptionEvent, any Error> {
         let grant = try await grant.value
         guard !isDisconnected else { throw CancellationError() }
         let stream = try await AccessStream.open(grant, languages: languageHints, vocabulary: customVocabulary, speakers: voice?.speakers,

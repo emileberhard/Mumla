@@ -56,6 +56,12 @@ private struct TranscriptList: View {
                         .foregroundStyle(.orange)
                 }
             }
+            if let notice = coordinator.savedNotice {
+                Section {
+                    Label(notice, systemImage: "waveform.badge.checkmark")
+                        .foregroundStyle(.secondary)
+                }
+            }
             ForEach(TranscriptDay.grouping(items, by: \.createdAt)) { day in
                 Section {
                     ForEach(day.entries) { item in
@@ -187,7 +193,7 @@ struct TranscriptRow: View {
     @Environment(DictationCoordinator.self) private var coordinator
     @State private var copies = 0
 
-    private var isCopied: Bool { coordinator.copiedTranscript?.id == entry.id }
+    private var isCopied: Bool { coordinator.copiedTranscript?.isCopy(of: entry) == true }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -281,7 +287,7 @@ struct TranscriptView: View {
 
     private func content(_ entry: HistoryEntry, recording: AudioRecording?) -> some View {
         let recordingID = recording?.id
-        let isCopied = coordinator.copiedTranscript?.id == entry.id
+        let isCopied = coordinator.copiedTranscript?.isCopy(of: entry) == true
         let shown = showsEveryone ? entry.unfilteredText ?? entry.text : entry.text
         let isTranscribing = recordingID.map { coordinator.retries.transcribing.contains($0) } ?? false
         return ScrollView {

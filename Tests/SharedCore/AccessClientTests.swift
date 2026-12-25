@@ -71,7 +71,7 @@ struct AccessClientTests {
         #expect(store.current == nil)
     }
 
-    @Test func aSessionFromAnotherAccountIsNeverSent() async throws {
+    @Test func aSessionFromAnotherAccountIsRevokedAndReplaced() async throws {
         let service = StubAccessService()
         service.reply("POST /v1/sessions", 201, StubAccessService.session("s1", days: 30))
         service.reply("GET /v1/access", 200, StubAccessService.allowance)
@@ -79,7 +79,7 @@ struct AccessClientTests {
 
         _ = try await service.client(store: store).allowance()
 
-        #expect(service.requests.map(\.route) == ["POST /v1/sessions", "GET /v1/access"])
+        #expect(service.requests.map(\.route) == ["DELETE /v1/session", "POST /v1/sessions", "GET /v1/access"])
         #expect(service.requests.last?.authorization == "Bearer s1")
         #expect(store.current?.account == FakeAccessIdentity.account)
     }
@@ -166,6 +166,46 @@ struct AccessClientTests {
         #expect(service.requests.isEmpty)
     }
 
+    @Test func anAccountNotificationKeepsTheSessionUntilAnotherAccountIsConfirmed() async throws {
+        let service = StubAccessService()
+        service.reply("POST /v1/dictations", 201, StubAccessService.grant("g1", samples: 16_000))
+        service.reply("POST /v1/sessions", 201, StubAccessService.session("s1", days: 30))
+        service.reply("GET /v1/access", 200, StubAccessService.allowance)
+        let session = StoredAccessSession(token: "s0", expiresAt: .now + 20 * 86_400, account: FakeAccessIdentity.account, subject: FakeAccessIdentity.subject)
+        let store = MemoryAccessSessionStore(session)
+        let identity = FakeAccessIdentity(status: .couldNotDetermine)
+        let client = service.client(identity: identity, store: store)
+
+        await client.accountMayHaveChanged()
+        await #expect(throws: AccessFailure.iCloudUnavailable(.couldNotDetermine)) { try await client.reserve(maximumAudioSeconds: 110) }
+        #expect(store.current == session)
+        #expect(service.requests.isEmpty)
+
+        identity.change(to: .available)
+        _ = try await client.reserve(maximumAudioSeconds: 110)
+        #expect(store.current == session)
+        #expect(service.requests.map(\.authorization) == ["Bearer s0"])
+
+        identity.change(to: .available, account: "another-account")
+        await client.accountMayHaveChanged()
+        _ = try await client.allowance()
+        #expect(store.current?.token == "s1")
+        #expect(store.current?.account == "another-account")
+    }
+
+    @Test(arguments: [CKAccountStatus.noAccount, .restricted])
+    func aConfirmedSignOutForgetsAndRevokesTheSession(status: CKAccountStatus) async throws {
+        let service = StubAccessService()
+        let store = MemoryAccessSessionStore(.init(token: "s0", expiresAt: .now + 20 * 86_400, account: FakeAccessIdentity.account, subject: FakeAccessIdentity.subject))
+
+        await #expect(throws: AccessFailure.iCloudUnavailable(status)) {
+            try await service.client(identity: FakeAccessIdentity(status: status), store: store).allowance()
+        }
+
+        #expect(store.current == nil)
+        #expect(service.requests.map(\.route) == ["DELETE /v1/session"])
+    }
+
     @Test func endingTheSessionForgetsAndRevokesIt() async throws {
         let service = StubAccessService()
         service.reply("DELETE /v1/session", 204, "")
@@ -195,15 +235,19 @@ nonisolated final class MemoryAccessSessionStore: AccessSessionStore {
 nonisolated final class FakeAccessIdentity: AccessIdentity {
     static let account = "synthetic-account"
     static let subject = UUID(uuidString: "6F9619FF-8B86-4011-B42D-00C04FC964FF")!
-    private let status: CKAccountStatus
+    private let current: Mutex<(status: CKAccountStatus, account: String)>
     private let proofs = Mutex(0)
 
     init(status: CKAccountStatus = .available) {
-        self.status = status
+        current = Mutex((status, Self.account))
     }
 
-    func accountStatus() async throws -> CKAccountStatus { status }
-    func accountID() async throws -> String { Self.account }
+    func change(to status: CKAccountStatus, account: String = FakeAccessIdentity.account) {
+        current.withLock { $0 = (status, account) }
+    }
+
+    func accountStatus() async throws -> CKAccountStatus { current.withLock { $0.status } }
+    func accountID() async throws -> String { current.withLock { $0.account } }
     func webAuthToken() async throws -> String {
         "proof-\(proofs.withLock { $0 += 1; return $0 })"
     }
@@ -232,22 +276,27 @@ nonisolated final class StubAccessService: Sendable {
         #"{"token":"\#(token)","claim_expires_at":"2026-11-01T00:00:30Z","request_deadline":"2026-11-01T00:15:00Z","audio_limit_samples":\#(samples),"allowance":{"limit_seconds":3600,"used_seconds":10.5,"in_flight_seconds":600,"resets_at":"2026-12-01T00:00:00Z"}}"#
     }
 
-    let origin = URL(string: "https://\(UUID().uuidString.lowercased()).access.test")!
-    private let state = Mutex<(replies: [String: [(Int, String)]], requests: [Request])>(([:], []))
+    let origin: URL
+    private let state = Mutex<(replies: [String: [(Int, String)]], standing: [String: (Int, String)], requests: [Request])>(([:], [:], []))
 
-    init() {
-        StubAccessProtocol.services.withLock { $0[origin.host()!] = self }
+    init(origin: URL = URL(string: "https://\(UUID().uuidString.lowercased()).access.test")!) {
+        self.origin = origin
+        StubAccessProtocol.services.withLock { $0[StubAccessProtocol.key(origin)] = self }
     }
 
     deinit {
-        let host = origin.host()!
-        StubAccessProtocol.services.withLock { _ = $0.removeValue(forKey: host) }
+        let key = StubAccessProtocol.key(origin)
+        StubAccessProtocol.services.withLock { _ = $0.removeValue(forKey: key) }
     }
 
     var requests: [Request] { state.withLock { $0.requests } }
 
     func reply(_ route: String, _ status: Int, _ body: String) {
         state.withLock { $0.replies[route, default: []].append((status, body)) }
+    }
+
+    func alwaysReply(_ route: String, _ status: Int, _ body: String) {
+        state.withLock { $0.standing[route] = (status, body) }
     }
 
     func client(
@@ -270,7 +319,7 @@ nonisolated final class StubAccessService: Sendable {
         )
         return state.withLock { state in
             state.requests.append(recorded)
-            guard var queue = state.replies[route], !queue.isEmpty else { return (500, "") }
+            guard var queue = state.replies[route], !queue.isEmpty else { return state.standing[route] ?? (500, "") }
             let reply = queue.removeFirst()
             state.replies[route] = queue
             return reply
@@ -295,11 +344,13 @@ nonisolated final class StubAccessService: Sendable {
 nonisolated final class StubAccessProtocol: URLProtocol {
     static let services = Mutex<[String: StubAccessService]>([:])
 
+    static func key(_ url: URL) -> String { "\(url.host() ?? ""):\(url.port ?? 0)" }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let url = request.url, let service = Self.services.withLock({ $0[url.host() ?? ""] }) else {
+        guard let url = request.url, let service = Self.services.withLock({ $0[Self.key(url)] }) else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
             return
         }

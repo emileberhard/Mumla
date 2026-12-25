@@ -37,6 +37,31 @@ whichever route now resolves. Starting it supersedes older claims. The
 automatic-start haptic fires when that attempt records. Opening
 the app normally starts no session.
 
+### What blocks the keyboard, and what clears it
+
+`KeyboardRequirements` checks the first six reasons from scratch each time the
+keyboard appears, the app reports a change or a dictation ends. The keyboard
+logs the reason whenever it offers Start Session, and the launch attempt
+carries it.
+
+| Reason | Set when | Cleared by |
+| --- | --- | --- |
+| `no_session` | the shared keychain has no unexpired access session | the app enrolling or renewing one |
+| `session_rejected` | the service answered 401 to this session | a different session in the keychain |
+| `no_snapshot` | the app never published for this account, or the account signed out | the next publication |
+| `account_changed` | snapshot and session belong to different accounts | the publication after the new account is confirmed |
+| `storage` | neither free nor reclaimable space covers one capture | space being available; unknown space never blocks |
+| `microphone` | the page could not open the built-in microphone | the keyboard appearing again |
+
+A launch made for the microphone records in the app when the keyboard returns,
+instead of trying the same microphone first. A spent allowance is not a launch
+reason: the app cannot help, so the keyboard shows No Minutes Left. When the
+service refuses a grant for it, the keyboard writes the same shared access
+state as the app, with the service's reset at the end of the UTC month, and it
+ends when the app reports minutes or that time passes. Of the iCloud states
+only signed out and restricted block; the app needs to run once after signing
+back in, because only it can enroll.
+
 ## Capture in the keyboard
 
 `PageMicrophone` loads a local page into a hidden `WKWebView` that captures with
@@ -49,28 +74,27 @@ that label, and anything else fails closed to the app. The hold then takes a
 non-mixable playback session so other audio pauses, and releases it with
 `notifyOthersOnDeactivation`. Each page open has a generation: audio that
 arrives while opening is buffered and kept only for the generation that
-opened, and an input-device change or ended track stops the recording. Stop
-or cancel while opening abandons the open; cancel while finishing only
-suppresses insertion.
+opened. Verified input goes straight to the journal while Only Mine loads.
+Stop flushes the opening audio. Cancel abandons the open or cancels pending
+delivery and resends. A device change or ended track stops recording.
+After 60 seconds of finishing the keyboard is free again and late text goes to
+Transcripts only.
 
 `KeyboardRuntime` writes the PCM into a detached SpeechKit capture
 (`DictationCaptureWriter.detached`) inside `KeyboardCaptures/<id>/`, beside
 `<id>.attempt.json`, and streams 16 kHz PCM to `GrantedDictation`. The attempt
 record holds its partition owner, state (`writing`, `ready`), a lease of boot
 session, launch ID and uptime beat that continues through finishing, the
-disposition and the result. A grant refused for a rejected session or a spent
-allowance stops the recording and routes later taps to the app; an offline
-grant keeps recording for the app to transcribe.
+disposition and the result. A spent allowance stops recording. Other grant
+failures allow recording up to the same 30-minute limit, even offline.
 
 ## Shared dictation core
 
 `Shared/Dictation` holds what the keyboard shares with both apps: access wire
 types, `AccessStream`, the keychain store, original-audio decoding and
-`GrantedDictation`. `GrantedDictation` runs realtime first and falls back to a
-chunked batch upload decoded from the sealed original, never from a buffer in
-memory. Its outcome is `complete`, `canceled`, `neverDispatched` or
-`uncertainDispatch`; only an undispatched failure retries at once, as the
-access rules require.
+`GrantedDictation`. A failed stream falls back to a chunked batch upload
+from the sealed original. Only an undispatched upload repeats at once.
+Incomplete audio stays available for manual recovery.
 
 On iOS the access session lives in keychain service
 `emileberhard.WisprClone.access.shared` in access group
@@ -80,50 +104,53 @@ which costs one re-enrollment.
 
 ## Snapshot
 
-The app publishes `KeyboardDictation/snapshot.json`: the access account, the
-request (languages, dictionary, style), the capture plan with its expected
-account, the hashed partition owner, the archive (`library` when the plan
+The app publishes `KeyboardDictation/snapshot.json`: the request (languages, dictionary, style), the capture plan with its expected
+account, the hashed partition owner, which is also the access session's
+account, the archive (`library` when the plan
 archives, otherwise `local`) and the voice selection. It is published only for
 a confirmed partition, and a failed refresh keeps the previous one. With Only
 Mine on, it copies `VoiceProfile.json` beside it; the keyboard copies that into
 a per-attempt temporary directory before each recording and filters with the same
-`VoiceCheck`. The app republishes on activation, backgrounding, settings
-changes, voice learning or forgetting, and account invalidation. A snapshot for
-another account routes to launch.
+`VoiceCheck`. `KeyboardSnapshotPublisher` owns the file. It publishes when iCloud confirms
+the account, when the shared profile changes, and on activation, backgrounding,
+settings changes and voice learning or forgetting. It deletes the snapshot and
+voice copy only on a confirmed sign-out, restriction or account change. A
+background launch that has not confirmed the account yet leaves both alone, and
+the access session survives the same uncertainty.
 
 ## Adoption
 
-The app adopts attempts of its current partition that are `ready`, or still
-`writing` from an earlier boot, on activation, on the `captureReady` Darwin
-event (coalesced into one follow-up pass) and from a background refresh task
-that reschedules itself. An unsealed capture is first sealed from its journal
-(`DictationCaptureWriter.sealedOriginal`). Library captures go through
+`UnfinishedDictations` in the app settles the keyboard's inbox together with its
+own, in the [same order](unified-dictation.md#no-dictation-is-lost): seal an
+unsealed capture from its journal, save the recording, save the text, remove the
+entry. It takes entries of its current partition that are `ready`, or still
+`writing` from an earlier boot or without a beat for a minute, so a keyboard that
+is recording is left alone. Passes run on activation, on the `captureReady`
+Darwin event, on the retry schedule and from a background refresh task that
+reschedules itself. Library captures go through
 `DictationLibraryStore.adopt(folder:)` and are then resolved by ID, so a pass
 interrupted after the move resumes; local ones go through the audio archive.
-The attempt record is removed only after its recording, and a `complete`
-result, are saved. Undispatched captures join `TranscriptionRetries`, or are
-transcribed at once during a background refresh; uncertain ones wait for
-Transcribe Again; canceled ones keep their audio only; captures without audio
-are dropped. The keyboard recovers its own orphans as `uncertainDispatch`: a
+Entries without text are sent, uncertain ones at most three times in all;
+canceled ones keep their audio only; captures without audio are dropped, with
+their text saved if they have any. The keyboard recovers its own orphans: a
 capture from another launch whose beat is older than 15 seconds, or from
 another known boot.
 
 ## Delivery
 
 Every dictation carries an attempt ID and the `documentIdentifier` it started
-in. The producer, the app or `KeyboardRuntime`, writes one `DeliveryResult`;
-the delivery owner inserts it only into that document within 30 seconds and
-writes a receipt. Within the same 30 seconds anything else waits behind the
-keyboard's Insert last dictation control. App liveness is a boot-session,
-uptime and foreground lease refreshed every second, so a suspended app is
-never mistaken for a live one.
+in. The producer, the app or `KeyboardRuntime`, writes one `DeliveryResult`. The
+keyboard first saves the text in the attempt record, then delivers it, and only
+then waits for the original to be sealed, so a kill in between leaves the text
+for History. The delivery owner inserts it only into that document within 30
+seconds and writes a receipt. Within the same 30 seconds anything else waits
+behind the keyboard's Insert last dictation control. App liveness is a
+boot-session, uptime and foreground lease refreshed every second, so a
+suspended app is never mistaken for a live one.
 
 ## Known gaps
 
 - Keyboard recordings do not teach the voice profile; only the app learns.
-- Transcribe Again still uses `AccessTranscriber`'s own batch path; moving it
-  to `GrantedDictation.transcribe(original:)` deletes `AccessTranscriber`.
-- Retries of undispatched captures live only as long as the app process.
 - Whether the keyboard can pick the built-in microphone on every route, and
   whether `documentIdentifier` survives the launch round trip, need device
   acceptance.

@@ -11,6 +11,12 @@ const providerVocabularyTerms = 10_000;
 const providerTermLength = 50;
 const pauseBytes = 1024 * 1024;
 const resumeBytes = 256 * 1024;
+const splitsAtPauseAfterMs = 240_000;
+const splitsAnywhereAfterMs = 265_000;
+const splitSearchBytes = 5 * sampleRate * 2;
+const frameBytes = (sampleRate / 10) * 2;
+const pauseLengthBytes = 3 * frameBytes;
+const pauseEnergyRatio = 0.05;
 export const keptAudioSeconds = 600;
 export const keptAudioBudgetBytes = 128 * 1024 * 1024;
 
@@ -30,6 +36,52 @@ export class KeptAudioBudget {
   release(bytes: number) {
     this.used -= bytes;
   }
+}
+
+function meanEnergy(audio: Buffer) {
+  let energy = 0;
+  for (let offset = 0; offset < audio.length; offset += 2)
+    energy += audio.readInt16LE(offset) ** 2;
+  return energy / (audio.length / 2);
+}
+
+function frames(audio: Buffer) {
+  return Array.from(
+    { length: Math.ceil(audio.length / frameBytes) },
+    (_, index) => audio.subarray(index * frameBytes, (index + 1) * frameBytes),
+  );
+}
+
+function quietestSplit(audio: Buffer) {
+  const energies = frames(audio).map(meanEnergy);
+  const quietest = energies.lastIndexOf(Math.min(...energies));
+  return Math.min((quietest + 1) * frameBytes, audio.length);
+}
+
+class SpeechPauses {
+  private energy = 0;
+  private bytes = 0;
+  private quietBytes = 0;
+
+  get isPaused() {
+    return this.quietBytes >= pauseLengthBytes;
+  }
+
+  hear(audio: Buffer) {
+    for (const frame of frames(audio)) {
+      const energy = meanEnergy(frame);
+      this.energy += energy * frame.length;
+      this.bytes += frame.length;
+      const quiet = energy <= (this.energy / this.bytes) * pauseEnergyRatio;
+      this.quietBytes = quiet ? this.quietBytes + frame.length : 0;
+    }
+  }
+}
+
+export interface ProviderRequest {
+  contentType: string;
+  body: ReadableStream<Uint8Array>;
+  isComplete: boolean;
 }
 
 export interface StreamSocket {
@@ -161,7 +213,7 @@ export class StreamUpload {
   private clientWaitInterrupted = false;
   private validationError: AccessError | undefined;
   private handedOff = false;
-  private completed = false;
+  private readonly pauses = new SpeechPauses();
   private finishedAt: number | undefined;
   private mode: Speakers | undefined;
   private kept: Buffer[] | undefined;
@@ -210,9 +262,6 @@ export class StreamUpload {
   }
   get bodyHandedOff() {
     return this.handedOff;
-  }
-  get isComplete() {
-    return this.completed;
   }
   get interruptedWhileWaitingForClient() {
     return this.clientWaitInterrupted;
@@ -380,13 +429,56 @@ export class StreamUpload {
     return chunk;
   }
 
-  async prepare(onDispatch: () => void) {
+  get signal() {
+    return this.abort.signal;
+  }
+
+  async *requests(onDispatch: () => void): AsyncGenerator<ProviderRequest> {
     await this.waitForClient(
       () =>
         this.definition !== undefined &&
         (this.queue.length > 0 || this.finished),
     );
     if (this.queue.length === 0) throw new AccessError(400, "invalid_audio");
+    clearTimeout(this.headerTimer);
+    while (this.queue.length > 0) {
+      const ended = Promise.withResolvers<void>();
+      yield this.request(onDispatch, ended.resolve);
+      await ended.promise;
+      await this.waitForClient(() => this.queue.length > 0 || this.finished);
+    }
+    clearInterval(this.progressTimer);
+  }
+
+  private splitsRequest(ageMs: number) {
+    return (
+      !this.diarized && ageMs >= splitsAtPauseAfterMs && this.pauses.isPaused
+    );
+  }
+
+  private async takeToQuietestSplit() {
+    const held: Buffer[] = [];
+    let heldBytes = 0;
+    while (heldBytes < splitSearchBytes) {
+      const chunk = this.take();
+      if (chunk) {
+        held.push(chunk);
+        heldBytes += chunk.length;
+        continue;
+      }
+      if (this.finished) return Buffer.concat(held);
+      await this.waitForClient(() => this.queue.length > 0 || this.finished);
+    }
+    const audio = Buffer.concat(held);
+    const split = quietestSplit(audio);
+    if (split < audio.length) {
+      this.queue.unshift(audio.subarray(split));
+      this.queuedBytes += audio.length - split;
+    }
+    return audio.subarray(0, split);
+  }
+
+  private request(onDispatch: () => void, onEnd: () => void): ProviderRequest {
     const boundary = randomUUID();
     const prefix = Buffer.concat([
       Buffer.from(
@@ -394,30 +486,40 @@ export class StreamUpload {
       ),
       wavHeader(),
     ]);
-    clearTimeout(this.headerTimer);
     const self = this;
     async function* body() {
-      onDispatch();
+      if (!self.handedOff) onDispatch();
       self.handedOff = true;
+      const startedAt = performance.now();
       yield prefix;
-      while (true) {
+      while (!self.splitsRequest(performance.now() - startedAt)) {
+        if (
+          !self.diarized &&
+          performance.now() - startedAt >= splitsAnywhereAfterMs
+        ) {
+          const last = await self.takeToQuietestSplit();
+          self.audioBytes += last.length;
+          if (last.length > 0) yield last;
+          break;
+        }
         const chunk = self.take();
         if (chunk) {
           self.audioBytes += chunk.length;
+          self.pauses.hear(chunk);
           yield chunk;
           continue;
         }
         if (self.finished) break;
         await self.waitForClient(() => self.queue.length > 0 || self.finished);
       }
-      self.completed = true;
-      clearInterval(self.progressTimer);
+      request.isComplete = true;
       yield Buffer.from(`\r\n--${boundary}--\r\n`);
+      onEnd();
     }
     const outgoing = body();
-    return {
-      signal: this.abort.signal,
+    const request: ProviderRequest = {
       contentType: `multipart/form-data; boundary=${boundary}`,
+      isComplete: false,
       body: new ReadableStream<Uint8Array>(
         {
           async pull(controller) {
@@ -436,6 +538,7 @@ export class StreamUpload {
         { highWaterMark: 0 },
       ),
     };
+    return request;
   }
 
   async close() {

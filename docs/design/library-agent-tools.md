@@ -6,11 +6,11 @@ Reconciliation compares the retained legacy stores with the verified account rep
 
 The alternatives were a second standalone sync engine, direct SQLite mutation, and a daemon. They create competing writers, bypass persistence invariants, or add a service solely to wake an app. File requests plus platform URL delivery reuse the existing process owner. CoreDevice access requires a trusted connected device; there is no remote public API or new server. Read results describe the local replica and explicit catch-up, not a claim that every cloud asset is downloaded.
 
-The CLI exposes status, bounded history list and search, original audio export, dictionary list, add and remove, and legacy inspection and reconciliation. The signed `--dictation-library` archive reads remain available. It adds no policy configuration, automatic deletion or indexing service.
+The CLI exposes status, bounded history list and search, original audio export, dictionary list, add, remove and suggestions, and legacy inspection and reconciliation. The signed `--dictation-library` archive reads remain available. It adds no policy configuration, automatic deletion or indexing service.
 
 ## CLI
 
-`just install-mac` installs an immutable copy of `scripts/mumla` to `~/.local/bin/mumla`. Each command prints one JSON response; exit codes are 0 success, 1 app operation failed, 2 arguments, transport or integrity failure, and 3 pending. `result <request-id>` reads an existing receipt without repeating the operation. Inspect pending requests before retrying. Completed command folders expire after an hour; at most 32 retained requests, each with an 8 MiB response, are accepted.
+`just install-mac` installs an immutable copy of `scripts/mumla` to `~/.local/bin/mumla`. Each command prints one JSON response; exit codes are 0 success, 1 app operation failed, 2 arguments, transport or integrity failure, and 3 pending. `result <request-id>` reads an existing receipt without repeating the operation. Inspect pending requests before retrying. Commands run side by side, so a slow download holds up nothing else; only a reconciliation runs alone, and answers `busy` or makes others do so. After five minutes the app gives up a command with `timedOut`, except `export` and `legacy reconcile`, which copy whole archives. Completed command folders expire after an hour; at most 32 retained requests, each with an 8 MiB response, are accepted.
 
 ```sh
 mumla status
@@ -19,17 +19,34 @@ mumla list --limit 20
 mumla search 'an idea' --limit 20
 mumla audio --id RECORDING_UUID --output /tmp/original.caf
 mumla dictionary list
+mumla dictionary --account ACCOUNT_HASH list
 mumla dictionary add 'a name' 'another term'
 mumla dictionary remove 'a name'
+mumla dictionary suggest --file words.json
+mumla dictionary suggestions
 mumla legacy inspect
 mumla legacy reconcile --account ACCOUNT_HASH_FROM_INSPECTION
 mumla --device EXACT_HARDWARE_UDID legacy inspect
 mumla --device EXACT_HARDWARE_UDID legacy reconcile --account ACCOUNT_HASH_FROM_INSPECTION
 ```
 
+Use `--account` after `list`, `search` or `dictionary` to keep a sequence of operations on the same account. Pass the `accountHash` from the first response. The app rejects the request if the active account has changed.
+
 The app must have a confirmed iCloud account. History reads catch up metadata and include legacy transcripts plus shared result versions, retaining their provider and model provenance. List and search never fetch archive audio. Original export verifies length and SHA-256 and refuses to overwrite an existing output. Reconciliation reports remaining outbox counts separately from successful local import. Source files are retained, not deleted. A failed account check, catch-up, malformed persistent store, content conflict or missing original is an error rather than an empty library.
 
 Dictionary changes catch up with iCloud first, save all terms and their outbox rows in one transaction, then upload before answering. Terms match without regard to case, and adding an existing term with another spelling respells it. `changed` lists the terms that changed; `pendingDictionaryChanges` is 0 once iCloud has them, from where other devices and SpeechKit apps read them, and any remainder uploads on its own.
+
+### Suggested words
+
+A producer finds words the transcriber mishears and hands them over; the user answers each with one tap at the top of the Dictionary. `suggest` replaces the whole pending set with a JSON array, at most 50 words of 64 characters, each with up to three misheard spellings and the number of dictations it was in:
+
+```json
+[{"term": "Zephyrine", "heard": ["zeffer een"], "count": 12}]
+```
+
+It answers `kept`, `known` (already in the dictionary) and `refused` terms, and stores only the kept ones. A malformed or oversized file changes nothing. An empty array withdraws every suggestion. `suggestions` lists what is `pending` and every `refused` term, including words deleted from the dictionary, so a producer can avoid them.
+
+Only `suggest` writes the versioned JSON under the account’s iCloud key-value key. Apps ignore unscoped lists and unknown versions. Only terms without a live dictionary entry or tombstone appear. Yes adds the word. No syncs a tombstone through `VocabularyEntry`. Undo or adding the word by hand revives it.
 
 ## History integration
 

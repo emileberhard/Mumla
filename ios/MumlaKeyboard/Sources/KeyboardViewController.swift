@@ -124,6 +124,7 @@ final class KeyboardViewController: UIInputViewController {
         runtime.visibleController = self
         mirrorRuntime()
         stateObserver = DarwinNotificationObserver(name: DictationBridge.Event.stateChanged) { [weak self] in
+            self?.mirrorRuntime()
             self?.resumeLaunchedAttempt()
             self?.deliverAutomaticStartHapticIfReady()
         }
@@ -193,12 +194,10 @@ final class KeyboardViewController: UIInputViewController {
 
     private func startLocalDictation(_ attempt: LaunchAttempt) {
         Task { @MainActor in
-            do {
+            do throws(KeyboardRuntime.StartFailure) {
                 try await runtime.start(in: view, attempt: attempt.id, documentIdentifier: attempt.documentIdentifier)
-            } catch KeyboardRuntime.StartFailure.blocked(let reason) {
-                bridge.blocker = reason
             } catch {
-                bridge.microphoneFailed(attempt: attempt)
+                if error == .microphone { bridge.microphoneFailed(attempt: attempt) }
             }
             mirrorRuntime()
         }
@@ -208,8 +207,7 @@ final class KeyboardViewController: UIInputViewController {
         guard keyboardViewIsVisible, runtime.phase == .idle, bridge.phase != .recording, bridge.phase != .processing,
               let attempts = LaunchAttempts.shared, let claimed = attempts.newestClaimed() else { return }
         refreshBridgeContext()
-        bridge.refresh()
-        if case .launch = bridge.route { return }
+        if case .launch = bridge.resumeRoute(for: claimed) { return }
         guard let attempt = attempts.start(claimed.id) else { return }
         CrashReporting.breadcrumb("Launched dictation resumed", category: "keyboard", metadata: ["attempt": attempt.id.uuidString])
         bridge.start(attempt)
@@ -218,8 +216,8 @@ final class KeyboardViewController: UIInputViewController {
     private func mirrorRuntime() {
         let phase: DictationPhase = switch runtime.phase {
         case .idle: .idle
-        case .opening, .recording: .recording
-        case .finishing: .processing
+        case .recording: .recording
+        case .opening, .finishing: .processing
         }
         if runtime.phase != mirroredPhase {
             mirroredPhase = runtime.phase
@@ -227,8 +225,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         bridge.local = .init(phase: phase, recordingStartDate: runtime.recordingStartDate,
                              recordingDeadline: runtime.recordingStartDate?.addingTimeInterval(TimeInterval(AccessGrant.maximumAudioSeconds)),
-                             level: runtime.level)
-        if runtime.phase == .idle, bridge.blocker != .microphone { bridge.blocker = runtime.preflight() }
+                             level: runtime.level, isOpening: runtime.phase == .opening)
+        if runtime.phase == .idle { bridge.preflight = runtime.preflight() }
     }
 
     private func deliverAutomaticStartHapticIfReady() {

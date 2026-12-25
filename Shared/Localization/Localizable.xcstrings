@@ -76,6 +76,16 @@
       },
       "shouldTranslate" : false
     },
+    "%@, heard as %@" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, hördes som %@"
+          }
+        }
+      }
+    },
     "%lld free minutes every month." : {
       "localizations" : {
         "en" : {
@@ -202,6 +212,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld min kvar"
+          }
+        }
+      }
+    },
+    "%lld New Words?" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld New Word?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld New Words?"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld nytt ord?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld nya ord?"
+                }
+              }
+            }
           }
         }
       }
@@ -409,6 +459,26 @@
         }
       }
     },
+    "Add %@" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lägg till %@"
+          }
+        }
+      }
+    },
+    "Add %@ After All" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lägg till %@ ändå"
+          }
+        }
+      }
+    },
     "Add Language" : {
       "localizations" : {
         "sv" : {
@@ -499,16 +569,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "En originalinspelning matchar inte sin sparade kontrollsumma. Exporten är ofullständig."
-          }
-        }
-      }
-    },
-    "Audio could not be archived: %@" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ljudet kunde inte arkiveras: %@"
           }
         }
       }
@@ -619,16 +679,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Avbryt diktering"
-          }
-        }
-      }
-    },
-    "Canceled audio could not be archived: %@" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Avbrutet ljud kunde inte arkiveras: %@"
           }
         }
       }
@@ -959,6 +1009,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dölj tangentbordet"
+          }
+        }
+      }
+    },
+    "Don't Add %@" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lägg inte till %@"
           }
         }
       }
@@ -1524,6 +1584,16 @@
         }
       }
     },
+    "New Words…" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nya ord…"
+          }
+        }
+      }
+    },
     "Next keyboard" : {
       "localizations" : {
         "sv" : {
@@ -1640,16 +1710,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Inga minuter kvar. De fylls på den %@."
-          }
-        }
-      }
-    },
-    "No original audio was captured." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inget originalljud spelades in."
           }
         }
       }
@@ -1990,6 +2050,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Inspelning"
+          }
+        }
+      }
+    },
+    "Recording saved. The text will be in Transcripts when Mumla can be reached." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspelningen är sparad. Texten finns i Transkriptioner när Mumla går att nå."
           }
         }
       }
@@ -2764,26 +2834,6 @@
         }
       }
     },
-    "The original audio could not be encoded (%d)." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Originalljudet kunde inte kodas (%d)."
-          }
-        }
-      }
-    },
-    "The original audio was already finished." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Originalljudet var redan avslutat."
-          }
-        }
-      }
-    },
     "The recording is stored in iCloud, which is unavailable." : {
       "localizations" : {
         "sv" : {
@@ -2820,6 +2870,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Systemet skickade inte inspelningen till den inbyggda mikrofonen."
+          }
+        }
+      }
+    },
+    "The text is in Transcripts." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texten finns i Transkriptioner."
           }
         }
       }
