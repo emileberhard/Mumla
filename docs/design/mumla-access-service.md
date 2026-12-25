@@ -301,13 +301,14 @@ lasts as long as the recording, so the former HTTP route capped dictations at
 110 seconds. Proxied WebSockets on every plan have no such read timeout, only an
 idle timeout, and live capture sends audio continuously; that is why the
 stream exists (decided 2026-11-04). Cloudflare can still end a WebSocket when it
-restarts its edge; that attempt fails like any lost connection and keeps the
-archived original for Transcribe Again. The app retries a capture whose failure
-it observed in the same run on SpeechKit's `DictationRetrySchedule` (10 s,
-30 s, 1, 5 and 10 minutes) through the Transcribe Again path, each attempt a new
-grant-backed request and one at a time per recording, skipping failures a retry
-cannot fix; nothing is persisted, so a failure from an earlier run keeps only
-the button. The service's own Azure leg is streamed HTTP over loopback through
+restarts its edge; that attempt fails like any lost connection, and the app
+resends the archived original. Until 2026-12-25 an attempt that might have reached
+the provider was never resent, which lost the text whenever an answer went
+missing. Now the app resends at once and then on SpeechKit's
+`DictationRetrySchedule`, across launches, each attempt a new grant-backed
+request and one at a time. The price is that speech whose answer was lost can be
+charged again, so a recording that may have been dispatched goes out at most three
+times ([unified dictation](unified-dictation.md#no-dictation-is-lost)). The service's own Azure leg is streamed HTTP over loopback through
 the router, without Cloudflare. Azure's streaming model was rejected: it is a
 preview without phrase lists or the clean style.
 
@@ -379,8 +380,8 @@ capture counts the converted provider samples and stops normally at the bound,
 finishes the stream and receives the transcript. It does not cancel
 and lose the captured result. The archived original is retained. The server
 independently refuses bytes beyond that bound; a malicious client cannot turn it
-into a longer request. Batch recovery validates its complete WAV duration and
-requests the required rounded duration before dispatch; recordings beyond the
+into a longer request. Batch recovery measures the archived original and
+requests its rounded duration before dispatch; recordings beyond the
 operation's maximum remain available for Listen/Export with a clear limit error.
 
 No separate cleanup or screenshot bytes are sent in this first operation. Future

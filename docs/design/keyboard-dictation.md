@@ -93,8 +93,9 @@ types, `AccessStream`, the keychain store, original-audio decoding and
 `GrantedDictation`. `GrantedDictation` runs realtime first and falls back to a
 chunked batch upload decoded from the sealed original, never from a buffer in
 memory. Its outcome is `complete`, `canceled`, `neverDispatched` or
-`uncertainDispatch`; only an undispatched failure retries at once, as the
-access rules require.
+`uncertainDispatch`, with the number of sends that may have been answered. A
+failed stream goes to the batch upload once; only an undispatched upload repeats
+at once.
 
 On iOS the access session lives in keychain service
 `emileberhard.WisprClone.access.shared` in access group
@@ -120,18 +121,19 @@ the access session survives the same uncertainty.
 
 ## Adoption
 
-The app adopts attempts of its current partition that are `ready`, or still
-`writing` from an earlier boot, on activation, on the `captureReady` Darwin
-event (coalesced into one follow-up pass) and from a background refresh task
-that reschedules itself. An unsealed capture is first sealed from its journal
-(`DictationCaptureWriter.sealedOriginal`). Library captures go through
+`UnfinishedDictations` in the app settles the keyboard's inbox together with its
+own, in the [same order](unified-dictation.md#no-dictation-is-lost): seal an
+unsealed capture from its journal, save the recording, save the text, remove the
+entry. It takes entries of its current partition that are `ready`, or still
+`writing` from an earlier boot or without a beat for a minute, so a keyboard that
+is recording is left alone. Passes run on activation, on the `captureReady`
+Darwin event, on the retry schedule and from a background refresh task that
+reschedules itself. Library captures go through
 `DictationLibraryStore.adopt(folder:)` and are then resolved by ID, so a pass
 interrupted after the move resumes; local ones go through the audio archive.
-The attempt record is removed only after its recording, and a `complete`
-result, are saved. Undispatched captures join `TranscriptionRetries`, or are
-transcribed at once during a background refresh; uncertain ones wait for
-Transcribe Again; canceled ones keep their audio only; captures without audio
-are dropped. The keyboard recovers its own orphans as `uncertainDispatch`: a
+Entries without text are sent, uncertain ones at most three times in all;
+canceled ones keep their audio only; captures without audio are dropped, with
+their text saved if they have any. The keyboard recovers its own orphans: a
 capture from another launch whose beat is older than 15 seconds, or from
 another known boot.
 
@@ -150,9 +152,6 @@ suspended app is never mistaken for a live one.
 ## Known gaps
 
 - Keyboard recordings do not teach the voice profile; only the app learns.
-- Transcribe Again still uses `AccessTranscriber`'s own batch path; moving it
-  to `GrantedDictation.transcribe(original:)` deletes `AccessTranscriber`.
-- Retries of undispatched captures live only as long as the app process.
 - Whether the keyboard can pick the built-in microphone on every route, and
   whether `documentIdentifier` survives the launch round trip, need device
   acceptance.

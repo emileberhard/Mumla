@@ -37,7 +37,7 @@ for the owner. Machine-specific values belong in ignored local files.
 | `ios/Shared/` | Shared by the iOS app and keyboard: `DictationBridge.swift` (App Group IPC), `KeyboardSnapshotStore.swift`, `DarwinNotifications.swift`, `CrashReporting.swift` |
 | `Shared/Dictation/` | Dictation code shared with the keyboard: access wire types, `AccessStream`, `GrantedDictation`, `KeychainStore`, original-audio decoding |
 | `ios/MumlaiOS/Sources/Services/SessionAudioEngine.swift`, `AudioRouteValidationPolicy.swift` | iOS audio session and microphone routing |
-| `Shared/Core/` | Code shared by both apps: `DictationLanguages.swift` (ordered ISO 639-1 list, system languages by default), `CloudPreferenceStore.swift` (iCloud KVS), `MumlaDataStore.swift` (SwiftData models and outboxes), `AudioArchive.swift`, `OriginalAudio.swift`, `AppCloudSync.swift`, `UnifiedDictationLibrary.swift`, and the access client (`AccessClient.swift`, `MumlaAccess.swift`, `AccessTranscription.swift`) |
+| `Shared/Core/` | Code shared by both apps: `DictationLanguages.swift` (ordered ISO 639-1 list, system languages by default), `CloudPreferenceStore.swift` (iCloud KVS), `MumlaDataStore.swift` (SwiftData models and outboxes), `AudioArchive.swift`, `OriginalAudio.swift`, `UnfinishedDictations.swift`, `AppCloudSync.swift`, `UnifiedDictationLibrary.swift`, and the access client (`AccessClient.swift`, `MumlaAccess.swift`, `AccessTranscription.swift`) |
 | `Mumla.xcodeproj/project.xcproj` | The JSON Xcode project: targets, deployment versions, signing and entitlement wiring |
 | `Apple/Config/` | Shared build settings (`Mumla.xcconfig`), per-target Info.plists and the per-channel entitlement maps `entitlements-{ios,macos,developer-id}.json` |
 | `Mumla/*.entitlements`, `ios/*/*.entitlements` | Entitlement values; every containing-app build uses the same CloudKit container and KVS identifier, Debug pins CloudKit to Production, and the keyboard has no iCloud |
@@ -115,12 +115,13 @@ wizard's style rules.
   in the ignored `Local.xcconfig`.
 - Live capture requests its grant (up to 30 minutes) while capture starts,
   never sends audio past `audio_limit_samples` and stops normally at that
-  bound. Batch recovery requests the recording's rounded duration. Only a
-  service 401 or 503, at the handshake or before dispatch, resends with a new
-  grant; never resend an attempt that may have reached the provider.
-  `TranscriptionRetries` retries this run's failed captures with new grants
-  on `DictationRetrySchedule`, serially. Grant and allowance
-  requests retry 503 after jittered 0.5, 1 and 2 s.
+  bound. Grant and allowance requests retry 503 after jittered 0.5, 1 and 2 s.
+- [No dictation is lost](docs/design/unified-dictation.md#no-dictation-is-lost).
+  `UnfinishedDictations` settles every one: its `DictationInbox` entry is
+  written before the microphone starts and removed only once the recording and
+  any text are saved. A failed stream is resent at once, then at each launch,
+  regained account, network or minutes and on `DictationRetrySchedule`. A recording that may have reached the provider goes out at most
+  three times; Transcribe Again stays. Late text is saved, never pasted.
 - On iOS the app enrolls and renews the access session in a keychain item
   shared with the keyboard through the App Group; the keyboard only reads it
   to request grants. Provider-specific request rules belong to the access service.
@@ -148,11 +149,8 @@ container `iCloud.emileberhard.WisprClone`.
   scene-injected `ModelContainer`.
 - Both platforms archive original audio before transcription, including
   failed, short and canceled captures. Capture encodes a 48 kHz mono Opus
-  original in CAF (`OriginalAudioWriter`, ~96 kbps) beside the provider PCM16
-  stream; providers receive PCM16 WAV, and Transcribe Again and realtime
-  recovery derive it from the original. Write originals through `ExtAudioFile`
-  with a zero packet-table reserve: `AVAudioFile` pads every CAF by ~236 KB, and
-  Core Audio cannot write Ogg Opus. Metadata without `fileType` is a legacy
+  original in CAF (SpeechKit's journaled `DictationCaptureWriter`) beside the
+  PCM16 stream; every resend decodes that original. Metadata without `fileType` is a legacy
   16 kHz WAV, except that older clients drop the field from received Opus
   originals and name them `.wav`; startup relabels those once by their CAF
   header. Never expire recordings or delete their CloudKit records.
@@ -172,7 +170,7 @@ container `iCloud.emileberhard.WisprClone`.
   most four chunks go in one send batch. Copy downloaded staging files before
   advancing the polling token, publish audio only after all chunks and its full
   SHA-256 verify, and keep the durable chunk outbox until acknowledgement.
-- The macOS recovery adapter imports the old five-recording JSON store once with
+- `LegacyRecordingImport` imports the Mac's old five-recording store once with
   stable IDs and keeps those files for rollback. Audio sync errors show on its
   row; failed uploads keep local originals and pending work.
 - The audio and vocabulary zone-replay markers force one full polling replay for
@@ -279,7 +277,7 @@ container `iCloud.emileberhard.WisprClone`.
 
 - The keyboard records the built-in microphone through a hidden WebKit page,
   failing closed on other inputs, and transcribes with `GrantedDictation`;
-  the app alone adopts its `KeyboardCaptures` inbox. Otherwise it uses the
+  the app alone settles its `KeyboardCaptures` inbox. Otherwise it uses the
   live app's session, or launches the app for one and resumes the attempt.
 - The keyboard shows only dictation and special keys; users
   switch keyboards for letters. `ABC` uses `advanceToNextInputMode()`; never

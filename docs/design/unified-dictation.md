@@ -82,7 +82,7 @@ model or cleanup controls and always dictates with MAI-Transcribe-2.5 without
 separate cleanup; Transcribe Word for Word, a synced setting, picks the model's
 clean or verbatim style and each plan records it. Spoken Languages in Settings is the one place for languages, and it
 edits exactly what dictation reads: `UnifiedDictationLibrary.dictationProfileSource`
-is the one decision behind both `prepareCapture` and the section's owner.
+is the one decision behind both `capturePlan` and the section's owner.
 Settings applies it to the library's cached profile state and capture to the
 store's live state, so the two can disagree briefly during a refresh. A
 ready shared profile owns languages (an empty list means Automatic). Without
@@ -103,9 +103,37 @@ shared profile's dictionary is the uploaded vocabulary and lags pending edits. L
 and delivery behavior remain host-owned.
 
 No screen shows archival status, ownership or storage. Original sealing runs
-independently of text delivery and is drained by its library owner. Mumla ends
-microphone buffering before overlapping original sealing and provider
-finalization. PCM journals remain recoverable throughout sealing.
+independently of text delivery. Mumla ends microphone buffering before
+overlapping original sealing and provider finalization. PCM journals remain
+recoverable throughout sealing.
+
+## No dictation is lost
+
+`UnfinishedDictations` owns every dictation from start to History on both apps,
+with the library on or off. The order is what makes it safe:
+
+1. An entry in the partition root's `DictationInbox` (or the keyboard's) names
+   the dictation, its owner and its launch before the microphone starts.
+2. Audio goes to a detached `DictationCaptureWriter` journal beside it.
+3. At the stop, the stream's answer is saved in the entry before the text is
+   pasted. A failed stream resends the recording at once, with the stream's own
+   grant if no stream ever opened.
+4. The recording is saved (adopted by the library, or by the audio archive),
+   then the text, and only then does the entry go away.
+
+A kill at any point therefore leaves an entry whose next step is known. An entry
+waits while its owner is unconfirmed or another account is active, while a live
+process holds its lease, or while the month's minutes are spent. Launch, a
+confirmed account, new minutes, a regained network, wake and activation start a
+pass at once; otherwise `TranscriptionRetries` follows `DictationRetrySchedule`
+and then every ten minutes, and on iOS the background refresh task runs one pass.
+
+A resend after an unanswered send can charge the same speech twice, so an entry
+counts its uncertain sends and stops at three. The recording then keeps its
+Transcribe Again button, as does one the service cannot take. A cancel keeps the
+recording and ends the entry. A tap shorter than half a second without text
+leaves no row. Text that arrives after a minute, with another app in front (Mac)
+or in another document (keyboard), goes to Transcripts without being pasted.
 
 The implementation follows Apple's [Task lifetime contract](https://developer.apple.com/documentation/swift/task)
 and [structured-concurrency guidance](https://developer.apple.com/videos/play/wwdc2023/10170/).
@@ -186,11 +214,11 @@ one afterwards.
 
 ## Publication lifetime and diagnostics
 
-The library owns one coalesced producer task. Sealing enters its background
-work owner before `finish()` starts and admits publication before releasing
-that work. Result writes follow the same pattern, so overlapping operations
+The library owns one coalesced producer task. `UnfinishedDictations` holds
+background time from the stop through sealing, resending and saving, and
+adoption admits publication before that hold ends. Result writes follow the same pattern, so overlapping operations
 share one UIKit background assertion until idle. Expiration cancels the pass
-and ends the assertion. Finishing a seal after expiration cannot start another
+and ends the assertion. Adopting a recording after expiration cannot start another
 pass in that expired work interval; durable originals and receipts let later
 admitted work resume.
 The Mac implementation needs no UIKit assertion.
