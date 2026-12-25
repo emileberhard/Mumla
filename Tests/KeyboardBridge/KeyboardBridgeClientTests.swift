@@ -20,6 +20,7 @@ struct KeyboardBridgeClientTests {
         fixture.publish()
         replaced.refresh()
         visible.refresh()
+        replaced.insertHeldResult()
 
         #expect(replacedSubmissions.isEmpty)
         #expect(visibleSubmissions == [Fixture.text])
@@ -136,7 +137,8 @@ struct KeyboardBridgeClientTests {
         #expect(submissions == [Fixture.text])
     }
 
-    @Test func submissionIsNotRepeatedByReentrantRefreshOrNewClient() {
+    @Test(arguments: [false, true])
+    func submissionIsNotRepeatedByReentrantRefreshOrNewClient(manual: Bool) {
         let fixture = Fixture()
         defer { fixture.cleanUp() }
         let client = fixture.makeClient()
@@ -149,12 +151,41 @@ struct KeyboardBridgeClientTests {
             return true
         }
         replacement.onTranscript = { submissions.append($0); return true }
-        fixture.publish()
+        let document = UUID()
+        let initialField = manual ? UUID() : document
+        client.documentIdentifier = { initialField }
+        replacement.documentIdentifier = { document }
+        let result = DeliveryResult(attempt: UUID(), text: Fixture.text, documentIdentifier: document, createdAt: .now)
+        DictationBridge.publishResult(result, defaults: fixture.shared)
         fixture.show(client)
+        if manual {
+            client.documentIdentifier = { document }
+            client.insertHeldResult()
+        }
         client.deactivate()
         fixture.show(replacement)
 
         #expect(submissions == [Fixture.text])
+    }
+
+    @Test func insertLastDictationCannotPasteAnOfferThatHasBeenReplaced() {
+        let fixture = Fixture()
+        defer { fixture.cleanUp() }
+        let client = fixture.makeClient()
+        defer { client.deactivate() }
+        let field = UUID()
+        client.documentIdentifier = { field }
+        var submissions: [String] = []
+        client.onTranscript = { submissions.append($0); return true }
+        fixture.publish()
+        fixture.show(client)
+
+        let next = DeliveryResult(attempt: UUID(), text: "Next.", documentIdentifier: field, createdAt: .now)
+        DictationBridge.publishResult(next, defaults: fixture.shared)
+        client.insertHeldResult()
+        client.refresh()
+
+        #expect(submissions == [next.text])
     }
 
     @Test func missingConsumerDoesNotAcknowledgeTranscript() {

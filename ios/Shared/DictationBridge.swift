@@ -97,7 +97,7 @@ nonisolated enum DictationBridge {
     static let livenessInterval: TimeInterval = 1
     static let livenessStaleAfter: TimeInterval = 3
 
-    /// Results older than this are offered as a chip, never auto-inserted.
+    /// Both automatic insertion and Insert last dictation expire at this age.
     static let resultFreshnessWindow: TimeInterval = 30
 
     static let keyboardInsertionReportDelay: TimeInterval = 5
@@ -155,6 +155,7 @@ nonisolated enum DictationBridge {
     static func undeliveredResult(defaults: UserDefaults, now: Date = Date()) -> DeliveryResult? {
         guard let data = defaults.data(forKey: DefaultsKey.deliveryResult),
               let result = try? JSONDecoder().decode(DeliveryResult.self, from: data),
+              result.isFresh(now: now),
               defaults.string(forKey: DefaultsKey.deliveryReceipt) != result.attempt.uuidString else { return nil }
         return result
     }
@@ -292,7 +293,7 @@ nonisolated struct DeliveryResult: Codable, Equatable, Sendable {
     let documentIdentifier: UUID?
     let createdAt: Date
 
-    func isFresh(now: Date = Date()) -> Bool {
+    func isFresh(now: Date) -> Bool {
         let age = now.timeIntervalSince(createdAt)
         return age >= 0 && age < DictationBridge.resultFreshnessWindow
     }
