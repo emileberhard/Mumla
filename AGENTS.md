@@ -107,10 +107,10 @@ wizard's style rules.
 - The apps reach the model, and learn their [plan](docs/design/mumla-pro.md),
   only through the access service
   ([design](docs/design/mumla-access-service.md)). `AccessClient` owns the
-  device's session: one per verified CloudKit account, enrolled with a fresh
+  session: one per CloudKit account, enrolled with a fresh
   `CKFetchWebAuthTokenOperation` proof per attempt, renewed within a week of
-  expiry and ended on `.CKAccountChanged`. `MumlaAccess` publishes the
-  allowance and issues one-use grants. `MumlaAccessOrigin` in the Info.plists
+  expiry and ended by a confirmed sign-out or account change. `MumlaAccess`
+  publishes the allowance and issues one-use grants. `MumlaAccessOrigin` in the Info.plists
   sets the origin; the CloudKit API token comes from `MUMLA_CLOUDKIT_API_TOKEN`
   in the ignored `Local.xcconfig`.
 - Live capture requests its grant (up to 30 minutes) while capture starts,

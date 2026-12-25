@@ -186,10 +186,12 @@ its longer lifetime does not raise that cap.
 
 The app's one credential owner serializes refresh and keeps session credentials
 in device-only Keychain storage. It validates local account continuity on foreground activation and
-account notifications and observes `.CKAccountChanged`. Account
-change invalidates local credentials and outstanding grants, publishes blocked
-state and rebinds through a fresh proof; existing account-partition leases are
-also respected. It must not transfer an in-flight result into the next account.
+account notifications. `.CKAccountChanged` says only that something about the
+account may have changed, so the stored session stays, for the keyboard, while
+the app asks iCloud again before using it. A confirmed sign-out, restriction or
+other account deletes and revokes the session, publishes blocked state and
+rebinds through a fresh proof; existing account-partition leases are also
+respected. It must not transfer an in-flight result into the next account.
 A compromised client can retain an issued credential until expiry or server revocation;
 local sign-out is not remotely provable. The shared quota still applies.
 
