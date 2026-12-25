@@ -25,23 +25,22 @@ struct UnifiedDictationArchiveTests {
         writer.write(buffer)
         _ = try await writer.finish()
         _ = try await host.publish()
-        let local = try #require(try await library.entries().first { $0.id == capture.id })
+        let text = "Synthetic transcript."
+        let raw = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: Date(timeIntervalSince1970: 1_000), kind: .providerOutput,
+            text: text, model: TranscriptionProviderType.dictation.batchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
+        try await library.addResult(raw)
+        let local = try #require(try await library.entry(for: capture.id))
         #expect(local.capture.account?.accountIdentifier == "synthetic-account")
         let original = try #require(local.originalURL)
         #expect(try OriginalAudioReader(url: original).sampleCount > 0)
-        let text = "Synthetic transcript."
-        let raw = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: .now, kind: .providerOutput,
+
+        let retranscribed = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: raw.createdAt + 1, kind: .providerOutput,
             text: text, model: TranscriptionProviderType.dictation.batchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
-        try await library.addResult(raw)
-        let retranscribed = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: .now, kind: .providerOutput,
-            text: text, model: TranscriptionProviderType.dictation.batchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
-        try await library.addResult(retranscribed)
-        let sealed = local.capture
         let merged = try DictationLibraryReceiver.merge(
-            local: DictationArchiveEntry(capture: sealed, results: [raw], originalURL: original, published: false),
-            remote: DictationArchiveEntry(capture: sealed, results: [raw, retranscribed], originalURL: nil, published: true)
+            local: local,
+            remote: DictationArchiveEntry(capture: local.capture, results: [retranscribed], originalURL: nil, published: true)
         )
-        #expect(Set(merged.results.map(\.id)) == [raw.id, retranscribed.id])
+        #expect(merged.results.map(\.id) == [raw.id, retranscribed.id])
         #expect(merged.originalURL == original)
         #expect(merged.published)
     }

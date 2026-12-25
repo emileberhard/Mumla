@@ -33,11 +33,14 @@ import Testing
         #expect(abs(manifest.createdAt.timeIntervalSinceNow) < 30)
         #expect(manifest.complete)
         #expect(manifest.files.count == 4)
-        #expect(manifest.files.contains { $0.path == "legacy/original.wav" && $0.sha256 == hash })
-        try Data([5]).write(to: sections["legacy"]!.appendingPathComponent("original.wav"), options: .atomic)
-        await #expect(throws: (any Error).self) {
+        for name in sections.keys {
+            #expect(manifest.files.contains { $0.path == "\(name)/original.wav" && $0.sha256 == hash })
+        }
+        try Data([1, 2, 3, 5]).write(to: sections["legacy"]!.appendingPathComponent("original.wav"), options: .atomic)
+        let error = await #expect(throws: NSError.self) {
             try await CombinedArchiveExporter.seal(sections: sections, parent: parent, lease: lease)
         }
+        #expect(error?.domain == "CombinedArchiveChecksum")
         #expect(try Data(contentsOf: result.appendingPathComponent("legacy/original.wav")) == payload)
         try payload.write(to: sections["legacy"]!.appendingPathComponent("original.wav"), options: .atomic)
         for _ in 0..<3 {
