@@ -3,31 +3,23 @@ import Foundation
 import OSLog
 import Sentry
 
-enum AppDiagnosticsLevel: String {
-    case debug
+private enum AppDiagnosticsLevel: String {
     case info
     case warning
     case error
 }
 
 enum AppDiagnostics {
-    static let subsystem = Bundle.main.bundleIdentifier ?? "emileberhard.WisprClone"
+    private static let subsystem = Bundle.main.bundleIdentifier ?? "emileberhard.WisprClone"
 
     private static let publicDSN = "https://792ca3680d241b3eb52958d0dc0fffca@o4507843025305601.ingest.de.sentry.io/4511274815914064"
-    private static let bootstrapLock = OSAllocatedUnfairLock(initialState: false)
+    private static var didBootstrap = false
     private static let osLogger = Logger(subsystem: subsystem, category: "Diagnostics")
     private static let logStore = AppDiagnosticsLogStore()
 
     static func bootstrap() {
-        let shouldBootstrap = bootstrapLock.withLock { started in
-            if started {
-                return false
-            }
-            started = true
-            return true
-        }
-
-        guard shouldBootstrap else { return }
+        guard !didBootstrap else { return }
+        didBootstrap = true
 
         let tags = defaultTags
 
@@ -45,7 +37,9 @@ enum AppDiagnostics {
             }
         }
 
-        configureScope()
+        SentrySDK.configureScope { scope in
+            tags.forEach { scope.setTag(value: $0.value, key: $0.key) }
+        }
         SystemDiagnostics.start()
         NetworkPathDiagnostics.shared.start()
         info(
@@ -62,10 +56,6 @@ enum AppDiagnostics {
         Task {
             await logStore.startRetentionCleanup()
         }
-    }
-
-    static func debug(_ message: StaticString, category: String, metadata: [String: String] = [:]) {
-        record(level: .debug, message: message.description, category: category, metadata: metadata)
     }
 
     static func info(
@@ -152,42 +142,32 @@ enum AppDiagnostics {
         let metadata = metadata.merging(measurements.mapValues(String.init)) { _, measurement in measurement }
         let rendered = render(message: message, metadata: metadata)
 
+        let breadcrumb = Breadcrumb()
         switch level {
-        case .debug:
-            osLogger.debug("[\(category, privacy: .public)] \(rendered, privacy: .public)")
         case .info:
+            breadcrumb.level = .info
             osLogger.info("[\(category, privacy: .public)] \(rendered, privacy: .public)")
         case .warning:
+            breadcrumb.level = .warning
             osLogger.warning("[\(category, privacy: .public)] \(rendered, privacy: .public)")
         case .error:
+            breadcrumb.level = .error
             osLogger.error("[\(category, privacy: .public)] \(rendered, privacy: .public)")
         }
 
-        if shouldAddBreadcrumb(level: level) {
-            let breadcrumb = Breadcrumb()
-            breadcrumb.level = sentryLevel(for: level)
-            breadcrumb.category = category
-            breadcrumb.type = "debug"
-            breadcrumb.message = message
-            breadcrumb.data = attributes.isEmpty ? nil : attributes
-            SentrySDK.addBreadcrumb(breadcrumb)
-        }
+        breadcrumb.category = category
+        breadcrumb.type = "debug"
+        breadcrumb.message = message
+        breadcrumb.data = attributes.isEmpty ? nil : attributes
+        SentrySDK.addBreadcrumb(breadcrumb)
 
         if level == .warning {
             attributes["category"] = category
             SentrySDK.logger.warn(message, attributes: attributes)
         }
 
-        if shouldPersistToLocalLog(level: level) {
-            Task {
-                await logStore.append(
-                    timestamp: Date(),
-                    level: level,
-                    category: category,
-                    message: message,
-                    metadata: metadata
-                )
-            }
+        Task {
+            await logStore.append(timestamp: Date(), level: level, category: category, message: rendered)
         }
     }
 
@@ -198,33 +178,6 @@ enum AppDiagnostics {
             .map { "\($0.key)=\($0.value)" }
             .joined(separator: " ")
         return "\(message) \(suffix)"
-    }
-
-    private static func sentryLevel(for level: AppDiagnosticsLevel) -> SentryLevel {
-        switch level {
-        case .debug:
-            .debug
-        case .info:
-            .info
-        case .warning:
-            .warning
-        case .error:
-            .error
-        }
-    }
-
-    private static func shouldAddBreadcrumb(level: AppDiagnosticsLevel) -> Bool {
-        level != .debug
-    }
-
-    private static func shouldPersistToLocalLog(level: AppDiagnosticsLevel) -> Bool {
-        level != .debug
-    }
-
-    private static func configureScope() {
-        SentrySDK.configureScope { scope in
-            defaultTags.forEach { scope.setTag(value: $0.value, key: $0.key) }
-        }
     }
 
     private static var defaultTags: [String: String] {
@@ -250,7 +203,7 @@ enum AppDiagnostics {
     }
 }
 
-actor AppDiagnosticsLogStore {
+private actor AppDiagnosticsLogStore {
     let folderURL: URL
 
     private let fileURL: URL
@@ -291,23 +244,12 @@ actor AppDiagnosticsLogStore {
         }
     }
 
-    func append(
-        timestamp: Date,
-        level: AppDiagnosticsLevel,
-        category: String,
-        message: String,
-        metadata: [String: String]
-    ) async {
+    func append(timestamp: Date, level: AppDiagnosticsLevel, category: String, message: String) async {
         await ensurePrepared()
         await rotateIfNeeded()
 
-        let metadataText = metadata
-            .sorted(by: { $0.key < $1.key })
-            .map { "\($0.key)=\($0.value)" }
-            .joined(separator: " ")
-        let line = "\(dateFormatter.string(from: timestamp)) [\(level.rawValue.uppercased())] [\(category)] \(message)\(metadataText.isEmpty ? "" : " \(metadataText)")\n"
-
-        guard let data = line.data(using: .utf8) else { return }
+        let line = "\(dateFormatter.string(from: timestamp)) [\(level.rawValue.uppercased())] [\(category)] \(message)\n"
+        let data = Data(line.utf8)
 
         do {
             let fileHandle = try FileHandle(forWritingTo: fileURL)
