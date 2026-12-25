@@ -59,6 +59,7 @@ jobs:
           key: *simulator-key
 
   archive:
+    needs: capture
     runs-on: xcode-27
     timeout-minutes: 30
     env:
