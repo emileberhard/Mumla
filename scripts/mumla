@@ -198,8 +198,13 @@ def main(argv=None):
     operations.add_parser(
         "export", help="Seal a complete account export on the archival Mac"
     )
+    scoped = argparse.ArgumentParser(add_help=False)
+    scoped.add_argument(
+        "--account", dest="accountHash", default=argparse.SUPPRESS,
+        help="Require the account hash from an earlier response",
+    )
     for operation in ("list", "search"):
-        sub = operations.add_parser(operation)
+        sub = operations.add_parser(operation, parents=[scoped])
         if operation == "search":
             sub.add_argument("text")
         sub.add_argument("--limit", type=int, default=50)
@@ -221,7 +226,7 @@ def main(argv=None):
         "--account", required=True, help="Account hash returned by legacy inspect"
     )
     dictionary = operations.add_parser(
-        "dictionary", help="Words and names every dictation is guided by"
+        "dictionary", parents=[scoped], help="Words and names every dictation is guided by"
     ).add_subparsers(dest="dictionary_operation", required=True)
     dictionary.add_parser("list")
     dictionary.add_parser(
@@ -260,7 +265,7 @@ def main(argv=None):
                 "createdAt": time.time(),
                 "operation": operation,
             }
-            for flag in ("limit", "offset", "text", "id", "terms"):
+            for flag in ("limit", "offset", "text", "id", "terms", "accountHash"):
                 if hasattr(args, flag):
                     value = getattr(args, flag)
                     request[flag] = str(value).upper() if flag == "id" else value
