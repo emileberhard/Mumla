@@ -186,7 +186,7 @@ container `iCloud.emileberhard.WisprClone`.
 - The structured dictionary is canonical. Legacy newline/KVS values import as a
   union; new dictionary writes never go to KVS. Provider adapters filter
   incompatible hints; never truncate or reject stored terms for one provider's
-  limits. A refused word suggestion is a tombstone.
+  limits.
 - Ordinary settings use KVS with the explicit identifier
   `$(TeamIdentifierPrefix)emileberhard.WisprClone.ios`, because Debug and
   Release bundle IDs differ.
