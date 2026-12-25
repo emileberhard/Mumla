@@ -4,6 +4,7 @@ import { spoken } from "./tones";
 const parallel = 4;
 const retrySeconds = 45;
 const recoverySeconds = 10;
+const outage = 3000;
 
 interface Scenario {
   name: string;
@@ -70,7 +71,7 @@ const scenarios: Scenario[] = [
       bench.network.cut();
       launch.start();
       await stopped(launch);
-      await Bun.sleep(1000);
+      await Bun.sleep(outage);
       await bench.network.restore();
       return outcome(launch, retrySeconds);
     },
@@ -82,7 +83,7 @@ const scenarios: Scenario[] = [
       bench.network.stall();
       launch.start();
       await stopped(launch);
-      await Bun.sleep(1000);
+      await Bun.sleep(outage);
       await bench.network.restore();
       return outcome(launch, retrySeconds);
     },
@@ -94,7 +95,7 @@ const scenarios: Scenario[] = [
       bench.network.refusesStreams = true;
       launch.start();
       await stopped(launch);
-      await Bun.sleep(1000);
+      await Bun.sleep(outage);
       await bench.network.restore();
       return outcome(launch, retrySeconds);
     },
@@ -119,7 +120,7 @@ const scenarios: Scenario[] = [
       await launch.until(["half"], 20);
       bench.network.cut();
       await stopped(launch);
-      await Bun.sleep(1000);
+      await Bun.sleep(outage);
       await bench.network.restore();
       return outcome(launch, retrySeconds);
     },
@@ -132,7 +133,7 @@ const scenarios: Scenario[] = [
       await launch.until(["half"], 20);
       bench.network.stall();
       await stopped(launch);
-      await Bun.sleep(3000);
+      await Bun.sleep(outage);
       await bench.network.restore();
       return outcome(launch, retrySeconds);
     },
@@ -160,7 +161,7 @@ const scenarios: Scenario[] = [
       await launch.until(["half"], 20);
       bench.network.cut();
       await stopped(launch);
-      await Bun.sleep(1000);
+      await Bun.sleep(outage);
       launch.start();
       await launch.until(["half"], 20, 2);
       await bench.network.restore();
@@ -200,7 +201,7 @@ const scenarios: Scenario[] = [
       await bench.closeService();
       launch.start();
       await stopped(launch);
-      await Bun.sleep(1000);
+      await Bun.sleep(outage);
       await bench.openService();
       return outcome(launch, retrySeconds);
     },
@@ -214,7 +215,7 @@ const scenarios: Scenario[] = [
       const launch = await bench.record();
       launch.start();
       await stopped(launch);
-      await Bun.sleep(1000);
+      await Bun.sleep(outage);
       await bench.iCloud("available");
       return outcome(launch, retrySeconds);
     },
