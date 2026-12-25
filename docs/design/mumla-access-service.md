@@ -308,7 +308,9 @@ cannot fix; nothing is persisted, so a failure from an earlier run keeps only
 the button. The service's own Azure leg stays one
 streamed HTTP request over loopback through the router, without Cloudflare;
 a 200-second paced upload and a 30-minute recording both finalized in about 3.4
-seconds there (observed 2026-11-04). Azure's streaming model was rejected: it is
+seconds there (observed 2026-11-04). The provider sends nothing until the audio
+ends, and Bun ends a fetch without response bytes after five minutes, so that
+request sets `timeout: false` and only the grant deadline bounds it. Azure's streaming model was rejected: it is
 a preview without phrase lists or the clean style.
 
 The authoritative unit is integer PCM samples. At 16,000 samples/second, the
