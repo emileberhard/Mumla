@@ -236,12 +236,14 @@ test("failed settlement COMMIT fences, exits nonzero and recovers without a stuc
 });
 
 async function streamPaced(seconds: number, environment = {}) {
+  let received = 0;
   const state = await fixture(async (request) => {
+    const requested = performance.now();
     const form = await request.formData();
-    const audio = form.get("audio") as File;
-    return Response.json({
-      combinedPhrases: [{ text: `${audio.size - 44} bytes` }],
-    });
+    if (performance.now() - requested > 300_000)
+      return new Response(null, { status: 408 });
+    received += (form.get("audio") as File).size - 44;
+    return Response.json({ combinedPhrases: [{ text: "Part." }] });
   }, environment);
   try {
     await state.start();
@@ -267,10 +269,11 @@ async function streamPaced(seconds: number, environment = {}) {
     expect(await closed).toEqual([
       {
         type: "result",
-        text: `${seconds * 32_000} bytes`,
+        text: seconds > 270 ? "Part. Part." : "Part.",
         id: expect.any(String),
       },
     ]);
+    expect(received).toBe(seconds * 32_000);
   } finally {
     await state.close();
   }
@@ -281,7 +284,7 @@ test("a dictation outlasts Bun's idle timeout on the silent provider response", 
 }, 20_000);
 
 test.if(process.env.MUMLA_LONG_STREAM === "1")(
-  "a seven-minute dictation outlasts Bun's default idle timeout",
+  "a seven-minute dictation fits the provider's five-minute request limit",
   () => streamPaced(420),
   480_000,
 );

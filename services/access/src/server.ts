@@ -26,6 +26,7 @@ import type { AccessStore, Grant, Session } from "./store";
 import {
   KeptAudioBudget,
   keptAudioBudgetBytes,
+  type ProviderRequest,
   StreamUpload,
   type VoicePhrase,
   voicePhrases,
@@ -42,7 +43,7 @@ class Phases {
   readonly marks: Record<string, number> = {};
 
   mark(name: string, at = performance.now()) {
-    this.marks[`${name}_ms`] ??= Math.round(at - this.origin);
+    this.marks[`${name}_ms`] = Math.round(at - this.origin);
   }
 }
 
@@ -64,7 +65,7 @@ interface StreamState {
 }
 
 interface Transcript {
-  texts: string[];
+  text: string;
   phrases: VoicePhrase[] | undefined;
 }
 
@@ -514,7 +515,7 @@ export class AccessService {
         state.platform,
       );
       const upload = state.upload;
-      const text = transcript.texts.join("\n");
+      const { text } = transcript;
       if (upload?.diarized && !transcript.phrases)
         console.log(
           JSON.stringify({ event: "voices", id, code: "phrases_invalid" }),
@@ -635,7 +636,7 @@ export class AccessService {
       if (!transcript.phrases) throw new Error("phrases_invalid");
       return {
         type: "voices",
-        text: transcript.texts.join("\n"),
+        text: transcript.text,
         phrases: transcript.phrases,
       };
     } catch (error) {
@@ -670,9 +671,9 @@ export class AccessService {
     )
       throw new Error("Invalid provider result");
     return {
-      texts: (result.combinedPhrases as unknown[]).map(
-        (phrase) => record(phrase).text as string,
-      ),
+      text: (result.combinedPhrases as unknown[])
+        .map((phrase) => record(phrase).text as string)
+        .join("\n"),
       phrases: diarized ? voicePhrases(result) : undefined,
     };
   }
@@ -850,7 +851,55 @@ export class AccessService {
     let refusedDispatch = false;
     try {
       upload = input(signal);
-      const prepared = await upload.prepare(() => {
+      const active = upload;
+      const uploadSignal = AbortSignal.any([signal, active.signal]);
+      const send = async (request: ProviderRequest): Promise<Transcript> => {
+        const response = await fetch(
+          `${this.config.routerOrigin}${routerTranscriptionPath}`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${this.config.routerKey}`,
+              "Content-Type": request.contentType,
+            },
+            body: request.body,
+            signal: uploadSignal,
+            redirect: "error",
+            timeout: false,
+          },
+        );
+        phases.mark("upstream");
+        if (!response.ok) {
+          upstreamRefused = true;
+          await response.body?.cancel();
+          if ([401, 403].includes(response.status))
+            throw new OperatorIncident("router_credentials_rejected");
+          inputRejected = [400, 422].includes(response.status);
+          throw new AccessError(502, "transcription_failed");
+        }
+        try {
+          const bytes = await boundedBytes(
+            response.body,
+            active.diarized ? diarizedResultBytes : 1024 * 1024,
+            uploadSignal,
+          );
+          const transcript = this.transcript(
+            record(
+              parseJSON(
+                new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+              ),
+            ),
+            active.diarized,
+          );
+          if (!request.isComplete) throw new Error("Invalid provider result");
+          return transcript;
+        } catch (error) {
+          if (client.aborted) throw error;
+          upstreamRefused = true;
+          throw new AccessError(502, "transcription_failed");
+        }
+      };
+      const requests = active.requests(() => {
         if (abort.signal.aborted || !this.admissionOpen || !this.healthy) {
           refusedDispatch = true;
           throw new AccessError(503, "service_unavailable");
@@ -859,51 +908,25 @@ export class AccessService {
         this.uploads.add(grant.hash);
         phases.mark("dispatch");
       });
-      const uploadSignal = AbortSignal.any([signal, prepared.signal]);
-      const response = await fetch(
-        `${this.config.routerOrigin}${routerTranscriptionPath}`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${this.config.routerKey}`,
-            "Content-Type": prepared.contentType,
-          },
-          body: prepared.body,
-          signal: uploadSignal,
-          redirect: "error",
-          timeout: false,
-        },
-      );
-      phases.mark("upstream");
-      if (!response.ok) {
-        upstreamRefused = true;
-        await response.body?.cancel();
-        if ([401, 403].includes(response.status))
-          throw new OperatorIncident("router_credentials_rejected");
-        inputRejected = [400, 422].includes(response.status);
-        throw new AccessError(502, "transcription_failed");
+      const failed = Promise.withResolvers<never>();
+      failed.promise.catch(() => {});
+      const sent: Promise<Transcript>[] = [];
+      while (true) {
+        const next = await Promise.race([requests.next(), failed.promise]);
+        if (next.done) break;
+        const transcript = send(next.value);
+        transcript.catch(failed.reject);
+        sent.push(transcript);
       }
-      let transcript: Transcript;
-      try {
-        const bytes = await boundedBytes(
-          response.body,
-          upload.diarized ? diarizedResultBytes : 1024 * 1024,
-          uploadSignal,
-        );
-        transcript = this.transcript(
-          record(
-            parseJSON(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-          ),
-          upload.diarized,
-        );
-        if (!upload.isComplete) throw new Error("Invalid provider result");
-      } catch (error) {
-        if (client.aborted) throw error;
-        upstreamRefused = true;
-        throw new AccessError(502, "transcription_failed");
-      }
+      const transcripts = await Promise.all(sent);
       charge = true;
-      return transcript;
+      return {
+        text: transcripts
+          .map((transcript) => transcript.text.trim())
+          .filter(Boolean)
+          .join(" "),
+        phrases: transcripts[0]?.phrases,
+      };
     } catch (error) {
       const clientFailure =
         client.aborted ||
