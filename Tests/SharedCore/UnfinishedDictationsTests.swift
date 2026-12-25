@@ -2,12 +2,13 @@ import AVFAudio
 @testable import DictationLibrary
 import Foundation
 import SwiftData
+import Synchronization
 import Testing
 
 @MainActor
-@Suite("Keyboard inbox keeps every dictation")
-struct KeyboardInboxLossTests {
-    enum Leftover: CaseIterable, Sendable {
+@Suite("Unfinished dictations")
+struct UnfinishedDictationsTests {
+    nonisolated enum Leftover: CaseIterable, Sendable {
         case killedWhileRecording
         case killedWhileRecordingBeforeReboot
         case killedAfterSealing
@@ -16,90 +17,389 @@ struct KeyboardInboxLossTests {
         case answered
     }
 
-    private let root = URL.temporaryDirectory.appending(path: "KeyboardInboxLoss-\(UUID())")
-    private var inbox: DictationInbox { DictationInbox(root: root.appending(path: "KeyboardCaptures")) }
+    nonisolated enum Answer: Sendable {
+        case text
+        case refusal
+        case failure
+        case drop
+        case hangUp
+        case silence
+    }
+
+    @Test(arguments: [[Answer.text], [.refusal, .text], [.failure, .text], [.drop, .text], [.hangUp, .text]], [DictationEntry.Archive.library, .local])
+    func aDictationGetsItsTextInTheSameStop(_ answers: [Answer], _ archive: DictationEntry.Archive) async throws {
+        let bench = try await RecoveryBench(archive: archive, answers: answers)
+        let live = try await bench.record()
+
+        let outcome = try #require(await bench.unfinished.finish(live, duration: .seconds(2)))
+
+        #expect(outcome.text == "Synthetic text. ")
+        #expect(live.entry.result?.text == "Synthetic text. ")
+        #expect(live.entry.archive == archive)
+        #expect(await bench.settled())
+        #expect(bench.history == ["Synthetic text. "])
+        #expect(bench.store.hasRecording(live.id))
+        #expect(bench.finishes == (answers.first == .hangUp ? 1 : answers.count))
+    }
+
+    @Test func aStreamThatNeverOpenedLeavesItsGrantToTheResend() async throws {
+        let bench = try await RecoveryBench(answers: [.hangUp, .text])
+        let live = try await bench.record()
+
+        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .complete)
+
+        #expect(bench.grantRequests == [AccessGrant.maximumAudioSeconds])
+    }
+
+    @Test(arguments: [DictationEntry.Archive.library, .local])
+    func anUnansweredDictationIsSentThreeTimesAndKeepsItsRecording(_ archive: DictationEntry.Archive) async throws {
+        let bench = try await RecoveryBench(archive: archive, answers: [.drop])
+        let live = try await bench.record()
+
+        let outcome = try #require(await bench.unfinished.finish(live, duration: .seconds(2)))
+        #expect(outcome.disposition == .uncertainDispatch)
+        #expect(outcome.uncertainDispatches == 2)
+        await bench.clock.untilSleeping(1)
+        #expect(bench.inbox.entry(live.id)?.uncertainDispatches == 2)
+        #expect(bench.store.needsTranscript(live.id))
+
+        bench.clock.advance()
+        #expect(await bench.settled())
+        #expect(bench.finishes == UnfinishedDictations.maximumUncertainDispatches)
+        #expect(bench.store.needsTranscript(live.id))
+        #expect(bench.history.isEmpty)
+    }
+
+    @Test func aRefusedDictationKeepsTryingUntilTheServiceAnswers() async throws {
+        let refusals = 1 + 3 * GrantedDictation.maximumBatchAttempts
+        let bench = try await RecoveryBench(answers: Array(repeating: .refusal, count: refusals) + [.text])
+        let live = try await bench.record()
+
+        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .neverDispatched)
+        for pause in 1...2 {
+            await bench.clock.untilSleeping(pause)
+            #expect(bench.inbox.entry(live.id) != nil)
+            bench.clock.advance()
+        }
+        await bench.clock.untilSleeping(3)
+        bench.clock.advance()
+
+        #expect(await bench.settled())
+        #expect(bench.history == ["Synthetic text. "])
+        #expect(bench.clock.requested == [.seconds(10), .seconds(30), .seconds(60)])
+    }
+
+    @Test func aCanceledDictationKeepsItsRecordingAndAsksForNothingMore() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let live = try await bench.record()
+        let requested = bench.grantRequests.count
+
+        bench.unfinished.cancel(live)
+
+        #expect(await bench.unfinished.finish(live, duration: .seconds(2)) == nil)
+        #expect(await bench.settled())
+        #expect(bench.store.hasRecording(live.id))
+        #expect(bench.history.isEmpty)
+        #expect(bench.finishes == 0)
+        #expect(bench.grantRequests.count == requested)
+    }
+
+    @Test func cancelingDuringTheResendStopsItAndDeliversNothing() async throws {
+        let bench = try await RecoveryBench(answers: [.refusal, .silence])
+        let live = try await bench.record()
+        let finishing = Task { await bench.unfinished.finish(live, duration: .seconds(2)) }
+        #expect(await eventually { bench.finishes == 2 })
+
+        bench.unfinished.cancel(live)
+
+        #expect(await finishing.value == nil)
+        #expect(await bench.settled())
+        #expect(bench.store.hasRecording(live.id))
+        #expect(bench.history.isEmpty)
+        #expect(bench.finishes == 2)
+    }
+
+    @Test func aTapWithoutTextLeavesNoRowAndAsksForNothing() async throws {
+        let bench = try await RecoveryBench(answers: [.drop])
+        let live = try await bench.record()
+
+        _ = await bench.unfinished.finish(live, duration: .milliseconds(200))
+
+        #expect(await bench.settled())
+        #expect(!bench.store.needsTranscript(live.id))
+        #expect(bench.finishes <= 1)
+    }
+
+    @Test func aDictationWithoutAudioLeavesNothingBehind() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let live = try await bench.begin()
+
+        bench.unfinished.cancel(live)
+
+        #expect(await bench.settled())
+        #expect(!bench.store.hasRecording(live.id))
+    }
+
+    @Test func textThatArrivesBeforeTheAccountIsConfirmedWaitsForItsHistory() async throws {
+        let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false)
+        let live = try await bench.record()
+
+        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .complete)
+        await bench.clock.untilSleeping(1)
+        #expect(bench.history.isEmpty)
+        #expect(bench.inbox.entry(live.id)?.result?.text == "Synthetic text. ")
+
+        bench.unfinished.start()
+        await bench.cloud.setReachable(true)
+        bench.store.refreshAccount()
+
+        #expect(await bench.settled())
+        #expect(bench.history == ["Synthetic text. "])
+        #expect(bench.finishes == 1)
+    }
+
+    @Test func aDictationWaitsForMinutesAndIsSentWhenTheyArrive() async throws {
+        let bench = try await RecoveryBench(answers: [.text], usedSeconds: 3_600)
+        let id = try await bench.leave(.neverSent, in: bench.inbox)
+        await bench.access.refresh()
+        bench.unfinished.start()
+        #expect(await eventually { bench.store.needsTranscript(id) })
+        await bench.clock.untilSleeping(1)
+        #expect(bench.finishes == 0)
+
+        bench.setUsedSeconds(0)
+        await bench.access.refresh()
+
+        #expect(await bench.settled())
+        #expect(bench.history == ["Synthetic text. "])
+    }
+
+    @Test func transcribeAgainSendsAWaitingDictationAtOnce() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let id = try await bench.leave(.neverSent, in: bench.inbox)
+
+        try await bench.unfinished.transcribeAgain(id)
+
+        #expect(await bench.settled())
+        #expect(bench.history == ["Synthetic text. "])
+        #expect(bench.finishes == 1)
+    }
 
     @Test(arguments: Leftover.allCases, [DictationEntry.Archive.library, .local])
-    func aLeftoverAttemptIsTranscribedOrWaitsForItsRetry(_ leftover: Leftover, _ archive: DictationEntry.Archive) async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = try await confirmedStore()
-        let id = try await leave(leftover, archive: archive, owner: try #require(store.partitionOwner))
+    func aDictationLeftByAnotherLaunchIsTranscribed(_ leftover: Leftover, _ archive: DictationEntry.Archive) async throws {
+        let bench = try await RecoveryBench(archive: archive, answers: [.text])
+        let keyboard = try await bench.leave(leftover, in: bench.keyboard)
+        let app = try await bench.leave(leftover, in: bench.inbox)
 
-        let waiting = await KeyboardCaptureAdoption(dataStore: store, inbox: inbox).run()
-            + KeyboardCaptureAdoption(dataStore: store, inbox: inbox).run()
+        bench.unfinished.start()
 
-        #expect(store.hasRecording(id))
-        if leftover == .answered {
-            await expectHistory(["Synthetic answer"], in: store)
-            #expect(waiting.isEmpty)
-        } else {
-            #expect(waiting == [id])
+        #expect(await bench.settled())
+        #expect(bench.store.hasRecording(keyboard) && bench.store.hasRecording(app))
+        #expect(bench.history == Array(repeating: leftover == .answered ? "Synthetic answer" : "Synthetic text. ", count: 2))
+        #expect(bench.finishes == (leftover == .answered ? 0 : 2))
+    }
+
+    @Test func aDictationStillBeingRecordedElsewhereIsLeftAlone() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let id = try await bench.leave(.killedWhileRecording, in: bench.keyboard, beat: 0)
+
+        bench.unfinished.start()
+        await bench.clock.untilSleeping(1)
+
+        #expect(bench.keyboard.entries().map(\.id) == [id])
+        #expect(!bench.store.hasRecording(id))
+        #expect(bench.finishes == 0)
+    }
+
+    @Test func anotherAccountsDictationStaysUntouched() async throws {
+        let bench = try await RecoveryBench(archive: .library, answers: [.text])
+        let id = try await bench.leave(.neverSent, in: bench.inbox, owner: AccountPartition.name(ownerID: "another-account"))
+
+        await bench.unfinished.retries.retryAndWait()
+
+        #expect(bench.inbox.entry(id) != nil)
+        #expect(!bench.store.hasRecording(id))
+        #expect(bench.finishes == 0)
+    }
+
+    @Test func anEntryFromTheEarlierFormatCountsItsUncertainSend() async throws {
+        let bench = try await RecoveryBench(answers: [.drop])
+        let id = try await bench.leave(.sentWithoutAnswer, in: bench.keyboard)
+        var stored = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: bench.keyboard.entryURL(id))) as? [String: Any])
+        stored["uncertainDispatches"] = nil
+        var lease = try #require(stored["lease"] as? [String: Any])
+        lease["process"] = nil
+        stored["lease"] = lease
+        try JSONSerialization.data(withJSONObject: stored).write(to: bench.keyboard.entryURL(id))
+
+        await bench.unfinished.retries.retryAndWait()
+        #expect(bench.keyboard.entry(id)?.uncertainDispatches == 2)
+
+        await bench.unfinished.retries.retryAndWait()
+        #expect(bench.keyboard.entry(id) == nil)
+        #expect(bench.store.needsTranscript(id))
+        #expect(bench.finishes == 2)
+    }
+
+    @Test func anAccountChangeStopsTheDictationWithoutLosingItsRecording() async throws {
+        let bench = try await RecoveryBench(archive: .library, answers: [.text])
+        let live = try await bench.record()
+
+        bench.unfinished.abandon(live)
+
+        #expect(await bench.unfinished.finish(live, duration: .seconds(2)) == nil)
+        #expect(await eventually { bench.store.hasRecording(live.id) })
+        #expect(bench.inbox.entry(live.id)?.disposition == nil)
+    }
+}
+
+@MainActor
+private func eventually(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<1_000 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
+}
+
+nonisolated final class SyntheticGrants: DictationGrants {
+    private let state: Mutex<(replies: [Result<AccessGrant, any Error>], requested: [Int])>
+
+    init(_ replies: [Result<AccessGrant, any Error>]) { state = Mutex((replies, [])) }
+
+    var requested: [Int] { state.withLock { $0.requested } }
+
+    func grant(maximumAudioSeconds: Int) async throws -> AccessGrant {
+        try state.withLock { state in
+            state.requested.append(maximumAudioSeconds)
+            guard !state.replies.isEmpty else { throw AccessFailure.serviceUnavailable }
+            return try state.replies.removeFirst().get()
+        }
+    }
+}
+
+@MainActor
+private final class RecoveryBench {
+    private let root = URL.temporaryDirectory.appending(path: "UnfinishedDictations-\(UUID())")
+    private let archive: DictationEntry.Archive
+    private let service: StubAccessService
+    private let streams: SyntheticStreamServer
+    private let finished: SharedCount
+    let cloud = SyntheticLibraryCloud(account: "synthetic-account", profile: SyntheticCapture.profile())
+    let store: MumlaDataStore
+    let access: MumlaAccess
+    let clock = ManualClock()
+    let keyboard: DictationInbox
+    let unfinished: UnfinishedDictations
+    var inbox: DictationInbox { store.unfinishedDictations }
+
+    init(archive: DictationEntry.Archive = .local, answers: [UnfinishedDictationsTests.Answer], usedSeconds: Int = 0, accountReachable: Bool = true) async throws {
+        self.archive = archive
+        let finished = SharedCount()
+        self.finished = finished
+        streams = try await SyntheticStreamServer(accepts: { $0 >= answers.count || answers[$0] != .hangUp }) { connection, message in
+            guard message.type == "finish" else { return [] }
+            finished.increment()
+            return switch answers[min(connection, answers.count - 1)] {
+            case .text: [.send(#"{"type":"result","text":"Synthetic text.","id":"synthetic"}"#)]
+            case .refusal: [.send(#"{"type":"error","status":503,"id":"synthetic"}"#)]
+            case .failure: [.send(#"{"type":"error","status":502,"id":"synthetic"}"#)]
+            case .drop, .hangUp: [.drop]
+            case .silence: []
+            }
+        }
+        service = StubAccessService(origin: streams.origin)
+        service.alwaysReply("POST /v1/dictations", 201, StubAccessService.grant("synthetic-grant", samples: AccessGrant.maximumAudioSeconds * AccessGrant.sampleRate))
+        let session = StoredAccessSession(token: "s0", expiresAt: .now + 20 * 86_400, account: FakeAccessIdentity.account, subject: FakeAccessIdentity.subject)
+        let clock = clock
+        access = MumlaAccess(client: service.client(store: MemoryAccessSessionStore(session)), sleep: { _ in try await Task.sleep(for: .seconds(600)) })
+        await cloud.setReachable(accountReachable)
+        let cloud = cloud
+        store = archive == .local
+            ? MumlaDataStore(directoryURL: root.appending(path: "store"), cloudSyncEnabled: false)
+            : MumlaDataStore(directoryURL: root.appending(path: "store"), libraryBackend: DictationLibraryBackend(
+                makeStore: { try DictationLibraryStore(directory: $0.appending(path: "library"), source: "synthetic", capacityBytes: 64 * 1_024 * 1_024, cloud: cloud) },
+                makeArchive: { try DictationArchive(directory: $0.appending(path: "archive"), capacityBytes: 64 * 1_024 * 1_024, cloud: cloud) }
+            ))
+        keyboard = DictationInbox(root: root.appending(path: "KeyboardCaptures"))
+        unfinished = UnfinishedDictations(
+            dataStore: store, access: access, keyboard: keyboard,
+            settings: { DictationRequest(languages: ["en"], vocabulary: [], style: .clean) }, voice: { nil }, sleep: { try await clock.sleep($0) }
+        )
+        setUsedSeconds(usedSeconds)
+        guard archive == .library, accountReachable else { return }
+        let store = store
+        _ = await eventually { store.partitionOwner != nil }
+        await store.library?.refresh()
+    }
+
+    deinit {
+        streams.stop()
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    var finishes: Int { finished.value }
+
+    var grantRequests: [Int] {
+        service.requests.filter { $0.route == "POST /v1/dictations" }.compactMap { try? $0.json([String: Int].self)["maximum_audio_seconds"] }
+    }
+
+    var history: [String] {
+        (try? ModelContext(store.container).fetch(FetchDescriptor<HistoryEntry>()).map(\.text)) ?? []
+    }
+
+    func setUsedSeconds(_ seconds: Int) {
+        let resetsAt = Date.now.addingTimeInterval(86_400).ISO8601Format()
+        service.alwaysReply("GET /v1/access", 200, """
+            {"allowance":{"limit_seconds":3600,"used_seconds":\(seconds),"in_flight_seconds":0,"resets_at":"\(resetsAt)"}}
+            """)
+    }
+
+    func settled() async -> Bool {
+        await eventually { inbox.entries().isEmpty && keyboard.entries().isEmpty }
+    }
+
+    func begin() async throws -> LiveDictation {
+        let id = UUID()
+        let grant = GrantedDictation.requestGrant(from: access)
+        return try await unfinished.begin(id: id) { [access] request, voice in
+            GrantedDictation.live(id: id, request: request, grants: access, grant: grant, voice: voice, onAudioLimitReached: {})
         }
     }
 
-    @Test func aRecordingStillInProgressIsLeftAlone() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = try await confirmedStore()
-        let id = UUID()
-        _ = try writer(id)
-        try inbox.save(attempt(id, archive: .local, owner: try #require(store.partitionOwner), state: .writing, beat: 0))
-
-        #expect(await KeyboardCaptureAdoption(dataStore: store, inbox: inbox).run().isEmpty)
-        #expect(inbox.entries().map(\.id) == [id])
-        #expect(!store.hasRecording(id))
+    func record() async throws -> LiveDictation {
+        let live = try await begin()
+        live.original.write(try SyntheticCapture.audio(frames: 96_000))
+        live.dictation.append(Data(repeating: 1, count: 64_000))
+        return live
     }
 
-    private func confirmedStore() async throws -> MumlaDataStore {
-        let cloud = SyntheticLibraryCloud(account: "synthetic-account", profile: SyntheticCapture.profile())
-        let store = MumlaDataStore(directoryURL: root.appending(path: "store"), libraryBackend: DictationLibraryBackend(
-            makeStore: { try DictationLibraryStore(directory: $0.appending(path: "library"), source: "synthetic", capacityBytes: 64 * 1_024 * 1_024, cloud: cloud) },
-            makeArchive: { try DictationArchive(directory: $0.appending(path: "archive"), capacityBytes: 64 * 1_024 * 1_024, cloud: cloud) }
-        ))
-        for _ in 0..<500 where store.partitionOwner == nil { try await Task.sleep(for: .milliseconds(10)) }
-        await store.library?.refresh()
-        return store
-    }
-
-    private func leave(_ leftover: Leftover, archive: DictationEntry.Archive, owner: String) async throws -> UUID {
+    func leave(_ leftover: UnfinishedDictationsTests.Leftover, in inbox: DictationInbox, owner: String? = nil, beat secondsAgo: TimeInterval = 120) async throws -> UUID {
         let id = UUID()
-        let writer = try writer(id)
+        let writer = try DictationCaptureWriter.detached(id: id, plan: .local(languages: ["en"], dictionary: [], style: .clean), source: "synthetic",
+                                                         expectedAccount: nil, folder: inbox.captureFolder(id), capacityBytes: DictationInbox.capacityBytes)
         try SyntheticCapture.appendAudio(to: writer)
-        var attempt = attempt(id, archive: archive, owner: owner, state: .writing, beat: 120)
+        var entry = DictationEntry(
+            id: id, startedAt: .now, archive: archive, owner: owner ?? store.partitionOwner, state: .writing,
+            lease: CaptureLease(bootSession: leftover == .killedWhileRecordingBeforeReboot ? "an-earlier-boot" : BootSession.current, launch: UUID(),
+                                beat: ProcessInfo.processInfo.systemUptime - secondsAgo)
+        )
         switch leftover {
-        case .killedWhileRecording:
-            break
-        case .killedWhileRecordingBeforeReboot:
-            attempt.lease = CaptureLease(bootSession: "an-earlier-boot", launch: UUID(), beat: 1)
-        case .killedAfterSealing:
-            _ = try await writer.finish()
+        case .killedWhileRecording, .killedWhileRecordingBeforeReboot: break
+        case .killedAfterSealing: _ = try await writer.finish()
         case .neverSent, .sentWithoutAnswer, .answered:
             _ = try await writer.finish()
-            attempt.state = .ready
-            attempt.disposition = leftover == .neverSent ? .neverDispatched : leftover == .answered ? .complete : .uncertainDispatch
-            if leftover == .answered { attempt.result = .init(text: "Synthetic answer", unfilteredText: nil, model: "synthetic") }
+            entry.state = .ready
+            entry.disposition = leftover == .neverSent ? .neverDispatched : leftover == .answered ? .complete : .uncertainDispatch
+            if leftover == .answered { entry.result = .init(text: "Synthetic answer", unfilteredText: nil, model: "synthetic") }
         }
-        try inbox.save(attempt)
+        try inbox.save(entry)
         return id
     }
+}
 
-    private func writer(_ id: UUID) throws -> DictationCaptureWriter {
-        let plan = DictationPlan(unverifiedProfile: SyntheticCapture.profile(), context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: .clean))
-        return try DictationCaptureWriter.detached(id: id, plan: plan, source: "synthetic", expectedAccount: nil, folder: inbox.captureFolder(id),
-                                                  capacityBytes: DictationInbox.capacityBytes)
-    }
-
-    private func attempt(_ id: UUID, archive: DictationEntry.Archive, owner: String, state: DictationEntry.State, beat secondsAgo: TimeInterval) -> DictationEntry {
-        DictationEntry(id: id, startedAt: .now, archive: archive, owner: owner, state: state,
-                        lease: CaptureLease(bootSession: BootSession.current, launch: UUID(), beat: ProcessInfo.processInfo.systemUptime - secondsAgo))
-    }
-
-    private func expectHistory(_ texts: [String], in store: MumlaDataStore) async {
-        var history: [String] = []
-        for _ in 0..<200 {
-            history = (try? ModelContext(store.container).fetch(FetchDescriptor<HistoryEntry>()).map(\.text)) ?? []
-            if history.count >= texts.count { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(history == texts)
-    }
+nonisolated private final class SharedCount: Sendable {
+    private let count = Mutex(0)
+    var value: Int { count.withLock { $0 } }
+    func increment() { count.withLock { $0 += 1 } }
 }

@@ -4,37 +4,31 @@ import Testing
 
 @MainActor
 @Suite struct UnifiedDictationOwnershipTests {
-    @Test func aCaptureMadeBeforeVerificationIsTheAccountsPendingWorkUntilAnotherAccountIsVerified() async throws {
-        let (root, cloud, store, library) = try await fixture(archiveEnabled: true)
+    @Test func aRecordingMadeBeforeVerificationIsTheAccountsPendingWorkUntilAnotherAccountIsVerified() async throws {
+        let (root, cloud, store, library) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         await store.accountStatusDidChange()
-        let prepared = try #require(try await library.prepareCapture(context: .prose))
-        #expect(prepared.writer != nil)
-        #expect(prepared.plan.dictionary == ["Mumla"])
-        #expect(try await store.ownership(ofCapture: prepared.id) == .awaitingVerification)
-        try await library.validateProviderCapture(prepared.id)
+        let planned = try #require(try await library.capturePlan(context: .prose))
+        #expect(planned.plan.dictionary == ["Mumla"])
+        let id = UUID()
+        let folder = root.appending(path: "inbox/\(id.uuidString)", directoryHint: .isDirectory)
+        let writer = try DictationCaptureWriter.detached(id: id, plan: planned.plan, source: "synthetic", expectedAccount: planned.account,
+                                                         folder: folder, capacityBytes: DictationInbox.capacityBytes)
+        try SyntheticCapture.appendAudio(to: writer)
+        _ = try await writer.finish()
+
+        _ = try await library.adoptCapture(id: id, folder: folder)
+        #expect(try await store.ownership(ofCapture: id) == .awaitingVerification)
         #expect(try await store.status().heldCaptureCount == 0)
 
         try await SyntheticCapture.switchAccount(of: [store], in: cloud, to: "account-b")
-        #expect(try await store.ownership(ofCapture: prepared.id) == .held)
-        await #expect(throws: DictationLibraryError.accountUnavailable) { try await library.validateProviderCapture(prepared.id) }
+        #expect(try await store.ownership(ofCapture: id) == .held)
+        await #expect(throws: DictationLibraryError.accountUnavailable) { try await library.adoptCapture(id: id, folder: folder) }
     }
 
-    @Test func anArchiveOffPlanMadeBeforeVerificationValidatesUntilAnotherAccountIsVerified() async throws {
-        let (root, cloud, store, library) = try await fixture(archiveEnabled: false)
-        defer { try? FileManager.default.removeItem(at: root) }
-        await store.accountStatusDidChange()
-        let prepared = try #require(try await library.prepareCapture(context: .prose))
-        #expect(prepared.writer == nil)
-        try await library.validateProviderCapture(prepared.id)
-
-        try await SyntheticCapture.switchAccount(of: [store], in: cloud, to: "account-b")
-        await #expect(throws: DictationLibraryError.accountChanged) { try await library.validateProviderCapture(prepared.id) }
-    }
-
-    private func fixture(archiveEnabled: Bool) async throws -> (URL, SyntheticLibraryCloud, DictationLibraryStore, UnifiedDictationLibrary) {
+    private func fixture() async throws -> (URL, SyntheticLibraryCloud, DictationLibraryStore, UnifiedDictationLibrary) {
         let root = URL.temporaryDirectory.appending(path: "SyntheticOwnership-\(UUID())")
-        let cloud = SyntheticLibraryCloud(account: "account-a", profile: SyntheticCapture.profile(archiveEnabled: archiveEnabled))
+        let cloud = SyntheticLibraryCloud(account: "account-a", profile: SyntheticCapture.profile())
         let store = try DictationLibraryStore(directory: root.appending(path: "producer"), source: "synthetic", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
         let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: TestDictationBackgroundExecution(), languages: { [] }, vocabulary: { ["Mumla"] }, transcriptStyle: { .clean },
             onAccountChange: { _ in }, onCapturesChanged: {})

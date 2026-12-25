@@ -276,22 +276,27 @@ nonisolated final class StubAccessService: Sendable {
         #"{"token":"\#(token)","claim_expires_at":"2026-11-01T00:00:30Z","request_deadline":"2026-11-01T00:15:00Z","audio_limit_samples":\#(samples),"allowance":{"limit_seconds":3600,"used_seconds":10.5,"in_flight_seconds":600,"resets_at":"2026-12-01T00:00:00Z"}}"#
     }
 
-    let origin = URL(string: "https://\(UUID().uuidString.lowercased()).access.test")!
-    private let state = Mutex<(replies: [String: [(Int, String)]], requests: [Request])>(([:], []))
+    let origin: URL
+    private let state = Mutex<(replies: [String: [(Int, String)]], standing: [String: (Int, String)], requests: [Request])>(([:], [:], []))
 
-    init() {
-        StubAccessProtocol.services.withLock { $0[origin.host()!] = self }
+    init(origin: URL = URL(string: "https://\(UUID().uuidString.lowercased()).access.test")!) {
+        self.origin = origin
+        StubAccessProtocol.services.withLock { $0[StubAccessProtocol.key(origin)] = self }
     }
 
     deinit {
-        let host = origin.host()!
-        StubAccessProtocol.services.withLock { _ = $0.removeValue(forKey: host) }
+        let key = StubAccessProtocol.key(origin)
+        StubAccessProtocol.services.withLock { _ = $0.removeValue(forKey: key) }
     }
 
     var requests: [Request] { state.withLock { $0.requests } }
 
     func reply(_ route: String, _ status: Int, _ body: String) {
         state.withLock { $0.replies[route, default: []].append((status, body)) }
+    }
+
+    func alwaysReply(_ route: String, _ status: Int, _ body: String) {
+        state.withLock { $0.standing[route] = (status, body) }
     }
 
     func client(
@@ -314,7 +319,7 @@ nonisolated final class StubAccessService: Sendable {
         )
         return state.withLock { state in
             state.requests.append(recorded)
-            guard var queue = state.replies[route], !queue.isEmpty else { return (500, "") }
+            guard var queue = state.replies[route], !queue.isEmpty else { return state.standing[route] ?? (500, "") }
             let reply = queue.removeFirst()
             state.replies[route] = queue
             return reply
@@ -339,11 +344,13 @@ nonisolated final class StubAccessService: Sendable {
 nonisolated final class StubAccessProtocol: URLProtocol {
     static let services = Mutex<[String: StubAccessService]>([:])
 
+    static func key(_ url: URL) -> String { "\(url.host() ?? ""):\(url.port ?? 0)" }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let url = request.url, let service = Self.services.withLock({ $0[url.host() ?? ""] }) else {
+        guard let url = request.url, let service = Self.services.withLock({ $0[Self.key(url)] }) else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
             return
         }

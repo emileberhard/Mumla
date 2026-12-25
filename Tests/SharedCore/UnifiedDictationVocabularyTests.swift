@@ -104,7 +104,7 @@ struct UnifiedDictationVocabularyTests {
 
         fixture.dataStore.addVocabularyTerm("Synthetic Pending", now: Self.pendingAt)
         try await library.updateProfile(.archiveEnabled(false), account: account, creatingFrom: profile)
-        let capture = try #require(try await library.prepareCapture(context: .prose))
+        let capture = try #require(try await library.capturePlan(context: .prose))
 
         #expect(library.profile?.dictionary == ["Synthetic Uploaded"])
         #expect(!capture.plan.archiveEnabled)
@@ -120,10 +120,10 @@ struct UnifiedDictationVocabularyTests {
         await fixture.cloud.holdNextProfileRead()
         let refresh = Task { await library.refresh() }
         await fixture.cloud.waitUntilProfileReadHeld()
-        let duringRefresh = try #require(try await library.prepareCapture(context: .prose))
+        let duringRefresh = try #require(try await library.capturePlan(context: .prose))
         await fixture.cloud.releaseProfileRead()
         await refresh.value
-        let afterRefresh = try #require(try await library.prepareCapture(context: .prose))
+        let afterRefresh = try #require(try await library.capturePlan(context: .prose))
 
         #expect(library.profile?.dictionary == ["Synthetic Uploaded"])
         #expect(duringRefresh.plan.dictionary == ["Synthetic Uploaded", "Synthetic Pending"])

@@ -41,6 +41,7 @@ final class LiveDictation {
 final class UnfinishedDictations {
     static let maximumUncertainDispatches = 3
     static let shortestDictation: Duration = .milliseconds(500)
+    static let latestDelivery: Duration = .seconds(60)
     private static let beatInterval: Duration = .seconds(20)
     private static let accountWait: Duration = .seconds(10)
 
@@ -362,7 +363,7 @@ final class UnfinishedDictations {
     }
 
     @concurrent private static func seal(_ folder: URL) async throws {
-        _ = try DictationCaptureWriter.sealedOriginal(in: folder)
+        do { _ = try DictationCaptureWriter.sealedOriginal(in: folder) } catch CocoaError.fileReadNoSuchFile { throw DictationLibraryError.noAudio }
     }
 
     private func send(_ entry: inout DictationEntry, in source: DictationInboxSource) async -> (any Error)? {

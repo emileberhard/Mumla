@@ -25,7 +25,6 @@ final class FlowCoordinator {
         pasteTarget: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
         deliver: TextPaster.paste
     )
-    private static let latestPaste: Duration = .seconds(60)
     private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices, SharedPreferenceKey.transcriptStyle]
 
     private let preferenceSync = CloudPreferenceStore()
@@ -616,7 +615,7 @@ final class FlowCoordinator {
         finishing = dictation
         state = .processing
         let patience = Task { [weak self] in
-            do { try await Task.sleep(for: Self.latestPaste) } catch { return }
+            do { try await Task.sleep(for: UnfinishedDictations.latestDelivery) } catch { return }
             guard let self, finishing === dictation else { return }
             finishing = nil
             showSaved()

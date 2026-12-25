@@ -965,8 +965,16 @@ final class DictationCoordinator {
                 "pcm_bytes": String(capturedBytes),
             ])
         )
+        let patience = Task {
+            do { try await Task.sleep(for: UnfinishedDictations.latestDelivery) } catch { return }
+            guard finishingDictation === dictation else { return }
+            finishingDictation = nil
+            savedNotice = TranscriptionFailureMessage.saved
+            phase = .idle
+        }
         Task(name: "iOSRealtimeStop") {
             let outcome = await unfinished.finish(dictation, duration: duration)
+            patience.cancel()
             access.refreshInBackground()
             guard let outcome, finishingDictation === dictation else { return }
             finishingDictation = nil

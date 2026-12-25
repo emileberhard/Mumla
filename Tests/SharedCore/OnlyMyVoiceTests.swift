@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import Network
 import os
 import SpeechKit
 import Testing
@@ -207,81 +206,29 @@ struct VoiceSessionTests {
 }
 
 nonisolated private final class ScriptedAccessService: Sendable {
-    struct Message: Sendable {
-        let type: String
-        let namesSpeakers: Bool
-        let style: String?
-    }
-
-    let origin: URL
-    let received: OSAllocatedUnfairLock<[Message]>
-    private let listener: NWListener
-
     enum PlainReplyTrigger: Sendable, Equatable {
         case finish
         case voices
     }
 
+    let received = OSAllocatedUnfairLock<[SyntheticStreamServer.Message]>(initialState: [])
+    private let server: SyntheticStreamServer
+    var origin: URL { server.origin }
+
     init(voicesReply: String?, replyAfter: PlainReplyTrigger) async throws {
-        let parameters = NWParameters.tcp
-        parameters.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
-        let listener = try NWListener(using: parameters)
-        let queue = DispatchQueue(label: "scripted-access-service")
-        let received = OSAllocatedUnfairLock<[Message]>(initialState: [])
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: queue)
-            Self.receive(on: connection, voicesReply: voicesReply, replyAfter: replyAfter, received: received)
-        }
-        let port = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt16, any Error>) in
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    listener.stateUpdateHandler = nil
-                    continuation.resume(returning: listener.port?.rawValue ?? 0)
-                case .failed(let error):
-                    listener.stateUpdateHandler = nil
-                    continuation.resume(throwing: error)
-                default:
-                    break
-                }
+        server = try await SyntheticStreamServer(answer: { [received] _, message in
+            guard message.type != "audio" else { return [] }
+            received.withLock { $0.append(message) }
+            var replies: [SyntheticStreamServer.Action] = []
+            if (message.type == "finish" && replyAfter == .finish) || (message.type == "voices" && replyAfter == .voices) {
+                replies.append(.send(#"{"type":"result","text":"Mine. Theirs.","id":"synthetic"}"#))
             }
-            listener.start(queue: queue)
-        }
-        self.listener = listener
-        self.received = received
-        origin = try #require(URL(string: "http://localhost:\(port)"))
+            if message.type == "voices", let voicesReply { replies.append(.send(voicesReply)) }
+            return replies
+        })
     }
 
-    func stop() { listener.cancel() }
-
-    private static func receive(on connection: NWConnection, voicesReply: String?, replyAfter: PlainReplyTrigger,
-                                received: OSAllocatedUnfairLock<[Message]>) {
-        connection.receiveMessage { content, context, _, error in
-            guard error == nil else { return connection.cancel() }
-            if let content, let message = message(in: content, context: context) {
-                received.withLock { $0.append(message) }
-                if (message.type == "finish" && replyAfter == .finish) || (message.type == "voices" && replyAfter == .voices) {
-                    send(#"{"type":"result","text":"Mine. Theirs.","id":"synthetic"}"#, on: connection)
-                }
-                if message.type == "voices", let voicesReply { send(voicesReply, on: connection) }
-            }
-            receive(on: connection, voicesReply: voicesReply, replyAfter: replyAfter, received: received)
-        }
-    }
-
-    private static func message(in content: Data, context: NWConnection.ContentContext?) -> Message? {
-        guard let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata,
-              metadata.opcode == .text,
-              let json = try? JSONSerialization.jsonObject(with: content) as? [String: Any],
-              let type = json["type"] as? String else { return nil }
-        return Message(type: type, namesSpeakers: json["speakers"] != nil, style: json["style"] as? String)
-    }
-
-    private static func send(_ text: String, on connection: NWConnection) {
-        let context = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
-        connection.send(content: Data(text.utf8), contentContext: context, isComplete: true, completion: .idempotent)
-    }
+    func stop() { server.stop() }
 }
 
 @Suite("Voice budget")
