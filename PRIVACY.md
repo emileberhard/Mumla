@@ -112,8 +112,8 @@ and pastes it into the frontmost app by simulating Command-V; with Auto-send
 on, it then presses Return. The transcript stays on the clipboard afterwards,
 where other apps can read it and, with Handoff on, your other Apple devices can
 paste it through Universal Clipboard. Mumla watches modifier keys for the
-dictation key and, while recording, key presses for Escape and Space; it does
-not record or send what you type.
+dictation key, Escape and Space while recording, and Escape while waiting for
+text. It does not record or send what you type.
 
 On iPhone, the app copies each transcript to the clipboard without an
 expiration, where other apps can read it and Universal Clipboard can share it,
@@ -130,7 +130,8 @@ session, and the identifier iOS gives the text field a dictation started in, so
 it inserts the transcript only there. The shared container also keeps the
 latest start, stop and cancel command, each with a random ID and timestamp,
 and the ID the app last acted on, to authenticate the keyboard’s dictation
-requests; these records stay on the device.
+requests. It keeps the random ID of the last delivery you canceled so the
+keyboard cannot insert it later. These records stay on the device.
 
 ## History, dictionary and recordings
 
@@ -146,6 +147,10 @@ your devices hold these keys. Settings such as your languages, and words
 suggested for your dictionary with the spellings they were heard as, sync
 through iCloud key-value storage. The suggestions key includes a hash of
 your account identifier to keep accounts separate.
+
+If Mumla cannot identify your account when you dictate, the recording stays
+on this device. Once signed in, you can select it by date in Transcripts to
+add it to your current iCloud account and resume transcription.
 
 Mumla never deletes recordings on its own. Deleting or clearing transcripts in
 Transcripts removes them from your devices and iCloud and keeps their recordings;

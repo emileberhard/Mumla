@@ -11,6 +11,7 @@ struct TranscriptsView: View {
         VisibleHistoryPages(query: "") { entries, loadMore in
             TranscriptList(entries: entries, loadMore: loadMore, open: open)
         }
+        .safeAreaInset(edge: .top, spacing: 0) { OfflineDictationsView(unfinished: coordinator.unfinished) }
         .navigationTitle("Transcripts")
         .navigationSubtitle(coordinator.dataStore.activity.status?.text ?? Text(verbatim: ""))
         .toolbarTitleDisplayMode(.inlineLarge)

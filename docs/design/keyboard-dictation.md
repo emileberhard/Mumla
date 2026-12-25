@@ -130,11 +130,12 @@ Darwin event, on the retry schedule and from a background refresh task that
 reschedules itself. Library captures go through
 `DictationLibraryStore.adopt(folder:)` and are then resolved by ID, so a pass
 interrupted after the move resumes; local ones go through the audio archive.
-Entries without text are sent, uncertain ones at most three times in all;
-canceled ones keep their audio only; captures without audio are dropped, with
-their text saved if they have any. The keyboard recovers its own orphans: a
-capture from another launch whose beat is older than 15 seconds, or from
-another known boot.
+Entries without text get at most three possible sends in all. New entries
+start with an explicit zero. An older entry without a count or outcome may
+have been interrupted during a send, so it gets at most two more. Canceled
+entries keep their audio only. Captures without audio keep any text. The
+keyboard recovers its own orphans from another launch whose beat is older
+than 15 seconds or from another known boot.
 
 ## Delivery
 
@@ -144,7 +145,9 @@ keyboard first saves the text in the attempt record, then delivers it, and only
 then waits for the original to be sealed, so a kill in between leaves the text
 for History. The delivery owner inserts it only into that document within 30
 seconds and writes a receipt. Within the same 30 seconds anything else waits
-behind the keyboard's Insert last dictation control. App liveness is a
+behind the keyboard's Insert last dictation control. Cancel during sealing
+withdraws that attempt's pending delivery. The text stays in History and no
+insertion receipt is written. App liveness is a
 boot-session, uptime and foreground lease refreshed every second, so a
 suspended app is never mistaken for a live one.
 

@@ -15,6 +15,7 @@ struct TranscriptsTab: View {
                 .textFieldStyle(.roundedBorder)
                 .padding([.horizontal, .top])
                 .padding(.bottom, 8)
+            OfflineDictationsView(unfinished: coordinator.unfinished)
             if let error = coordinator.recoveryError {
                 HStack(alignment: .firstTextBaseline) {
                     Label(error, systemImage: "exclamationmark.triangle.fill")

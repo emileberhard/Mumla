@@ -305,6 +305,30 @@ struct KeyboardBridgeClientTests {
         #expect(client.canDictateNow)
     }
 
+    @Test func cancelWhileSealingWithdrawsTextHeldForAnotherField() throws {
+        let fixture = Fixture()
+        defer { fixture.cleanUp() }
+        let client = fixture.makeClient()
+        defer { client.deactivate() }
+        client.local.phase = .processing
+        client.local.attemptID = Fixture.attempt
+        client.documentIdentifier = { UUID() }
+        client.onTranscript = { _ in Issue.record("Canceled text inserted"); return true }
+        fixture.publish()
+        fixture.show(client)
+        try #require(client.heldResult?.attempt == Fixture.attempt)
+
+        client.requestCancel()
+        client.local.phase = .idle
+        client.insertHeldResult()
+        client.documentIdentifier = { nil }
+        client.refresh()
+
+        #expect(client.heldResult == nil)
+        #expect(fixture.insertedID == nil)
+        #expect(DictationBridge.undeliveredResult(defaults: fixture.shared) == nil)
+    }
+
     @Test(arguments: [(0.0, true), (60.0, false)])
     func aResultForAnotherFieldIsOfferedOnlyWhileFresh(age: TimeInterval, offered: Bool) {
         let fixture = Fixture()

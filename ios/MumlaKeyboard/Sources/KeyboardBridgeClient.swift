@@ -18,6 +18,7 @@ final class KeyboardBridgeClient {
         var recordingDeadline: Date?
         var level: Double
         var isOpening = false
+        var attemptID: UUID?
     }
 
     private(set) var phase: DictationPhase = .idle
@@ -197,6 +198,10 @@ final class KeyboardBridgeClient {
 
     func requestCancel() {
         if isLocal {
+            if let attempt = local.attemptID, let defaults = sharedDefaults {
+                DictationBridge.withdrawResult(for: attempt, defaults: defaults)
+                if heldResult?.attempt == attempt { heldResult = nil }
+            }
             cancelLocal?()
             return
         }

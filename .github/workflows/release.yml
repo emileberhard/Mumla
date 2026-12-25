@@ -43,12 +43,12 @@ jobs:
   admit:
     needs: tag
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 65
     permissions:
       actions: read
     steps:
       - name: Wait for CI to pass on this commit
-        timeout-minutes: 35
+        timeout-minutes: 60
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -103,7 +103,7 @@ jobs:
     environment: testflight
     outputs:
       build: ${{ steps.build.outputs.number }}
-    timeout-minutes: 100
+    timeout-minutes: 130
     permissions:
       actions: read
       contents: read
@@ -203,7 +203,7 @@ jobs:
 
       - name: Wait for green CI and the Developer ID DMG
         if: steps.build.outputs.uploaded != 'true'
-        timeout-minutes: 45
+        timeout-minutes: 75
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

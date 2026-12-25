@@ -2084,6 +2084,16 @@
         }
       }
     },
+    "Recover Offline Dictation…" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Återställ diktering gjord offline…"
+          }
+        }
+      }
+    },
     "Reload" : {
       "localizations" : {
         "sv" : {
@@ -3140,6 +3150,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Välkommen till Mumla"
+          }
+        }
+      }
+    },
+    "Which recording should be added to this iCloud account?" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vilken inspelning vill du lägga till på det här iCloud-kontot?"
           }
         }
       }

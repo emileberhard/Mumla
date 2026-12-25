@@ -119,8 +119,9 @@ wizard's style rules.
   bound. Grant and allowance requests retry 503 after jittered 0.5, 1 and 2 s.
 - [No dictation is lost](docs/design/unified-dictation.md#no-dictation-is-lost).
   `UnfinishedDictations` settles every one: its `DictationInbox` entry is
-  required before input and kept until history is durable. Never infer a
-  missing owner at recovery. Count each send before dispatch: the live stream
+  required before input and kept until history is durable. Only an explicit
+  choice in Transcripts can bind an unowned recording to a confirmed account.
+  Count each send before dispatch: the live stream
   once it ends, then every retry. Stop at three possible sends. Canceled and
   incomplete originals require Transcribe Again. Late text is never pasted.
 - On iOS the app enrolls and renews the access session in a keychain item
@@ -233,8 +234,8 @@ container `iCloud.emileberhard.WisprClone`.
   Independent recovery points follow the [backup contract](docs/design/dictation-library-backup.md).
 - `mumla` requests run through the app's account lease; bounded private request
   files authorize them, not the wake URL ([contract](docs/design/library-agent-tools.md)).
-- Whatever the app or SpeechKit can do is automatic; the only user controls are
-  the sync toggle, Transcribe Again and post-deletion restoration.
+- Keep sync and recovery automatic except for the sync toggle, Transcribe
+  Again, unowned recordings and post-deletion restoration.
 - Signed `--dictation-library` commands run before app initialization
   ([design](docs/design/unified-dictation.md)).
 - Intentional CloudKit deletion pauses sync until the user restores.

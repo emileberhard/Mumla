@@ -26,9 +26,12 @@ access; the narrow publisher API is an application boundary.
 
 Account changes invalidate leases and isolate cached state and pending writes.
 Mumla binds each attempt to its partition, plan or active access session
-at capture time. Unowned attempts stay in the local inbox for explicit
-reconciliation. A later sign-in cannot claim them. Older local history
-also stays separate until inspected and explicitly reconciled.
+at capture time. Sign-in alone never claims an unowned attempt. Transcripts
+offers those recordings by date. Selecting one binds it to the displayed
+account before the ordinary recovery pass runs. A change of partition
+invalidates the choice. Recovery uses Mumla's own history and iCloud sync because
+there was no confirmed account for cross-app sharing when recording began.
+Older local history stays separate until inspected and explicitly reconciled.
 
 Producer storage is capped at 512 MiB. Each publication pass releases the
 oldest fully uploaded originals whose capture and chunks still exist in CloudKit
@@ -129,7 +132,8 @@ counts each send before it leaves, takes the count back when the service never
 dispatched it, and stops at three. The recording then keeps its Transcribe Again
 button, as does one the service cannot take. The third send waits until ten
 minutes after the second, so one bad connection cannot use them all; Transcribe
-Again never waits. Cancellation keeps the recording. If replacing the entry
+Again never waits. Cancellation keeps the recording, including when Escape is
+pressed while waiting for text on Mac. If replacing the entry
 fails, renaming it with a `.canceled` suffix records that decision. A tap
 shorter than half a second without text leaves no row. Text that arrives after a
 minute, with another app in front (Mac) or in another document (keyboard), goes
