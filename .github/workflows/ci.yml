@@ -25,7 +25,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [[ $GITHUB_EVENT_NAME == push ]] || git diff --name-only "$BASE" "$GITHUB_SHA" | grep -Eq '^(Mumla/|Shared/|Tests/|ios/|Apple/|Evaluations/|Mumla\.xcodeproj/|justfile$|scripts/(GrantKit\.revision|prepare-packages|select-xcode|sign-bundles|build-developer-id-dmg\.sh|check-build-configurations)$|\.xcode-version$|\.github/workflows/)'; then
+          if [[ $GITHUB_EVENT_NAME == push ]] || git diff --name-only "$BASE" "$GITHUB_SHA" | grep -Eq '^(Mumla/|Shared/|Tests/|ios/|Apple/|Evaluations/|Packages/|Mumla\.xcodeproj/|justfile$|scripts/(GrantKit\.revision|prepare-packages|select-xcode|sign-bundles|build-developer-id-dmg\.sh|check-build-configurations)$|\.xcode-version$|\.github/)'; then
             echo 'app=true' >> "$GITHUB_OUTPUT"
           fi
           if [[ $GITHUB_EVENT_NAME == push ]] || git diff --name-only "$BASE" "$GITHUB_SHA" | grep -Eq '^(services/access/|\.github/workflows/ci\.yml$)'; then
@@ -60,12 +60,22 @@ jobs:
           - lane: mac
             bundle: Release/Mumla.app/Contents/Resources
           - lane: tests
+    env:
+      XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/compiler-cache.xcconfig
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: scripts/select-xcode
       - run: scripts/prepare-packages
+      - name: Restore the packages and compiler cache from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &cached |
+            ${{ runner.temp }}/DerivedData/SourcePackages
+            ${{ runner.temp }}/compiler-cache
+          key: &key ${{ matrix.lane }}-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-${{ github.sha }}
+          restore-keys: ${{ matrix.lane }}-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-
       - name: Fetch the locked packages
         timeout-minutes: 15
         run: xcodebuild -resolvePackageDependencies -project Mumla.xcodeproj -scheme MumlaiOS -derivedDataPath "$RUNNER_TEMP/DerivedData" -onlyUsePackageVersionsFromResolvedFile
@@ -94,19 +104,57 @@ jobs:
       - name: Test the shared core
         if: matrix.lane == 'tests'
         run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaSharedTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
+      - name: Save the packages and compiler cache for later runs
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cached
+          key: *key
 
   capture:
     needs: changes
     if: needs.changes.outputs.capture == 'true'
     runs-on: xcode-27
     timeout-minutes: 30
+    env:
+      XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/compiler-cache.xcconfig
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: scripts/select-xcode
       - run: scripts/prepare-packages
-      - run: Apple/AppStore/capture app-store
+      - name: Restore the packages and compiler cache from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &capture-cached |
+            .local/screenshot-build/SourcePackages
+            .local/screenshot-build/Package.resolved
+            ${{ runner.temp }}/compiler-cache
+          key: &capture-key capture-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-${{ github.sha }}
+          restore-keys: capture-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-
+      - name: Restore main's settled simulator
+        id: simulator
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &simulator |
+            ~/Library/Caches/ui-previews
+            ~/Library/Developer/CoreSimulator/Devices
+          key: &simulator-key simulator-${{ hashFiles('.xcode-version') }}
+      - run: killall -9 com.apple.CoreSimulator.CoreSimulatorService || true
+      - run: Apple/AppStore/capture app-store --keep-simulator
+      - name: Save the packages and compiler cache for later runs
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *capture-cached
+          key: *capture-key
+      - name: Save the settled simulator for later runs
+        if: github.event_name == 'push' && steps.simulator.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *simulator
+          key: *simulator-key
 
   access:
     needs: changes

@@ -185,15 +185,35 @@ def stop():
     print(json.dumps({"stopped": udid if state == "Booted" else None}))
 
 
-def app_store():
+@contextmanager
+def fresh_simulator(device, runtime):
+    udid = run("xcrun", "simctl", "create", "Mumla Screenshots", device, runtime)
+    try:
+        run("xcrun", "simctl", "bootstatus", udid, "-b")
+        yield udid
+    finally:
+        subprocess.run(["xcrun", "simctl", "shutdown", udid], capture_output=True)
+        deletion = subprocess.run(["xcrun", "simctl", "delete", udid], capture_output=True)
+        if deletion.returncode:
+            raise RuntimeError(f"Could not delete screenshot simulator {udid}: {deletion.stderr.decode()}")
+
+
+@contextmanager
+def kept_simulator():
+    with warm_simulator() as udid:
+        try:
+            yield udid
+        finally:
+            run("xcrun", "simctl", "shutdown", udid)
+
+
+def app_store(keep_simulator):
     locales = listing_locales()
     runtime = latest_runtime(list(APP_STORE_DISPLAYS.values()))
     bundle = build()
     shutil.rmtree(ROOT / ".local/screenshots", ignore_errors=True)
     for display, device in APP_STORE_DISPLAYS.items():
-        udid = run("xcrun", "simctl", "create", "Mumla Screenshots", device, runtime)
-        try:
-            run("xcrun", "simctl", "bootstatus", udid, "-b")
+        with kept_simulator() if keep_simulator else fresh_simulator(device, runtime) as udid:
             run("xcrun", "simctl", "install", udid, APP)
             for locale in locales:
                 raw = ROOT / ".local/screenshot-captures" / locale / display
@@ -204,17 +224,14 @@ def app_store():
                 run("xcrun", "swift", ROOT / "Apple/AppStore/compose.swift", raw, output, locale)
                 for slide in sorted(output.glob("*.png")):
                     print(slide, flush=True)
-        finally:
-            subprocess.run(["xcrun", "simctl", "shutdown", udid], capture_output=True)
-            deletion = subprocess.run(["xcrun", "simctl", "delete", udid], capture_output=True)
-            if deletion.returncode:
-                raise RuntimeError(f"Could not delete screenshot simulator {udid}: {deletion.stderr.decode()}")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Capture the app's screens from the app itself in the iOS Simulator.")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("app-store", help="capture the App Store slides into .local/screenshots on fresh simulators")
+    app_store_parser = commands.add_parser(
+        "app-store", help="capture the App Store slides into .local/screenshots on fresh simulators")
+    app_store_parser.add_argument("--keep-simulator", action="store_true", help="reuse the shared preview simulator and shut it down afterwards, as CI does")
     previews_parser = commands.add_parser(
         "previews", help="capture screens into .local/ui-previews in the warm simulator this Mac's apps share")
     previews_parser.add_argument("--appearance", choices=("light", "dark"), default="dark")
@@ -223,7 +240,7 @@ def main():
     commands.add_parser("stop", help="shut down the shared warm simulator")
     args = parser.parse_args()
     if args.command == "app-store":
-        app_store()
+        app_store(args.keep_simulator)
     elif args.command == "previews":
         previews(args.screens, args.appearance, args.locale)
     else:

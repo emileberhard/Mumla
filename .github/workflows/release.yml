@@ -16,12 +16,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  admit:
+  tag:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    permissions:
-      actions: read
-      contents: read
+    timeout-minutes: 5
     env:
       VERSION: ${{ github.ref_name }}
     steps:
@@ -43,6 +40,13 @@ jobs:
           git tag -l --format='%(contents)' "$VERSION" > "$RUNNER_TEMP/notes.md"
           scripts/app-store-connect release-notes "$RUNNER_TEMP/notes.md" Apple/AppStore/listing > /dev/null
 
+  admit:
+    needs: tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      actions: read
+    steps:
       - name: Wait for CI to pass on this commit
         timeout-minutes: 35
         env:
@@ -62,7 +66,7 @@ jobs:
           done
 
   numbers:
-    needs: admit
+    needs: tag
     runs-on: ubuntu-24.04
     environment: testflight
     timeout-minutes: 10
@@ -94,7 +98,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
 
   testflight-ios:
-    needs: [admit, numbers]
+    needs: numbers
     runs-on: xcode-27
     environment: testflight
     outputs:
@@ -179,37 +183,38 @@ jobs:
           SENTRY_PROJECT: mumla
         run: npx --yes @sentry/cli@3.8.2 debug-files upload --include-sources "$RUNNER_TEMP/MumlaiOS.xcarchive/dSYMs"
 
-      - name: Check the entitlements
+      - name: Export and check the entitlements
         if: steps.build.outputs.uploaded != 'true'
         env:
           KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          plutil -replace destination -string export -o "$RUNNER_TEMP/check.plist" Apple/Config/ExportOptions.plist
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/MumlaiOS.xcarchive" -exportPath "$RUNNER_TEMP/check" \
-            -exportOptionsPlist "$RUNNER_TEMP/check.plist" -allowProvisioningUpdates \
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/MumlaiOS.xcarchive" -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist Apple/Config/ExportOptions.plist -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
-          unzip -q "$RUNNER_TEMP/check/MumlaiOS.ipa" -d "$RUNNER_TEMP/check"
+          unzip -q "$RUNNER_TEMP/export/MumlaiOS.ipa" -d "$RUNNER_TEMP/check"
           app="$RUNNER_TEMP/check/Payload/MumlaiOS.app"
           scripts/sign-bundles check "$app" ios
           scripts/check-access-configuration "$app/Info.plist"
-          plutil -extract CFBundleShortVersionString raw "$app/Info.plist"
-          plutil -extract CFBundleVersion raw "$app/Info.plist"
+          for info in "$app/Info.plist" "$app"/PlugIns/*.appex/Info.plist; do
+            shipped="$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")"
+            [[ $shipped == "$VERSION $BUILD_NUMBER" ]] || { echo "::error::$info carries $shipped instead of $VERSION $BUILD_NUMBER."; exit 1; }
+          done
 
-      - name: Wait for the Developer ID DMG
+      - name: Wait for green CI and the Developer ID DMG
         if: steps.build.outputs.uploaded != 'true'
         timeout-minutes: 45
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           until conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
-            --jq '[.jobs[] | {(.name): (.conclusion // "")}] | add // {}
-              | if (.["developer-id-archive"] // "" | . != "" and . != "success")
-                then .["developer-id-archive"] else .["developer-id"] // "" end') \
+            --jq '[.jobs[] | {(.name): .conclusion}] | add // {}
+              | [.admit, .["developer-id-archive"], .["developer-id"]]
+              | map(select(. != null and . != "success"))[0] // if all(. == "success") then "success" else "" end') \
             && [[ -n $conclusion ]]; do
             sleep 20
           done
-          [[ $conclusion == success ]] || { echo "::error::The Developer ID lane ended $conclusion, so nothing is uploaded."; exit 1; }
+          [[ $conclusion == success ]] || { echo "::error::CI or the Developer ID lane ended $conclusion, so nothing is uploaded."; exit 1; }
 
       - name: Wait for the ready access-service release
         if: steps.build.outputs.uploaded != 'true'
@@ -224,16 +229,15 @@ jobs:
           KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/MumlaiOS.xcarchive" -exportPath "$RUNNER_TEMP/upload" \
-            -exportOptionsPlist Apple/Config/ExportOptions.plist -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+          xcrun altool --upload-app --type ios --file "$RUNNER_TEMP/export/MumlaiOS.ipa" \
+            --api-key "$KEY_ID" --api-issuer "$ISSUER_ID" --p8-file-path "$RUNNER_TEMP/AuthKey.p8"
 
       - name: Remove credentials
         if: always()
         run: rm -f "$RUNNER_TEMP/AuthKey.p8" Apple/Config/Local.xcconfig
 
   developer-id-archive:
-    needs: [admit, numbers]
+    needs: numbers
     runs-on: xcode-27
     environment: testflight
     timeout-minutes: 60
@@ -376,9 +380,32 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag" --jq .message > "$RUNNER_TEMP/notes.md"
           scripts/app-store-connect testflight IOS "$VERSION" "$IOS_BUILD" "$RUNNER_TEMP/notes.md"
 
-  app-store:
-    needs: testflight-ios
+  screenshots:
+    needs: admit
     runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: scripts/select-xcode
+
+      - run: scripts/prepare-packages
+
+      - run: Apple/AppStore/capture app-store
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-store-screenshots
+          path: .local/screenshots
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  app-store:
+    needs: [testflight-ios, screenshots]
+    runs-on: ubuntu-24.04
     environment: testflight
     timeout-minutes: 60
     env:
@@ -389,13 +416,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - run: scripts/select-xcode
-
-      - name: Capture the screenshots
-        run: |
-          umask 077
-          scripts/prepare-packages
-          Apple/AppStore/capture app-store
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-store-screenshots
+          path: .local/screenshots
 
       - name: Wait for the ready access-service release
         timeout-minutes: 32
