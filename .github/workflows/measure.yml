@@ -14,12 +14,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - lane: capture
-            run: python3 .github/measure/capture.py
           - lane: ios
             run: .github/measure/archive.sh ios
-          - lane: mac
-            run: .github/measure/archive.sh mac
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

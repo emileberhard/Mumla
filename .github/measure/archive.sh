@@ -1,5 +1,5 @@
 #!/bin/bash
-set -uo pipefail
+set -o pipefail
 platform=$1
 T=$RUNNER_TEMP
 phase() { local n=$1; shift; local s=$SECONDS; "$@"; local c=$?; echo "PHASE $n $((SECONDS - s))s exit $c"; }
