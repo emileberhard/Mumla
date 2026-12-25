@@ -4,21 +4,13 @@ on:
     branches: [ci/faster-builds]
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
-  app:
-    name: app (${{ matrix.lane }})
+  capture:
     runs-on: xcode-27
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          - lane: ios
-            bundle: Release-iphoneos/MumlaiOS.app
-          - lane: mac
-            bundle: Release/Mumla.app/Contents/Resources
-          - lane: tests
     env:
       XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/compiler-cache.xcconfig
     steps:
@@ -30,43 +22,84 @@ jobs:
       - name: Restore the packages and compiler cache from main
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: &cached |
-            ${{ runner.temp }}/DerivedData/SourcePackages
+          path: &capture-cached |
+            .local/screenshot-build/SourcePackages
+            .local/screenshot-build/Package.resolved
             ${{ runner.temp }}/compiler-cache
-          key: &key ${{ matrix.lane }}-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-${{ github.sha }}
-          restore-keys: ${{ matrix.lane }}-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-
-      - name: Fetch the locked packages
-        timeout-minutes: 15
-        run: xcodebuild -resolvePackageDependencies -project Mumla.xcodeproj -scheme MumlaiOS -derivedDataPath "$RUNNER_TEMP/DerivedData" -onlyUsePackageVersionsFromResolvedFile
-      - name: Verify effective build configurations
-        if: matrix.lane == 'mac'
-        run: python3 scripts/check-build-configurations "$RUNNER_TEMP/DerivedData/SourcePackages"
-      - name: Compile the iOS app and keyboard
-        if: matrix.lane == 'ios'
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
-      - name: Compile the iOS screenshot capture target
-        if: matrix.lane == 'ios'
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates ARCHS=arm64 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MUMLA_SCREENSHOTS' MUMLA_CLOUDKIT_API_TOKEN= CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
-      - name: Compile the macOS app
-        if: matrix.lane == 'mac'
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaMac -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
-      - name: Verify bundled third-party notices
-        if: matrix.bundle
-        env:
-          BUNDLE: ${{ matrix.bundle }}
-        run: |
-          cmp THIRD_PARTY_NOTICES.md "$RUNNER_TEMP/DerivedData/Build/Products/$BUNDLE/THIRD_PARTY_NOTICES.md"
-          diff -r LICENSES "$RUNNER_TEMP/DerivedData/Build/Products/$BUNDLE/LICENSES"
-      - name: Test the keyboard
-        if: matrix.lane == 'tests'
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaKeyboardTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
-      - name: Test the shared core
-        if: matrix.lane == 'tests'
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaSharedTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
+          key: &capture-key capture-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-${{ github.sha }}
+          restore-keys: capture-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-
+      - name: Restore main's settled simulator
+        id: simulator
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &simulator |
+            ~/Library/Caches/ui-previews
+            ~/Library/Developer/CoreSimulator/Devices
+          key: &simulator-key simulator-${{ hashFiles('.xcode-version') }}
+      - run: killall -9 com.apple.CoreSimulator.CoreSimulatorService || true
+      - run: Apple/AppStore/capture app-store --keep-simulator
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-store-screenshots
+          path: .local/screenshots
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
       - name: Save the packages and compiler cache for later runs
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: *cached
-          key: *key
+          path: *capture-cached
+          key: *capture-key
+      - name: Save the settled simulator for later runs
+        if: github.event_name == 'push' && steps.simulator.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *simulator
+          key: *simulator-key
 
+  archive:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      VERSION: 9.8.7
+      BUILD_NUMBER: 654
+      DEVELOPMENT_TEAM: NNP2B278S6
+      APP_BUNDLE_ID: emileberhard.WisprClone.ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/select-xcode
+      - name: Fetch the locked packages
+        timeout-minutes: 15
+        run: |
+          scripts/prepare-packages
+          xcodebuild -resolvePackageDependencies -project Mumla.xcodeproj -scheme MumlaiOS -onlyUsePackageVersionsFromResolvedFile
+
+      - name: Archive
+        run: |
+          xcodebuild archive -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Release \
+            -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/MumlaiOS.xcarchive" \
+            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
+          scripts/sign-bundles sign "$RUNNER_TEMP/MumlaiOS.xcarchive/Products/Applications/MumlaiOS.app" ios
+
+      - name: Compare the version in every bundle
+        run: |
+          app="$RUNNER_TEMP/MumlaiOS.xcarchive/Products/Applications/MumlaiOS.app"
+          ls "$app/PlugIns"
+          for info in "$app/Info.plist" "$app"/PlugIns/*.appex/Info.plist; do
+            shipped="$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")"
+            [[ $shipped == "$VERSION $BUILD_NUMBER" ]] || { echo "::error::$info carries $shipped instead of $VERSION $BUILD_NUMBER."; exit 1; }
+          done
+
+  slides:
+    needs: capture
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-store-screenshots
+          path: .local/screenshots
+      - run: find .local/screenshots -type f | sort
