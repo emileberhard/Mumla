@@ -17,6 +17,7 @@ nonisolated enum ProjectedCloudTransportProbe {
         let deliveredAssetBytes: Int64
         let engineFetchedRecords: Int
         let publishedAndReceived: Bool
+        let downloadedOriginalVerified: Bool
     }
 
     static func runAndExit() -> Never {
@@ -59,6 +60,7 @@ nonisolated enum ProjectedCloudTransportProbe {
         let database = cloud.privateCloudDatabase
         _ = try await database.save(CKRecordZone(zoneID: HistoryCloudSchema.zoneID))
         var fixtureIDs: [CKRecord.ID] = []
+        var recordings: [AudioRecordingInfo] = []
         var assetBytes: Int64 = 0
         do {
             for index in 0..<3 {
@@ -69,6 +71,7 @@ nonisolated enum ProjectedCloudTransportProbe {
                 let info = AudioRecordingInfo(id: id, createdAt: .now, providerRawValue: "synthetic-probe",
                     providerDisplayName: "Synthetic probe", deviceName: "Synthetic probe", source: "probe",
                     durationMilliseconds: nil, byteCount: data.count, sha256: AudioArchive.digest(data), fileType: .wav)
+                recordings.append(info)
                 let audio = try AudioCloudSchema.makeRecord(info: info, index: 0, fileURL: url)
                 fixtureIDs.append(audio.recordID)
                 _ = try await database.save(audio)
@@ -112,18 +115,21 @@ nonisolated enum ProjectedCloudTransportProbe {
             await replay.start()
             try await replay.catchUpForArchive()
             let c = await replay.transportProbeSnapshot()
+            try await replay.downloadAudio(recordings[0])
+            let archive = await store.audioArchive
+            let downloaded = try archive.localAudioURL(recordings[0]).map { try AudioArchive.digest(Data(contentsOf: $0)) } == recordings[0].sha256
             await replay.stopTransportProbe()
             let received = try await database.record(for: HistoryCloudSchema.recordID(for: published))
             let success = HistoryCloudSchema.value(from: received)?.id == published
             let bytes = a.deliveredAssetBytes + b.deliveredAssetBytes + c.deliveredAssetBytes
             let engineRecords = a.engineFetchedRecords + b.engineFetchedRecords + c.engineFetchedRecords
             let passed = a.scheduledFetchCompletions > 0 && a.projectedRecords >= 6
-                && c.projectedRecords >= 6 && bytes == 0 && engineRecords == 0 && success
+                && c.projectedRecords >= 6 && bytes == 0 && engineRecords == 0 && success && downloaded
             for id in fixtureIDs { _ = try await database.deleteRecord(withID: id) }
             return Receipt(formatVersion: 1, passed: passed, environment: "Development", syntheticAssetBytes: assetBytes,
                 automaticFetchCompletions: a.scheduledFetchCompletions, initialProjectedRecords: a.projectedRecords,
                 restartProjectedRecords: b.projectedRecords, replayProjectedRecords: c.projectedRecords,
-                deliveredAssetBytes: bytes, engineFetchedRecords: engineRecords, publishedAndReceived: success)
+                deliveredAssetBytes: bytes, engineFetchedRecords: engineRecords, publishedAndReceived: success, downloadedOriginalVerified: downloaded)
         } catch {
             for id in fixtureIDs { _ = try? await database.deleteRecord(withID: id) }
             throw error
