@@ -399,10 +399,10 @@ test("the verifier accepts the configured group's purchased subscriptions only",
     await rejectionOf(verifier.transaction(`${valid.slice(0, -6)}AAAAAA`)),
   ).toBe("invalid_purchase");
   expect(
-    await rejectionOf(
-      verifier.transaction(sign(transaction({ environment: "Production" }))),
+    await verifier.transaction(
+      sign(transaction({ environment: "Production" })),
     ),
-  ).toBeUndefined();
+  ).toMatchObject({ environment: "Production" });
 });
 
 test("notifications yield their subscription transaction or nothing", async () => {

@@ -3,7 +3,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sampleRate, sessionLifetimeMs } from "../src/protocol";
+import { sampleRate } from "../src/protocol";
 import { AccessStore, validateSnapshot } from "../src/store";
 
 const resources: (() => void)[] = [];
@@ -30,7 +30,7 @@ test("devices dictate at once from one allowance; a third attempt is busy, not e
   const { path, policy } = database(2);
   using store = disposable(new AccessStore(path, policy, "open"));
   const phone = store.value.enroll("apple-account-a", october, "ios");
-  const mac = store.value.enroll("apple-account-a", october, "ios");
+  const mac = store.value.enroll("apple-account-a", october, "macos");
   expect(phone.subject).toBe(mac.subject);
   const first = store.value.reserve(
     store.value.authenticate(phone.token, october),
@@ -64,7 +64,7 @@ test("devices dictate at once from one allowance; a third attempt is busy, not e
     16_000,
     true,
     october,
-    "ios",
+    "macos",
   );
   expect(
     store.value.access(store.value.authenticate(mac.token, october), october)
@@ -137,12 +137,14 @@ test("rotation revokes the old session without invalidating an admitted upload",
   ).toThrow("invalid_session");
   const fresh = store.value.enroll("apple-account", october + 5, "ios");
   expect(fresh.subject).toBe(original.subject);
-  expect(() =>
-    store.value.access(
-      store.value.authenticate(fresh.token, october + sessionLifetimeMs + 6),
-      october + sessionLifetimeMs + 6,
-    ),
-  ).toThrow("invalid_session");
+  const expiry = Date.parse("2026-11-30T23:59:50.005Z");
+  expect(fresh.expires_at).toBe(new Date(expiry).toISOString());
+  expect(store.value.authenticate(fresh.token, expiry - 1).subject).toBe(
+    original.subject,
+  );
+  expect(() => store.value.authenticate(fresh.token, expiry)).toThrow(
+    "invalid_session",
+  );
 });
 
 test("cross-month settlement stays in admission month; expired unused grant releases", () => {

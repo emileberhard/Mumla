@@ -109,7 +109,9 @@ test.each([
             "synthetic-api-token",
           );
           expect(url.searchParams.has("ckWebAuthToken")).toBe(false);
-          return Response.json(body, { status });
+          return typeof body === "string"
+            ? new Response(body, { status })
+            : Response.json(body, { status });
         },
         { preconnect: originalFetch.preconnect },
       ),
