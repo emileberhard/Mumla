@@ -448,7 +448,8 @@
     {
       "path": "ios/Shared/DarwinNotifications.swift",
       "target-membership": [
-        "MumlaKeyboardTests/compile-sources"
+        "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
       ]
     },
     {
@@ -461,7 +462,8 @@
     {
       "path": "ios/Shared/LaunchAttempts.swift",
       "target-membership": [
-        "MumlaKeyboardTests/compile-sources"
+        "MumlaKeyboardTests/compile-sources",
+        "MumlaSharedTests/compile-sources"
       ]
     },
     {
