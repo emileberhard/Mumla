@@ -45,8 +45,9 @@ new or previously uploaded build, which downstream jobs reuse. TestFlight retain
 groups and its beta review.
 After `admit`, the credential-free `screenshots` job captures the app's
 screenshot mode on a simulator and composes the slides (`just screenshots`)
-while the iOS build is made, uploaded and processed. Starting it at the tag would
-take a sixth hosted Mac while CI still runs; the account has five.
+while the iOS build is made, uploaded and processed. It waits for `admit` because
+CI's four Mac jobs and the two archives already exceed the account's five hosted
+Macs when a tag is pushed together with main.
 App Store preparation selects the exact reserved iOS build, takes that job's
 slides and, once the app has a release, submits it for App Review with manual release.
 
