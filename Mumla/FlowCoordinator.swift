@@ -22,7 +22,7 @@ final class FlowCoordinator {
         access: MumlaAccess(),
         dataStore: MumlaDataStore(onPersistenceError: reportPersistenceError),
         makeMicrophone: { try BuiltInMicrophoneCapture($0) },
-        pasteTarget: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        pasteTarget: PasteTarget.current,
         deliver: TextPaster.paste
     )
     private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices, SharedPreferenceKey.transcriptStyle]
@@ -34,7 +34,7 @@ final class FlowCoordinator {
     var state: FlowState = .idle {
         didSet {
             guard state != oldValue else { return }
-            keyboardMonitor.setRecordingKeyHandlingEnabled(state == .recording)
+            keyboardMonitor.update(for: state)
             AppDiagnostics.info(
                 "Flow state changed",
                 category: "state",
@@ -170,8 +170,8 @@ final class FlowCoordinator {
 
     let dataStore: MumlaDataStore
     private let makeMicrophone: MakeDictationMicrophone
-    private let pasteTarget: @MainActor () -> pid_t?
-    private let deliver: @MainActor (_ text: String, _ autoSend: Bool, _ target: pid_t) -> Void
+    private let pasteTarget: @MainActor () -> PasteTarget?
+    private let deliver: @MainActor (_ text: String, _ autoSend: Bool, _ target: PasteTarget) -> Void
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     private let keyboardMonitor = KeyboardMonitor()
 
@@ -199,7 +199,7 @@ final class FlowCoordinator {
     @ObservationIgnored private var messageDismissTask: Task<Void, Never>?
 
     init(access: MumlaAccess, dataStore: MumlaDataStore, makeMicrophone: @escaping MakeDictationMicrophone,
-         pasteTarget: @escaping @MainActor () -> pid_t?, deliver: @escaping @MainActor (_ text: String, _ autoSend: Bool, _ target: pid_t) -> Void) {
+         pasteTarget: @escaping @MainActor () -> PasteTarget?, deliver: @escaping @MainActor (_ text: String, _ autoSend: Bool, _ target: PasteTarget) -> Void) {
         self.access = access
         self.dataStore = dataStore
         self.makeMicrophone = makeMicrophone
@@ -621,7 +621,7 @@ final class FlowCoordinator {
         }
     }
 
-    private func conclude(_ dictation: LiveDictation, outcome: DictationOutcome, isAwaited: Bool, target: pid_t?, stoppedAt: ContinuousClock.Instant) {
+    private func conclude(_ dictation: LiveDictation, outcome: DictationOutcome, isAwaited: Bool, target: PasteTarget?, stoppedAt: ContinuousClock.Instant) {
         let handedOffAt = ContinuousClock.now
         let measurements = DictationTiming.measurements(of: outcome.timing, stoppedAt: stoppedAt, handedOffAt: handedOffAt)
         let reachesTarget = isAwaited && target != nil && pasteTarget() == target

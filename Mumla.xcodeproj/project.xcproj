@@ -606,6 +606,12 @@
       ]
     },
     {
+      "path": "Mumla/Models/FlowState.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
       "path": "Mumla/Models/KeyboardShortcutMode.swift",
       "target-membership": [
         "MumlaSharedTests/compile-sources"
@@ -613,6 +619,12 @@
     },
     {
       "path": "Mumla/Services/KeyboardMonitor.swift",
+      "target-membership": [
+        "MumlaSharedTests/compile-sources"
+      ]
+    },
+    {
+      "path": "Mumla/Services/TextPaster.swift",
       "target-membership": [
         "MumlaSharedTests/compile-sources"
       ]

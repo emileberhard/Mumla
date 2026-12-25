@@ -129,11 +129,14 @@ counts each send before it leaves, takes the count back when the service never
 dispatched it, and stops at three. The recording then keeps its Transcribe Again
 button, as does one the service cannot take. The third send waits until ten
 minutes after the second, so one bad connection cannot use them all; Transcribe
-Again never waits. Cancellation keeps the recording. If replacing the entry
+Again never waits. Cancellation keeps the recording, including when Escape is
+pressed while waiting for text on Mac. If replacing the entry
 fails, renaming it with a `.canceled` suffix records that decision. A tap
 shorter than half a second without text leaves no row. Text that arrives after a
-minute, with another app in front (Mac) or in another document (keyboard), goes
-to Transcripts without being pasted.
+minute or in another document on the keyboard goes to Transcripts without
+being pasted. On Mac, both paste and automatic Return require the same frontmost
+process and unchanged hardware click and key-down counts since stop. This also
+covers switching chats in an app that reuses its text field.
 
 The implementation follows Apple's [Task lifetime contract](https://developer.apple.com/documentation/swift/task)
 and [structured-concurrency guidance](https://developer.apple.com/videos/play/wwdc2023/10170/).

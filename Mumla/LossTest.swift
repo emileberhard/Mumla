@@ -76,7 +76,7 @@ enum LossTest {
                 microphone = made
                 return made
             },
-            pasteTarget: { desk.frontmost },
+            pasteTarget: { PasteTarget(process: desk.frontmost, clicks: 0, keys: 0) },
             deliver: { text, _, _ in report(Line(state: "text", text: text)) }
         )
 
