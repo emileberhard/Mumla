@@ -158,7 +158,7 @@ enum AppDiagnostics {
         breadcrumb.category = category
         breadcrumb.type = "debug"
         breadcrumb.message = message
-        breadcrumb.data = attributes.isEmpty ? nil : attributes
+        for (key, value) in attributes { breadcrumb.setData(value: value, key: key) }
         SentrySDK.addBreadcrumb(breadcrumb)
 
         if level == .warning {
