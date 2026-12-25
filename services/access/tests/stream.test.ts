@@ -216,7 +216,8 @@ async function longDictation(
       ...options.start,
     }),
   );
-  stream.socket.send(options.before);
+  for (let offset = 0; offset < options.before.length; offset += 32_000)
+    stream.socket.send(options.before.subarray(offset, offset + 32_000));
   await forwarded.promise;
   advance(options.ageMs);
   for (const audio of options.after) stream.socket.send(audio);
