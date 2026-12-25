@@ -29,11 +29,15 @@ struct WordSuggestionsSection: View {
             Section {
                 ForEach(suggestions) { suggestion in
                     WordSuggestionRow(suggestion: suggestion) {
-                        lastRefused = nil
-                        add(suggestion)
+                        withAnimation(.snappy) {
+                            lastRefused = nil
+                            add(suggestion)
+                        }
                     } refuse: {
-                        lastRefused = suggestion
-                        refuse(suggestion)
+                        withAnimation(.snappy) {
+                            lastRefused = suggestion
+                            refuse(suggestion)
+                        }
                     }
                 }
             } header: {
@@ -43,8 +47,10 @@ struct WordSuggestionsSection: View {
                     Spacer()
                     if let lastRefused {
                         Button {
-                            self.lastRefused = nil
-                            add(lastRefused)
+                            withAnimation(.snappy) {
+                                self.lastRefused = nil
+                                add(lastRefused)
+                            }
                         } label: {
                             Label(lastRefused.term, systemImage: "arrow.uturn.backward")
                         }
