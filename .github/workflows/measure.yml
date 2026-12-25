@@ -5,23 +5,68 @@ on:
 permissions:
   contents: read
 jobs:
-  measure:
-    name: ${{ matrix.lane }}
+  app:
+    name: app (${{ matrix.lane }})
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         include:
-          - lane: simcache
-            run: python3 .github/measure/simcache.py
           - lane: ios
-            run: .github/measure/archive.sh ios
+            bundle: Release-iphoneos/MumlaiOS.app
+          - lane: mac
+            bundle: Release/Mumla.app/Contents/Resources
+          - lane: tests
+    env:
+      XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/compiler-cache.xcconfig
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: scripts/select-xcode
       - run: scripts/prepare-packages
-      - run: ${{ matrix.run }}
+      - name: Restore the packages and compiler cache from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &cached |
+            ${{ runner.temp }}/DerivedData/SourcePackages
+            ${{ runner.temp }}/compiler-cache
+          key: &key ${{ matrix.lane }}-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-${{ github.sha }}
+          restore-keys: ${{ matrix.lane }}-${{ hashFiles('.xcode-version', 'Mumla.xcodeproj/**/Package.resolved', 'Packages/**') }}-
+      - name: Fetch the locked packages
+        timeout-minutes: 15
+        run: xcodebuild -resolvePackageDependencies -project Mumla.xcodeproj -scheme MumlaiOS -derivedDataPath "$RUNNER_TEMP/DerivedData" -onlyUsePackageVersionsFromResolvedFile
+      - name: Verify effective build configurations
+        if: matrix.lane == 'mac'
+        run: python3 scripts/check-build-configurations "$RUNNER_TEMP/DerivedData/SourcePackages"
+      - name: Compile the iOS app and keyboard
+        if: matrix.lane == 'ios'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+      - name: Compile the iOS screenshot capture target
+        if: matrix.lane == 'ios'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates ARCHS=arm64 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MUMLA_SCREENSHOTS' MUMLA_CLOUDKIT_API_TOKEN= CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+      - name: Compile the macOS app
+        if: matrix.lane == 'mac'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaMac -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+      - name: Verify bundled third-party notices
+        if: matrix.bundle
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+        run: |
+          cmp THIRD_PARTY_NOTICES.md "$RUNNER_TEMP/DerivedData/Build/Products/$BUNDLE/THIRD_PARTY_NOTICES.md"
+          diff -r LICENSES "$RUNNER_TEMP/DerivedData/Build/Products/$BUNDLE/LICENSES"
+      - name: Test the keyboard
+        if: matrix.lane == 'tests'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaKeyboardTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
+      - name: Test the shared core
+        if: matrix.lane == 'tests'
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaSharedTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
+      - name: Save the packages and compiler cache for later runs
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cached
+          key: *key
+
