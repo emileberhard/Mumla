@@ -222,8 +222,9 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
     private let customVocabulary: [String]
     private let style: TranscriptStyle
     private let onAudioLimitReached: @Sendable () -> Void
-    private let voice: OnlyMyVoice?
-    private let voiceCheck: VoiceCheck?
+    private let profile: Task<OnlyMyVoice?, Never>?
+    private(set) var voice: OnlyMyVoice?
+    private var voiceCheck: VoiceCheck?
     private var voiceSamples = 0
     private var stream: AccessStream?
     private var continuation: AsyncThrowingStream<RealtimeTranscriptionEvent, any Error>.Continuation?
@@ -237,13 +238,17 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
     private(set) var unfilteredText: String?
 
     init(grant: Task<AccessGrant, any Error>, languageHints: [String], customVocabulary: [String], style: TranscriptStyle,
-         voice: OnlyMyVoice?, onAudioLimitReached: @escaping @Sendable () -> Void) {
+         voice: Task<OnlyMyVoice?, Never>?, onAudioLimitReached: @escaping @Sendable () -> Void) {
         self.grant = grant
         self.languageHints = languageHints
         self.customVocabulary = customVocabulary
         self.style = style
-        self.voice = voice
+        self.profile = voice
         self.onAudioLimitReached = onAudioLimitReached
+    }
+
+    func connectTranscription() async throws -> AsyncThrowingStream<RealtimeTranscriptionEvent, any Error> {
+        voice = await profile?.value
         do {
             voiceCheck = try voice.map { voice in
                 try VoiceCheck(profile: voice.profile, store: voice.store, startedAt: voice.startedAt) { stage, failure in
@@ -255,9 +260,6 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
             voices = .failed
             voice?.onFailure(.filter, DiagnosticError(error))
         }
-    }
-
-    func connectTranscription() async throws -> AsyncThrowingStream<RealtimeTranscriptionEvent, any Error> {
         let grant = try await grant.value
         guard !isDisconnected else { throw CancellationError() }
         let stream = try await AccessStream.open(grant, languages: languageHints, vocabulary: customVocabulary, speakers: voice?.speakers,

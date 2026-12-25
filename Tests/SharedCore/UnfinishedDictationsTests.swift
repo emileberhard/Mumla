@@ -157,11 +157,14 @@ struct UnfinishedDictationsTests {
         #expect(bench.grantRequests.count == requested)
     }
 
-    @Test func cancelingDuringTheResendStopsItAndDeliversNothing() async throws {
-        let bench = try await RecoveryBench(answers: [.refusal, .silence])
+    @Test(arguments: [Answer.refusal, .drop])
+    func cancelingDuringTheResendStopsItAndDeliversNothing(first: Answer) async throws {
+        let bench = try await RecoveryBench(answers: [first, .silence])
         let live = try await bench.record()
+        #expect(bench.inbox.entry(live.id)?.uncertainDispatches == 1)
         let finishing = Task { await bench.unfinished.finish(live, duration: .seconds(2)) }
         #expect(await eventually { bench.finishes == 2 })
+        #expect(bench.inbox.entry(live.id)?.uncertainDispatches == (first == .drop ? 2 : 1))
 
         bench.unfinished.cancel(live)
 

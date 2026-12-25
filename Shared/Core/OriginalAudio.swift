@@ -48,11 +48,7 @@ nonisolated final class OriginalAudioWriter: Sendable {
             state.isFinished = true
             if let tail = state.converter.flush() { capture.append(tail) }
         }
-        do {
-            _ = try await capture.finish()
-        } catch let incomplete as IncompleteLibraryCapture {
-            guard FileManager.default.fileExists(atPath: capture.originalURL.path) else { throw incomplete }
-        }
+        _ = try await capture.finish()
         return capture.originalURL
     }
 }

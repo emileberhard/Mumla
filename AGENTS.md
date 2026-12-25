@@ -119,10 +119,10 @@ wizard's style rules.
   bound. Grant and allowance requests retry 503 after jittered 0.5, 1 and 2 s.
 - [No dictation is lost](docs/design/unified-dictation.md#no-dictation-is-lost).
   `UnfinishedDictations` settles every one: its `DictationInbox` entry is
-  written before the microphone starts and removed only once the recording and
-  any text are saved. A failed stream is resent at once, then at each launch,
-  regained account, network or minutes and on `DictationRetrySchedule`. A recording that may have reached the provider goes out at most
-  three times; Transcribe Again stays. Late text is saved, never pasted.
+  required before input and kept until history is durable. Never infer a
+  missing owner at recovery. Count sends before dispatch, including the live
+  stream and immediate retry. Stop at three possible sends. Canceled and
+  incomplete originals require Transcribe Again. Late text is never pasted.
 - On iOS the app enrolls and renews the access session in a keychain item
   shared with the keyboard through the App Group; the keyboard only reads it
   to request grants. Provider-specific request rules belong to the access service.

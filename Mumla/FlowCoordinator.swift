@@ -660,7 +660,9 @@ final class FlowCoordinator {
             }
             AppDiagnostics.error("Dictation has no text yet", category: "realtime", metadata: metadata, error: failure)
             guard isAwaited else { return }
-            if let refusal = AccessFailure(in: failure), refusal.refusesDictation {
+            if outcome.disposition == .incomplete {
+                showError(AudioArchiveError.invalidRecording.localizedDescription)
+            } else if let refusal = AccessFailure(in: failure), refusal.refusesDictation {
                 showError(TranscriptionFailureMessage.text(for: refusal, allowance: access.state))
             } else {
                 showSaved()

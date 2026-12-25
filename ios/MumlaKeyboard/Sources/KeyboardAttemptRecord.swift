@@ -1,5 +1,5 @@
+import DictationLibrary
 import Foundation
-import SpeechKit
 
 @MainActor
 final class KeyboardAttemptRecord {
@@ -18,42 +18,47 @@ final class KeyboardAttemptRecord {
         save()
     }
 
+    func reserveResend(after sent: Int) throws {
+        try attempt.reserveSend(after: sent, in: inbox)
+    }
+
     func cancel() {
         guard attempt.result == nil else { return }
         attempt.disposition = .canceled
         save()
     }
 
-    func complete(with outcome: DictationOutcome, duration: Duration, sealing: Task<Bool, Never>, deliver: (String) -> Void) async {
+    func complete(with outcome: DictationOutcome, duration: Duration, sealing: Task<Void, any Error>, deliver: (String) -> Void) async {
         attempt.durationMilliseconds = Int(duration / .milliseconds(1))
         guard attempt.disposition != .canceled else {
             await settle(sealing: sealing)
             return
         }
         attempt.apply(outcome)
-        if let text = outcome.text, TranscriptSoundEvents.containsSpeech(text) {
-            attempt.result = .init(text: text, unfilteredText: outcome.transcript?.unfilteredText, model: outcome.model)
-            save()
-            deliver(text)
-        }
+        if let result = attempt.result, save() { deliver(result.text) }
         await settle(sealing: sealing)
     }
 
-    func settle(sealing: Task<Bool, Never>) async {
-        let hasAudio = await sealing.value
-        attempt.state = .ready
-        guard hasAudio else {
+    func settle(sealing: Task<Void, any Error>) async {
+        do { try await sealing.value } catch DictationLibraryError.noAudio where attempt.result == nil {
+            attempt.state = .ready
             try? inbox.remove(attempt.id)
             return
+        } catch {
+            if error is IncompleteLibraryCapture, attempt.disposition != .canceled, attempt.result == nil { attempt.disposition = .incomplete }
+            CrashReporting.capture(message: "Keyboard original could not be sealed", context: "keyboard_capture", error: error,
+                                   metadata: ["attempt": attempt.id.uuidString])
         }
+        attempt.state = .ready
         save()
         DarwinNotifications.post(DictationBridge.Event.captureReady)
     }
 
-    private func save() {
-        do { try inbox.save(attempt) } catch {
+    @discardableResult private func save() -> Bool {
+        do { try inbox.save(attempt); return true } catch {
             CrashReporting.capture(message: "Keyboard attempt could not be saved", context: "keyboard_capture", error: error,
                                    metadata: ["attempt": attempt.id.uuidString])
+            return false
         }
     }
 }

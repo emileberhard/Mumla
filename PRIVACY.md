@@ -25,8 +25,9 @@ session runs. Mumla keeps no audio from outside a dictation.
 Before transcribing, Mumla saves the original audio of every dictation on your
 device, including dictations that fail, are very short or are canceled, so a
 failed transcription can be retried. While a dictation is unfinished, Mumla also
-keeps a small file beside its recording with its time, state and any text; it is
-deleted once both are in your history. The keyboard writes its recordings into the
+keeps its time, state, account reference and any text until saved in history.
+If ownership is unknown, the recording stays separate on this device.
+The keyboard writes its recordings into the
 container it shares with the app, which moves them into your history the next
 time it runs.
 
@@ -37,8 +38,8 @@ Azure. Microsoft receives the audio while you speak, together with your
 dictation languages, dictionary terms, which help it recognize names and
 words, and whether you chose word-for-word transcripts. If no text comes back,
 Mumla sends the saved recording again by itself, also after it has been
-restarted, and it does so when you use Transcribe Again. A canceled dictation
-is not sent again. Mumla never captures your screen.
+restarted, and it does so when you use Transcribe Again. Canceled or
+incomplete recordings are never resent automatically. Mumla never captures your screen.
 
 The official builds send each recording to Mumla's access service, which the
 maintainer operates, over an encrypted connection through Cloudflare's network. The service
@@ -143,7 +144,8 @@ with keys from your iCloud Keychain before uploading; recordings are stored as
 CloudKit assets, which iCloud encrypts. With Advanced Data Protection on, only
 your devices hold these keys. Settings such as your languages, and words
 suggested for your dictionary with the spellings they were heard as, sync
-through iCloud key-value storage.
+through iCloud key-value storage. The suggestions key includes a hash of
+your account identifier to keep accounts separate.
 
 Mumla never deletes recordings on its own. Deleting or clearing transcripts in
 Transcripts removes them from your devices and iCloud and keeps their recordings;

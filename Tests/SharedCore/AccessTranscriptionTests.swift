@@ -75,7 +75,7 @@ struct AccessTranscriptionTests {
         let refused = await GrantedDictation.transcribe(original: try recording(seconds: AccessGrant.maximumAudioSeconds), request: request, grants: grants, voice: nil)
         #expect(refused.failure as? AccessFailure == .allowanceExhausted)
         #expect(refused.disposition == .neverDispatched)
-        let tooLong = await GrantedDictation.transcribe(original: try recording(seconds: AccessGrant.maximumAudioSeconds + 2), request: request, grants: grants, voice: nil)
+        let tooLong = await GrantedDictation.transcribe(original: try recording(seconds: AccessGrant.maximumAudioSeconds + 1), request: request, grants: grants, voice: nil)
         #expect(tooLong.failure as? AccessTranscriptionError == .recordingTooLong)
         #expect(grants.requested == [AccessGrant.maximumAudioSeconds])
     }

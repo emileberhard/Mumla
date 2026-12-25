@@ -991,6 +991,10 @@ final class DictationCoordinator {
                 phase = .idle
                 return
             }
+            if outcome.disposition == .incomplete {
+                reportError(AudioArchiveError.invalidRecording.localizedDescription, error: failure, metadata: details)
+                return
+            }
             if let refusal = AccessFailure(in: failure), refusal.refusesDictation {
                 reportError(TranscriptionFailureMessage.text(for: refusal, allowance: access.state), error: refusal, metadata: details)
                 return

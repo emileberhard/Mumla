@@ -186,7 +186,7 @@ struct VoiceSessionTests {
             failures.withLock { $0.append("\(stage.rawValue):\(error.kind ?? error.typeName)") }
         }
         let grant = AccessGrant(token: "synthetic", audioLimitSamples: 120 * AccessGrant.sampleRate, origin: origin)
-        return GrantedRealtimeTranscriptionSession(grant: Task { grant }, languageHints: [], customVocabulary: [], style: style, voice: voice,
+        return GrantedRealtimeTranscriptionSession(grant: Task { grant }, languageHints: [], customVocabulary: [], style: style, voice: Task { voice },
                                                    onAudioLimitReached: {})
     }
 
