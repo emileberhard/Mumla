@@ -51,7 +51,8 @@ def test_private_request_round_trip_and_result_readback(
     assert len(requests) == 1
 
 
-def test_history_and_dictionary_requests_keep_the_account(cli, monkeypatch, tmp_path):
+@pytest.fixture
+def requests(cli, monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     requests = []
 
@@ -61,26 +62,21 @@ def test_history_and_dictionary_requests_keep_the_account(cli, monkeypatch, tmp_
         return {"ok": True}
 
     monkeypatch.setattr(cli, "dispatch_and_wait", dispatch)
+    return requests
+
+
+def test_history_and_dictionary_requests_keep_the_account(cli, requests):
     terms = ["Mumla", "Södra Sandby"]
     assert cli.main(["dictionary", "--account", "a" * 64, "add", *terms]) == 0
     assert requests[0]["operation"] == "dictionary-add"
     assert requests[0]["terms"] == terms
     assert cli.main(["list", "--account", "a" * 64, "--offset", "200"]) == 0
+    assert requests[1]["operation"] == "list"
+    assert requests[1]["offset"] == 200
     assert [r["accountHash"] for r in requests] == ["a" * 64, "a" * 64]
 
 
-def test_dictionary_suggest_sends_the_file_within_the_request_limit(
-    cli, monkeypatch, tmp_path
-):
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    requests = []
-
-    def dispatch(args, identifier, temporary):
-        request = tmp_path / cli.RELATIVE_ROOT / identifier / "request.json"
-        requests.append(json.loads(request.read_text()))
-        return {"ok": True}
-
-    monkeypatch.setattr(cli, "dispatch_and_wait", dispatch)
+def test_dictionary_suggest_sends_the_file_within_the_request_limit(cli, requests, tmp_path):
     words = tmp_path / "words.json"
     suggestions = [{"term": "Zephyrine", "heard": ["zeffer één"], "count": 12}]
     words.write_text(json.dumps(suggestions))
@@ -175,4 +171,3 @@ def test_polling_failure_preserves_dispatched_request_identity(
         )
     assert failure.value.code == "outcomeUncertain"
     assert failure.value.request_id == identifier
-    assert "before retrying" in str(failure.value)

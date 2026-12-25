@@ -62,6 +62,7 @@ class AuthenticationTests(unittest.TestCase):
             with self.subTest(method=method, status=status):
                 result, requests = self.run_requests(method, [status, {"data": []}])
                 self.assertIsInstance(result, asc.RequestFailed)
+                self.assertIn(str(status), str(result))
                 self.assertEqual(1, len(requests))
 
     def test_unsigned_and_other_origin_requests_never_receive_an_apple_token(self):
@@ -70,6 +71,6 @@ class AuthenticationTests(unittest.TestCase):
                  patch.object(asc.urllib.request, "urlopen", side_effect=urllib.error.HTTPError(url, 401, "rejected", {}, io.BytesIO(b"invalid"))) as opener, \
                  patch.object(asc, "token", side_effect=AssertionError("Do not sign upload requests")), \
                  patch.object(asc.time, "sleep", side_effect=AssertionError("Do not retry uploads")):
-                with self.assertRaises(asc.RequestFailed):
+                with self.assertRaisesRegex(asc.RequestFailed, "401"):
                     asc.send(urllib.request.Request(url, headers=headers))
                 self.assertEqual(1, opener.call_count)

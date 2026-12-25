@@ -53,7 +53,7 @@ def make_export(root: Path, account: str, sid: str, files: dict[str, bytes], com
 def sample_files(seed: str = "one") -> dict[str, bytes]:
     return {
         "captures/c1/capture.json": b'{"id":"c1"}',
-        "captures/c1/original.caf": os.urandom(300_000) if seed == "random" else (seed.encode() * 70_000),
+        "captures/c1/original.caf": seed.encode() * 70_000,
         "captures/c1/results/r1.json": b"{}",
         "captures/c2/original.caf": b"shared-audio" * 50_000,
         "captures/c2/empty.bin": b"",
@@ -190,7 +190,7 @@ def test_legacy_shaped_manifest_is_refused_not_misread(capsys, env):
 def test_incomplete_export_is_reported_distinctly_and_keeps_last_good(capsys, env):
     good = make_export(env["exports"], ACCOUNT, "20261021T100000Z-aaa", sample_files())
     backup(capsys, env, good)
-    bad = make_export(env["exports"], ACCOUNT, "20261021T120000Z-bbb", sample_files("random"), complete=False)
+    bad = make_export(env["exports"], ACCOUNT, "20261021T120000Z-bbb", sample_files("two"), complete=False)
     code, out = backup(capsys, env, bad)
     assert code == bk.EXIT["incomplete"]
     assert out["results"][0]["error"]["source"]["completeness"]["missingAudioCaptureIDs"] == 1
@@ -220,10 +220,9 @@ def test_capacity_failure_preserves_latest_recovery_point(capsys, env):
     first = make_export(env["exports"], ACCOUNT, "20261021T100000Z-aaa", sample_files())
     code, out = backup(capsys, env, first, "--budget-bytes", "1500000")
     assert code == 0
-    second = make_export(env["exports"], ACCOUNT, "20261021T110000Z-bbb", sample_files("random"))
-    third_files = sample_files("random") | {"captures/c9/original.caf": os.urandom(2_000_000)}
-    third = make_export(env["exports"], ACCOUNT, "20261021T120000Z-ccc", third_files)
-    code, out = backup(capsys, env, third, "--budget-bytes", "1500000")
+    oversized = sample_files("two") | {"captures/c9/original.caf": b"x" * 2_000_000}
+    second = make_export(env["exports"], ACCOUNT, "20261021T110000Z-bbb", oversized)
+    code, out = backup(capsys, env, second, "--budget-bytes", "1500000")
     assert code == bk.EXIT["capacity"]
     assert out["results"][0]["error"]["kind"] == "capacity"
 
@@ -278,7 +277,7 @@ def test_retention_keeps_fourteen_daily_points_plus_latest_and_collects_blobs(ca
 
 def test_each_account_keeps_its_own_latest(capsys, env):
     a = make_export(env["exports"], ACCOUNT, "20261021T100000Z-aaa", sample_files())
-    b = make_export(env["exports"], OTHER_ACCOUNT, "20261021T100000Z-bbb", sample_files("random"))
+    b = make_export(env["exports"], OTHER_ACCOUNT, "20261021T100000Z-bbb", sample_files("two"))
     code, out = run(capsys, "backup", "--dest", str(env["dest"]), "--exports-root", str(env["exports"]))
     assert code == 0 and {r["account"] for r in out["results"]} == {ACCOUNT, OTHER_ACCOUNT}
     code, out = run(capsys, "status", "--dest", str(env["dest"]))
@@ -291,7 +290,7 @@ def test_each_account_keeps_its_own_latest(capsys, env):
 
 def test_exports_root_ignores_unsealed_staging_and_picks_newest_sealed(capsys, env):
     make_export(env["exports"], ACCOUNT, "20261021T100000Z-old", sample_files())
-    make_export(env["exports"], ACCOUNT, "20261021T110000Z-new", sample_files("random"))
+    make_export(env["exports"], ACCOUNT, "20261021T110000Z-new", sample_files("two"))
     (env["exports"] / ACCOUNT / ".staging-123").mkdir()
     (env["exports"] / ACCOUNT / ".staging-123" / "half.bin").write_bytes(b"partial")
     code, out = run(capsys, "backup", "--dest", str(env["dest"]), "--exports-root", str(env["exports"]))
