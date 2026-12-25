@@ -85,7 +85,9 @@ private struct WordSuggestionRow: View {
             HStack(spacing: 12) {
                 Button("Don't Add \(suggestion.term)", systemImage: "xmark", action: refuse)
                     .buttonStyle(.bordered)
-                    .tint(.secondary)
+                    #if os(iOS)
+                    .tint(.primary)
+                    #endif
                 Button("Add \(suggestion.term)", systemImage: "checkmark", action: add)
                     .buttonStyle(.borderedProminent)
             }
