@@ -225,7 +225,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         bridge.local = .init(phase: phase, recordingStartDate: runtime.recordingStartDate,
                              recordingDeadline: runtime.recordingStartDate?.addingTimeInterval(TimeInterval(AccessGrant.maximumAudioSeconds)),
-                             level: runtime.level, isOpening: runtime.phase == .opening)
+                             level: runtime.level, isOpening: runtime.phase == .opening, attemptID: runtime.attemptID)
         if runtime.phase == .idle { bridge.preflight = runtime.preflight() }
     }
 

@@ -144,7 +144,9 @@ keyboard first saves the text in the attempt record, then delivers it, and only
 then waits for the original to be sealed, so a kill in between leaves the text
 for History. The delivery owner inserts it only into that document within 30
 seconds and writes a receipt. Within the same 30 seconds anything else waits
-behind the keyboard's Insert last dictation control. App liveness is a
+behind the keyboard's Insert last dictation control. Cancel during sealing
+withdraws that attempt's pending delivery. The text stays in History and no
+insertion receipt is written. App liveness is a
 boot-session, uptime and foreground lease refreshed every second, so a
 suspended app is never mistaken for a live one.
 

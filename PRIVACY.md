@@ -131,7 +131,8 @@ session, and the identifier iOS gives the text field a dictation started in, so
 it inserts the transcript only there. The shared container also keeps the
 latest start, stop and cancel command, each with a random ID and timestamp,
 and the ID the app last acted on, to authenticate the keyboard’s dictation
-requests; these records stay on the device.
+requests. It keeps the random ID of the last delivery you canceled so the
+keyboard cannot insert it later. These records stay on the device.
 
 ## History, dictionary and recordings
 
