@@ -230,6 +230,15 @@ def main(argv=None):
     dictionary.add_parser(
         "remove", help="Remove terms on every device"
     ).add_argument("terms", nargs="+")
+    dictionary.add_parser(
+        "suggest",
+        help="Replace the words Mumla asks about with a JSON array of up to 50 "
+        '{"term": str, "heard": [up to 3 str], "count": int}, 64 characters each; '
+        "answers kept, known and refused terms",
+    ).add_argument("--file", type=Path, required=True)
+    dictionary.add_parser(
+        "suggestions", help="Words waiting for an answer, and every refused or removed term"
+    )
     receipt = operations.add_parser("result")
     receipt.add_argument("id", type=uuid.UUID)
     args = parser.parse_args(argv)
@@ -255,10 +264,14 @@ def main(argv=None):
                 if hasattr(args, flag):
                     value = getattr(args, flag)
                     request[flag] = str(value).upper() if flag == "id" else value
+            if operation == "dictionary-suggest":
+                request["suggestions"] = json.loads(args.file.expanduser().read_text())
             if operation == "legacy-reconcile":
                 request["accountHash"] = args.account
             source = temporary / "request.json"
-            source.write_text(json.dumps(request))
+            source.write_text(json.dumps(request, ensure_ascii=False))
+            if source.stat().st_size > 16_384:
+                raise Failure("arguments", "The request exceeds 16 KiB. Send fewer words.")
             os.chmod(source, 0o600)
             if args.device:
                 device_command(

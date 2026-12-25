@@ -21,6 +21,15 @@ enum ContentSheet: Identifiable {
 
 struct ContentView: View {
     @Environment(DictationCoordinator.self) private var coordinator
+
+    var body: some View {
+        PendingWordSuggestions(coordinator.dataStore.wordSuggestions.all) { MainTabs(suggestions: $0) }
+    }
+}
+
+private struct MainTabs: View {
+    let suggestions: [WordSuggestion]
+    @Environment(DictationCoordinator.self) private var coordinator
     @Namespace private var dictationTransition
     @State private var microphoneLevels = MicrophoneLevelHistory()
 
@@ -40,9 +49,10 @@ struct ContentView: View {
             }
             Tab("Dictionary", systemImage: "character.book.closed", value: MainTab.dictionary) {
                 NavigationStack {
-                    DictionaryView()
+                    DictionaryView(suggestions: suggestions)
                 }
             }
+            .badge(suggestions.count)
             Tab(value: MainTab.search, role: .search) {
                 SearchView()
             }

@@ -2,16 +2,26 @@ import SwiftData
 import SwiftUI
 
 struct DictionaryView: View {
+    let suggestions: [WordSuggestion]
     @Environment(DictationCoordinator.self) private var coordinator
     @Query(
         filter: #Predicate<VocabularyEntry> { !$0.isTombstone },
-        sort: [SortDescriptor(\VocabularyEntry.text, comparator: .localizedStandard), SortDescriptor(\VocabularyEntry.id)]
+        sort: [SortDescriptor(\VocabularyEntry.text, comparator: .localizedStandard), SortDescriptor(\VocabularyEntry.id)],
+        animation: .snappy
     ) private var entries: [VocabularyEntry]
+    @State private var answers = 0
     @State private var isAdding = false
     @State private var newTerm = ""
 
     var body: some View {
         List {
+            WordSuggestionsSection(suggestions: suggestions) { suggestion in
+                coordinator.addVocabularyTerm(suggestion.term)
+                answers += 1
+            } refuse: { suggestion in
+                coordinator.dataStore.refuseVocabularyTerm(suggestion.term)
+                answers += 1
+            }
             ForEach(entries, id: \.id) { entry in
                 NavigationLink {
                     EditVocabularyTermView(entry: entry)
@@ -23,6 +33,7 @@ struct DictionaryView: View {
                 coordinator.removeVocabularyTerms(at: offsets, from: entries)
             }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: answers)
         .navigationTitle("Dictionary")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
@@ -34,7 +45,7 @@ struct DictionaryView: View {
             }
         }
         .overlay {
-            if entries.isEmpty {
+            if entries.isEmpty && suggestions.isEmpty {
                 ContentUnavailableView {
                     Label("No Words", systemImage: "character.book.closed")
                 } actions: {

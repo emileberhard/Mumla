@@ -10,6 +10,8 @@ enum CaptureScreen: String, CaseIterable {
     case dictating
     case transcript
     case dictionary
+    case dictionarySuggestions = "dictionary-suggestions"
+    case dictionarySuggestionsLarge = "dictionary-suggestions-large"
     case search
     case account
     case proOffer = "pro-offer"
@@ -29,6 +31,8 @@ enum CaptureScreen: String, CaseIterable {
         case .dictating: "Now Dictating"
         case .transcript: "Transcript"
         case .dictionary: "Dictionary"
+        case .dictionarySuggestions: "Dictionary · Suggestions"
+        case .dictionarySuggestionsLarge: "Dictionary · Suggestions, Large Text"
         case .search: "Search"
         case .account: "Account"
         case .proOffer: "Mumla Pro Offer"
@@ -87,7 +91,8 @@ struct CaptureView: View {
                 KeyboardScene(scenario: .processing)
             case .keyboardError:
                 KeyboardScene(scenario: .error)
-            case .transcripts, .transcriptsRecording, .transcriptsUntranscribed, .dictating, .transcript, .dictionary, .search, .account:
+            case .transcripts, .transcriptsRecording, .transcriptsUntranscribed, .dictating, .transcript, .dictionary, .dictionarySuggestions, .dictionarySuggestionsLarge,
+                 .search, .account:
                 ContentView()
             case .proOffer:
                 ProOfferView(previewToken: UUID())
@@ -141,6 +146,7 @@ struct CaptureView: View {
         let captured = try await withThrowingTaskGroup(of: (CaptureScreen, UIImage).self) { group in
             for next in screens {
                 try CaptureFixture.configure(coordinator, for: next)
+                window.traitOverrides.preferredContentSizeCategory = next == .dictionarySuggestionsLarge ? .accessibilityLarge : .large
                 screen = next
                 guard await shown.next(isolation: #isolation) == next else {
                     throw CaptureError("the \(next.rawValue) screen did not appear")
@@ -273,6 +279,7 @@ nonisolated private enum CaptureFiles {
 private struct CaptureContent {
     let languages: [String]
     let terms: [String]
+    let suggestions: [WordSuggestion]
     let transcripts: [(minutesAgo: Int, durationMs: Int?, bytes: Int?, text: String)]
     let conversation: [(text: String, isOutgoing: Bool)]
     let draft: String
@@ -282,6 +289,12 @@ private struct CaptureContent {
     static let english = CaptureContent(
         languages: ["en", "es"],
         terms: ["Saoirse", "Joaquín", "Dr. Okonkwo", "Kubernetes", "Figma", "Bergström"],
+        suggestions: [
+            WordSuggestion(term: "Zephyrine", heard: ["zeffer een", "sapphire in"], count: 12),
+            WordSuggestion(term: "Quillmere", heard: ["quill mirror"], count: 7),
+            WordSuggestion(term: "Brannoch Labs", heard: ["brand knock labs", "bran oak labs", "Branagh Labs"], count: 4),
+            WordSuggestion(term: "Tovaldsen", heard: ["to vault sen"], count: 3),
+        ],
         transcripts: [
             (2, 5400, 68_420, "Running ten minutes late, save me a seat by the window."),
             (24, 6200, 79_104, "Remind Saoirse to send the Figma file before Thursday’s review."),
@@ -303,6 +316,12 @@ private struct CaptureContent {
     static let swedish = CaptureContent(
         languages: ["sv", "en"],
         terms: ["Saoirse", "Joaquín", "Dr. Okonkwo", "Kubernetes", "Figma", "Bergström"],
+        suggestions: [
+            WordSuggestion(term: "Zephyrine", heard: ["seffe rin", "safir in"], count: 12),
+            WordSuggestion(term: "Quillmere", heard: ["kvill mer"], count: 7),
+            WordSuggestion(term: "Brannoch Labs", heard: ["brannock labb", "brand och labb", "bra nock labs"], count: 4),
+            WordSuggestion(term: "Tovaldsen", heard: ["två valsen"], count: 3),
+        ],
         transcripts: [
             (2, 5400, 68_420, "Jag är tio minuter sen, spara en plats vid fönstret åt mig."),
             (24, 6200, 79_104, "Påminn Saoirse om att skicka Figma-filen före granskningen på torsdag."),
@@ -369,9 +388,13 @@ private enum CaptureFixture {
 
     static func configure(_ coordinator: DictationCoordinator, for screen: CaptureScreen) throws {
         try showUntranscribedRecording(screen == .transcriptsUntranscribed, in: coordinator)
+        try coordinator.dataStore.wordSuggestions.replace(with: switch screen {
+        case .dictionarySuggestions, .dictionarySuggestionsLarge: CaptureContent.current.suggestions
+        default: []
+        })
         coordinator.transcriptsPath = []
         coordinator.selectedTab = switch screen {
-        case .dictionary: .dictionary
+        case .dictionary, .dictionarySuggestions, .dictionarySuggestionsLarge: .dictionary
         case .search: .search
         default: .transcripts
         }

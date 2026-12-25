@@ -137,8 +137,9 @@ maintainer, can read that database. Transcripts, dictionary terms and recording
 details are stored in CloudKit's encrypted fields, which your device encrypts
 with keys from your iCloud Keychain before uploading; recordings are stored as
 CloudKit assets, which iCloud encrypts. With Advanced Data Protection on, only
-your devices hold these keys. Settings such as your languages sync through
-iCloud key-value storage.
+your devices hold these keys. Settings such as your languages, and words
+suggested for your dictionary with the spellings they were heard as, sync
+through iCloud key-value storage.
 
 Mumla never deletes recordings on its own. Deleting or clearing transcripts in
 Transcripts removes them from your devices and iCloud and keeps their recordings;
