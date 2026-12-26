@@ -28,6 +28,23 @@ actor SharedHistoryProjection {
         return try JSONDecoder().decode(DictationCatalogCursor.self, from: stored.cursor)
     }
 
+    func insertLocal(_ entry: DictationEntry, original: URL, deviceName: String, source: String, lease: AccountPartitionLease) throws {
+        try Task.checkCancellation()
+        guard lease.isActive else { throw LibraryAgentError.accountChanged }
+        guard try recordings(withIDs: [entry.id]).isEmpty else { return }
+        let bytes = try Data(contentsOf: original, options: .mappedIfSafe)
+        let info = AudioRecordingInfo(
+            id: entry.id, createdAt: entry.startedAt, providerRawValue: TranscriptionProviderType.dictation.rawValue,
+            providerDisplayName: TranscriptionProviderType.dictationDisplayName, deviceName: deviceName,
+            source: "unified/" + source, durationMilliseconds: entry.durationMilliseconds,
+            byteCount: bytes.count, sha256: AudioArchive.digest(bytes), fileType: .caf
+        )
+        guard lease.isActive else { throw LibraryAgentError.accountChanged }
+        context.insert(try AudioRecording(info: info))
+        do { try context.save() }
+        catch { context.rollback(); throw error }
+    }
+
     func insertLocal(_ result: SharedResult, source: String, unfilteredText: String?, lease: AccountPartitionLease) throws {
         try Task.checkCancellation()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }

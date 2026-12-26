@@ -143,7 +143,7 @@ enum LossTest {
         let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
         let ids = Set(recordings.map(\.id))
         let answered = Set(history.compactMap(\.audioRecordingID)).intersection(ids)
-        return (history.map(\.text), ids.count, answered.count)
+        return (history.map(\.text), recordings.count, answered.count)
     }
 }
 

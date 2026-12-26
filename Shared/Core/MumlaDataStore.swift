@@ -728,22 +728,6 @@ final class MumlaDataStore {
         }
     }
 
-    /// Commits the encoded original before starting transcription. Failures stay
-    /// visible and never cause the captured input to be deleted.
-    private func insertLibraryRecording(id: UUID, original bytes: Data, createdAt: Date, source: String, durationMilliseconds: Int?,
-                                        into destination: ModelContext) throws {
-        let info = AudioRecordingInfo(
-            id: id, createdAt: createdAt, providerRawValue: TranscriptionProviderType.dictation.rawValue,
-            providerDisplayName: TranscriptionProviderType.dictationDisplayName, deviceName: Self.deviceName,
-            source: "unified/" + source, durationMilliseconds: durationMilliseconds,
-            byteCount: bytes.count, sha256: AudioArchive.digest(bytes), fileType: .caf
-        )
-        let existingID = id
-        guard try destination.fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == existingID })).isEmpty else { return }
-        destination.insert(try AudioRecording(info: info))
-        try destination.save()
-    }
-
     func saveAudio(
         _ input: AudioRecordingPersistence.Input,
         id: UUID = UUID(),
@@ -876,24 +860,25 @@ final class MumlaDataStore {
         confirmedAccountID.map(AccountPartition.name(ownerID:))
     }
 
+    /// Commits the encoded original before starting transcription. Failures stay
+    /// visible and never cause the captured input to be deleted.
     func importCapture(_ entry: DictationEntry, folder: URL, source: String) async throws {
         guard entry.owner == partitionOwner else { throw DictationLibraryError.accountChanged }
         guard try !hasRecording(entry.id) else { return }
         let partition = partitionID
         switch entry.archive {
         case .library:
-            guard let library else { throw DictationLibraryError.accountUnavailable }
+            guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
             let original = try await library.adoptCapture(id: entry.id, folder: folder)
             guard partitionID == partition else { throw DictationLibraryError.accountChanged }
-            try insertLibraryRecording(id: entry.id, original: try Data(contentsOf: original, options: .mappedIfSafe), createdAt: entry.startedAt,
-                                       source: source, durationMilliseconds: entry.durationMilliseconds, into: context)
+            try await sharedHistoryProjection.insertLocal(entry, original: original, deviceName: Self.deviceName, source: source, lease: lease)
         case .local:
             _ = try await saveAudio(.file(folder.appending(path: "original.caf")), id: entry.id, createdAt: entry.startedAt,
                                     providerRawValue: TranscriptionProviderType.dictation.rawValue,
                                     providerDisplayName: TranscriptionProviderType.dictationDisplayName, source: source,
                                     durationMilliseconds: entry.durationMilliseconds, fileType: .caf)
-            guard partitionID == partition else { throw DictationLibraryError.accountChanged }
         }
+        guard partitionID == partition else { throw DictationLibraryError.accountChanged }
     }
 
     func recordTranscript(_ transcript: DictationEntry.Result, for entry: DictationEntry) async throws {

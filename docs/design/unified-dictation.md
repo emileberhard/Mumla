@@ -155,7 +155,12 @@ account-bound SwiftData read models, with audio fetched only on request. See
 
 ## Receiving
 
-`SharedHistoryProjection` is the only writer of shared rows. It takes
+`SharedHistoryProjection` is the only writer of shared rows. Adopting a
+recording can immediately put it in the receiver’s unpublished batch.
+Inbox recovery and the receiver check the capture ID and save on the same
+actor without suspending, so either can arrive first.
+
+The projection takes
 `SharedCaptureUpdate` values built by `SharedDictation` from archive entries,
 unpaired results, this device's unpublished entries or recent App Group
 copies, and upserts them in keyed batches of 200 captures: chunked ID
