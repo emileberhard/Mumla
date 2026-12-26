@@ -1,5 +1,4 @@
 import Foundation
-import SpeechKit
 import Testing
 
 @MainActor
@@ -30,6 +29,8 @@ final class ManualClock {
     func untilSleeping(_ count: Int) async {
         while requested.count < count { await withCheckedContinuation { sleepWaiters.append($0) } }
     }
+
+    var waiting: Int { sleepers.count }
 
     func advance() { sleepers.removeFirst().continuation.resume() }
 }
@@ -65,15 +66,17 @@ struct TranscriptionRetriesTests {
 
     @Test func waitingDictationsAreRetriedOnTheScheduleAndThenEveryTenMinutes() async {
         let clock = ManualClock()
-        let passes = Passes([])
+        let delays: [Duration] = [.seconds(10), .seconds(30), .seconds(60), .seconds(300), .seconds(600), .seconds(600), .seconds(600)]
+        let passes = Passes(Array(repeating: true, count: delays.count) + [false])
         let retries = retries(clock, passes)
         retries.retryNow()
-        for (index, delay) in (DictationRetrySchedule.delays + [.seconds(600), .seconds(600)]).enumerated() {
+        for (index, delay) in delays.enumerated() {
             await clock.untilSleeping(index + 1)
             #expect(clock.requested.last == delay)
             #expect(passes.count == index + 1)
             clock.advance()
         }
+        await passes.until(delays.count + 1)
     }
 
     @Test func aPassThatLeavesNothingWaitingEndsTheSchedule() async {

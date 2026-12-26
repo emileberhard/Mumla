@@ -1,4 +1,3 @@
-import AVFoundation
 import Foundation
 import os
 import SpeechKit
@@ -6,38 +5,20 @@ import Testing
 import SpeakerRecognition
 
 private enum SpeakerFixtures {
-    static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-
-    static func speech(_ name: String) throws -> [Float] {
-        let file = try AVAudioFile(forReading: repository.appending(path: "Evaluations/RealtimeTranscription/fixtures/\(name).wav"))
-        let input = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
-        try file.read(into: input)
-        let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
-        let converter = try #require(AVAudioConverter(from: file.processingFormat, to: format))
-        let capacity = AVAudioFrameCount(Double(input.frameLength) * 16_000 / file.processingFormat.sampleRate) + 1_024
-        let output = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity))
-        nonisolated(unsafe) let source = input
-        nonisolated(unsafe) var supplied = false
-        var failure: NSError?
-        converter.convert(to: output, error: &failure) { _, status in
-            defer { supplied = true }
-            status.pointee = supplied ? .endOfStream : .haveData
-            return supplied ? nil : source
-        }
-        if let failure { throw failure }
-        return Array(UnsafeBufferPointer(start: output.floatChannelData![0], count: Int(output.frameLength)))
+    nonisolated static func url(_ name: String) -> URL {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return root.appending(path: "Evaluations/RealtimeTranscription/fixtures/\(name).wav")
     }
 
-    static func pcm16(_ samples: [Float]) -> Data {
-        var data = Data(capacity: samples.count * 2)
-        for sample in samples {
-            var value = Int16(max(-1, min(1, sample)) * 32_767).littleEndian
-            withUnsafeBytes(of: &value) { data.append(contentsOf: $0) }
-        }
-        return data
+    static let speaker = Task {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = VoiceProfileStore(accountDirectory: directory)
+        let window = try #require(try await store.beginHistory())
+        let recording = VoiceHistoryRecording(url: url("en-teen-note"), startedAt: window.end - 60, finishedAt: window.end - 30)
+        let history = try await VoiceHistory.learn(from: [recording], in: window, decode: { try await OriginalAudio.pcm16(from: $0) })
+        return try #require(history.candidates.first)
     }
-
-    static let silence = [Float](repeating: 0, count: 16_000)
 }
 
 @Suite("Voice wire")
@@ -102,19 +83,19 @@ struct VoiceSessionTests {
         for try await event in events {
             if case .committedTranscript(let text) = event { delivered.append(text) }
         }
-        try await Task.sleep(for: .milliseconds(200))
+        #expect(service.received.withLock { $0.map(\.type) } == ["start", "finish", "voices"])
         #expect(delivered.isEmpty)
         #expect(failures.withLock { $0 }.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func aLearningProfileSendsNoSpeakerRequestAndReportsNoVoiceFilterOutcome() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [TranscriptStyle.clean, .verbatim])
+    func aLearningProfileSendsTheRequestedStyleWithoutAskingForSpeakers(style: TranscriptStyle) async throws {
         let service = try await ScriptedAccessService(voicesReply: nil, replyAfter: .finish)
         defer { service.stop() }
         let failures = OSAllocatedUnfairLock<[String]>(initialState: [])
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let session = try await Self.session(origin: service.origin, directory: directory, failures: failures, trusted: false)
+        let session = try await Self.session(origin: service.origin, directory: directory, failures: failures, trusted: false, style: style)
         let events = try await Self.dictate(["en-teen-note", "en-landlord-email"], into: session)
         var delivered: [String] = []
         for try await event in events {
@@ -124,23 +105,10 @@ struct VoiceSessionTests {
         #expect(delivered == [Self.everyone])
         #expect(await session.voices == nil)
         #expect(failures.withLock { $0 }.isEmpty)
-        #expect(service.received.withLock { $0 }.allSatisfy { $0.type != "voices" && !$0.namesSpeakers })
-        await session.disconnect()
-    }
-
-    @Test(.timeLimit(.minutes(1)), arguments: [TranscriptStyle.clean, .verbatim])
-    func theStartMessageCarriesTheTranscriptStyle(style: TranscriptStyle) async throws {
-        let service = try await ScriptedAccessService(voicesReply: nil, replyAfter: .finish)
-        defer { service.stop() }
-        let failures = OSAllocatedUnfairLock<[String]>(initialState: [])
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let session = try await Self.session(origin: service.origin, directory: directory, failures: failures, trusted: false, style: style)
-        let events = try await Self.dictate(["en-teen-note"], into: session)
-        for try await event in events {
-            if case .finalizationCompleted = event { break }
-        }
-        #expect(service.received.withLock { $0 }.filter { $0.type == "start" }.map(\.style) == [style.rawValue])
+        let messages = service.received.withLock { $0 }
+        #expect(messages.map(\.type) == ["start", "finish"])
+        #expect(messages.first?.style == style.rawValue)
+        #expect(messages.allSatisfy { !$0.namesSpeakers })
         await session.disconnect()
     }
 
@@ -170,14 +138,8 @@ struct VoiceSessionTests {
         let profile: VoiceProfile
         if trusted {
             let window = try #require(try await store.beginHistory())
-            let pcm = SpeakerFixtures.pcm16(try SpeakerFixtures.speech("en-teen-note"))
-            let fixture = SpeakerFixtures.repository.appending(path: "Evaluations/RealtimeTranscription/fixtures/en-teen-note.wav")
-            let recordings = (0..<5).map { index in
-                let start = window.end.addingTimeInterval(Double(index - 30) * 60)
-                return VoiceHistoryRecording(url: fixture, startedAt: start, finishedAt: start.addingTimeInterval(30))
-            }
-            let history = try await VoiceHistory.learn(from: recordings, in: window, decode: { _ in pcm })
-            profile = try #require(try await store.learnHistory(history.candidates, in: window))
+            let samples = Array(repeating: try await SpeakerFixtures.speaker.value, count: 5)
+            profile = try #require(try await store.learnHistory(samples, in: window))
         } else {
             profile = try await store.profile()
         }
@@ -194,9 +156,11 @@ struct VoiceSessionTests {
         async throws -> AsyncThrowingStream<RealtimeTranscriptionEvent, any Error>
     {
         let events = try await session.connectTranscription()
-        var samples: [Float] = []
-        for name in fixtures { samples += try SpeakerFixtures.speech(name) + SpeakerFixtures.silence }
-        let pcm = SpeakerFixtures.pcm16(samples)
+        var pcm = Data()
+        for name in fixtures {
+            pcm.append(try await OriginalAudio.pcm16(from: SpeakerFixtures.url(name)))
+            pcm.append(Data(count: 32_000))
+        }
         for offset in stride(from: 0, to: pcm.count, by: 3_200) {
             try await session.sendAudioChunk(pcm.subdata(in: offset..<min(offset + 3_200, pcm.count)))
         }

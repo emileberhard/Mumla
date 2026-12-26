@@ -21,16 +21,21 @@ import Testing
         #expect(await fixture.cloud.resultCount == 1)
     }
 
-    @Test func aTranscriptIsRecordedOnceForACapture() async throws {
-        let fixture = try await fixture()
+    @Test func aRepeatedTranscriptSavesOnceWithItsCaptureAndAudio() async throws {
+        let fixture = try await fixture(resultWindow: .seconds(10))
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let id = try await adoptRecording(fixture)
         let first = try await fixture.library.recordTranscript("Synthetic result", captureID: id, model: "synthetic")
         let again = try await fixture.library.recordTranscript("Synthetic result", captureID: id, model: "synthetic")
         #expect(again.id == first.id)
         #expect(try await fixture.library.store.entry(for: id)?.results.count == 1)
-        fixture.background.expire()
+        await fixture.cloud.waitUntilHeld()
         await fixture.cloud.release()
+        let status = try await fixture.library.publish()
+        #expect(status.pendingCaptureCount == 0)
+        let writes = await fixture.cloud.writes
+        #expect(writes == [[DictationLibrarySchema.chunkName(id, index: 0),
+                            DictationLibrarySchema.captureName(id), DictationLibrarySchema.resultName(first.id)].sorted()])
     }
 
     @Test func expirationCancelsPublicationAndReleasesBackgroundTime() async throws {
@@ -55,7 +60,7 @@ import Testing
         fixture.background.expireOnHold = true
         _ = try await adoptRecording(fixture)
         #expect(try await fixture.library.store.status().pendingCaptureCount == 1)
-        #expect(await fixture.cloud.createCount == 0)
+        #expect(await fixture.cloud.writes.isEmpty)
         #expect(fixture.background.holds == 1)
         #expect(fixture.background.releases == 1)
     }
@@ -70,6 +75,7 @@ import Testing
         let status = try await fixture.library.publish()
         #expect(status.pendingCaptureCount == 0)
         let names = await fixture.cloud.captureNames
+        #expect(names.count == 2)
         #expect(Set(names) == Set(["capture-\(first.uuidString)", "capture-\(second.uuidString)"]))
     }
 
@@ -111,12 +117,12 @@ import Testing
         #expect(!conflict.metadata.description.contains(sentinel))
     }
 
-    private func fixture() async throws -> (root: URL, library: UnifiedDictationLibrary, cloud: PublicationCloud, background: TestDictationBackgroundExecution) {
+    private func fixture(resultWindow: Duration = .zero) async throws -> (root: URL, library: UnifiedDictationLibrary, cloud: PublicationCloud, background: TestDictationBackgroundExecution) {
         let root = URL.temporaryDirectory.appending(path: "SyntheticPublication-\(UUID())")
         var profile = DictationProfile(languages: ["en"], dictionary: [])
         profile.archiveEnabled = true
         let cloud = PublicationCloud(preferences: profile)
-        let store = try DictationLibraryStore(directory: root.appending(path: "producer"), source: "synthetic", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
+        let store = try DictationLibraryStore(directory: root.appending(path: "producer"), source: "synthetic", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud, resultWindow: resultWindow)
         let background = TestDictationBackgroundExecution()
         let library = UnifiedDictationLibrary(store: store, rootDirectory: root, background: background, languages: { [] }, vocabulary: { [] }, transcriptStyle: { .clean }, onAccountChange: { _ in }, onCapturesChanged: {})
         await library.refresh()
@@ -146,7 +152,7 @@ private actor PublicationCloud: LibraryCloud {
     private var waiter: CheckedContinuation<Void, Never>?
     private var hasHeld = false
     private(set) var resultCount = 0
-    private(set) var createCount = 0
+    private(set) var writes: [[String]] = []
     private(set) var captureNames: [String] = []
     private var createError: CKError?
     func failCreates(_ error: CKError) { createError = error; hasHeld = true }
@@ -155,16 +161,18 @@ private actor PublicationCloud: LibraryCloud {
     init(preferences: DictationProfile) { self.preferences = preferences }
     func profile() -> DictationProfile? { preferences }
     func saveProfile(_ profile: DictationProfile) {}
-    func create(_ record: CKRecord) async throws {
-        createCount += 1
+    func create(_ records: [CKRecord]) async throws {
+        writes.append(records.map(\.recordID.recordName).sorted())
         if let createError { throw createError }
         if !hasHeld {
             hasHeld = true
             await withCheckedContinuation { continuation = $0; waiter?.resume(); waiter = nil }
         }
         try Task.checkCancellation()
-        if record.recordType == DictationLibrarySchema.captureRecordType { captureNames.append(record.recordID.recordName) }
-        if record.recordType == DictationLibrarySchema.resultRecordType { resultCount += 1 }
+        for record in records {
+            if record.recordType == DictationLibrarySchema.captureRecordType { captureNames.append(record.recordID.recordName) }
+            if record.recordType == DictationLibrarySchema.resultRecordType { resultCount += 1 }
+        }
     }
     func waitUntilHeld() async {
         if continuation != nil { return }

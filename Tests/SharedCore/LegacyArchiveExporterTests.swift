@@ -95,9 +95,9 @@ struct LegacyArchiveExporterTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let sentinel = root.appendingPathComponent("keep.txt")
         try Data([99]).write(to: sentinel)
-        let info = recording(Data([1]))
+        let info = recording(Data([99]))
         var account = "synthetic-a"
-        await #expect(throws: LegacyArchiveExportError.self) {
+        let failure = await #expect(throws: LegacyArchiveExportError.self) {
             _ = try await LegacyArchiveExporter.export(
                 snapshot: .init(history: [], vocabulary: [], recordings: [info]), to: root,
                 expectedAccount: "synthetic-a", currentAccount: { account }, original: { _ in
@@ -106,6 +106,7 @@ struct LegacyArchiveExporterTests {
                 }
             )
         }
+        guard case .accountChanged = failure else { Issue.record("Expected account change"); return }
         #expect(try Data(contentsOf: sentinel) == Data([99]))
         #expect(try sealedAndStagingFiles(root).isEmpty)
     }
@@ -117,13 +118,15 @@ struct LegacyArchiveExporterTests {
         let original = root.appendingPathComponent("corrupt.wav")
         try Data([8, 9]).write(to: original)
         let info = recording(Data([1, 2]))
-        await #expect(throws: LegacyArchiveExportError.self) {
+        let failure = await #expect(throws: LegacyArchiveExportError.self) {
             _ = try await LegacyArchiveExporter.export(
                 snapshot: .init(history: [], vocabulary: [], recordings: [info]), to: root,
                 expectedAccount: "synthetic-a", currentAccount: { "synthetic-a" }, original: { _ in original }
             )
         }
         #expect(try sealedAndStagingFiles(root).isEmpty)
+        guard case .corruptOriginal(let id) = failure else { Issue.record("Expected a corrupt original"); return }
+        #expect(id == info.id)
         #expect(try Data(contentsOf: original) == Data([8, 9]))
     }
 
@@ -133,9 +136,10 @@ struct LegacyArchiveExporterTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MumlaDataStore(directoryURL: root.appendingPathComponent("store"), cloudSyncEnabled: false)
         let target = root.appendingPathComponent("exports")
-        await #expect(throws: LegacyArchiveExportError.self) {
+        let failure = await #expect(throws: LegacyArchiveExportError.self) {
             _ = try await LegacyArchiveExporter.export(dataStore: store, to: target, expectedAccount: "synthetic-a")
         }
+        guard case .accountChanged = failure else { Issue.record("Expected account change"); return }
         #expect(!FileManager.default.fileExists(atPath: target.path))
     }
 

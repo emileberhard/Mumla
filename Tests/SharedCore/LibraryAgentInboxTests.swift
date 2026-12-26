@@ -8,23 +8,24 @@ struct LibraryAgentInboxTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let id = UUID()
-        let url = try url(for: id)
+        let wake = try url(for: id)
         var executions = 0
         let inbox = LibraryAgentInbox(directory: directory) { _ in
             executions += 1
             return Data("{\"historyCount\":3}".utf8)
         }
-        #expect(inbox.handle(url))
-        #expect(executions == 0)
-        let folder = directory.appendingPathComponent(id.uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(inbox.handle(wake))
         try write("status", id: id, in: directory)
-        #expect(inbox.handle(url))
-        let response = try await response(to: id, in: directory)
-        #expect(response["ok"] as? Bool == true)
+        #expect(inbox.handle(wake))
+        #expect(try await response(to: id, in: directory)["ok"] as? Bool == true)
         #expect(executions == 1)
-        #expect(inbox.handle(url))
-        #expect(executions == 1)
+
+        #expect(inbox.handle(wake))
+        let exclusive = UUID()
+        try write("legacy-reconcile", id: exclusive, in: directory)
+        #expect(try inbox.handle(url(for: exclusive)))
+        #expect(try await response(to: exclusive, in: directory)["ok"] as? Bool == true)
+        #expect(executions == 2)
     }
 
     @Test func aStuckDownloadNeitherBlocksOtherCommandsNorWaitsForever() async throws {
@@ -96,14 +97,14 @@ struct LibraryAgentInboxTests {
 
     @Test func expiredAndUnboundedRequestsAreRejected() {
         let old = LibraryAgentRequest(formatVersion: 1, createdAt: .distantPast, operation: "legacy-reconcile", accountHash: String(repeating: "a", count: 64), text: nil, limit: nil, offset: nil, id: nil, terms: nil)
-        #expect(throws: LibraryAgentError.self) { try old.validate(now: .now) }
+        #expect(throws: LibraryAgentError.invalidRequest) { try old.validate(now: .now) }
         let large = LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: "list", accountHash: nil, text: nil, limit: 201, offset: nil, id: nil, terms: nil)
-        #expect(throws: LibraryAgentError.self) { try large.validate(now: .now) }
+        #expect(throws: LibraryAgentError.invalidRequest) { try large.validate(now: .now) }
     }
 
     @Test(arguments: [nil, [], ["Mumla", "  \n "]] as [[String]?])
     func dictionaryChangesNeedUsableTerms(terms: [String]?) {
         let request = LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: "dictionary-add", accountHash: nil, text: nil, limit: nil, offset: nil, id: nil, terms: terms)
-        #expect(throws: LibraryAgentError.self) { try request.validate(now: .now) }
+        #expect(throws: LibraryAgentError.invalidRequest) { try request.validate(now: .now) }
     }
 }

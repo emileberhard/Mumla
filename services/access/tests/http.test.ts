@@ -1,108 +1,17 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { AccessConfig } from "../src/config";
-import { AccessService } from "../src/server";
-import { AccessStore } from "../src/store";
-import {
-  notification,
-  sign,
-  syntheticPolicy,
-  syntheticVerifier,
-  transaction,
-} from "./appstore-fixture";
-
-const resources: (() => void | Promise<void>)[] = [];
-afterEach(async () => {
-  for (const cleanup of resources.splice(0).reverse()) await cleanup();
-});
-async function setup(
-  upstream: (request: Request) => Promise<Response>,
-  onFatal: () => void = () => {},
-) {
-  const router = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    async fetch(request) {
-      if (new URL(request.url).pathname === "/health")
-        return Response.json({ service: "llm-router", status: "ok" });
-      return upstream(request);
-    },
-  });
-  resources.push(() => router.stop(true));
-  const directory = mkdtempSync(join(tmpdir(), "mumla-http-test-"));
-  resources.push(() => rmSync(directory, { recursive: true, force: true }));
-  const config: AccessConfig = {
-    listenPort: 10240,
-    database: join(directory, "access.sqlite"),
-    cloudKitContainer: "iCloud.example.synthetic",
-    cloudKitAPIToken: "synthetic-api-token",
-    routerOrigin: router.url.origin,
-    routerKey: "synthetic-router-key",
-    operatorToken: "synthetic-operator-token-with-32-characters",
-    freeMonthlySeconds: 60,
-    subjectOverrides: {},
-    ...syntheticPolicy,
-  };
-  const store = new AccessStore(config.database, config, "initialize");
-  resources.push(() => store.close());
-  const service = new AccessService(
-    config,
-    {
-      async check() {
-        return true;
-      },
-      async verify(token) {
-        if (token !== "apple-proof") throw new Error("unexpected proof");
-        return "verified-apple-identity";
-      },
-    },
-    syntheticVerifier(),
-    store,
-    { version: "1.2.3", commit: "abc123" },
-    onFatal,
-  );
-  await service.check();
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch(request) {
-      return service.handle(request, request.headers.get("cf-connecting-ip"));
-    },
-  });
-  resources.push(() => server.stop(true));
-  const call = (path: string, method = "GET", token?: string, body?: unknown) =>
-    fetch(new URL(path, server.url), {
-      method,
-      headers: {
-        "CF-Connecting-IP": "192.0.2.1",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(body ? { "Content-Type": "application/json" } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-  expect((await call("/healthz")).status).toBe(503);
-  expect(
-    (await call("/internal/reopen", "POST", config.operatorToken)).status,
-  ).toBe(200);
-  const session = await (
-    await call("/v1/sessions", "POST", undefined, {
-      web_auth_token: "apple-proof",
-    })
-  ).json();
-  return { call, session, config, server, service, store };
-}
+import { expect, spyOn, test } from "bun:test";
+import { notification, sign, transaction } from "./appstore-fixture";
+import { startService } from "./service-fixture";
 
 test("idle fence revokes unused grants without waiting or charging", async () => {
-  const { call, session, config, store } = await setup(
+  const { call, session, config, store } = await startService(
     async () => new Response(),
   );
-  const grant = await (
-    await call("/v1/dictations", "POST", session.token, {
-      maximum_audio_seconds: 10,
-    })
-  ).json();
+  const reservation = await call("/v1/dictations", "POST", session.token, {
+    maximum_audio_seconds: 10,
+  });
+  expect(reservation.status).toBe(201);
+  const grant = await reservation.json();
+  expect(grant.token).toBeString();
   expect(
     (await (await call("/internal/status", "GET", config.operatorToken)).json())
       .active,
@@ -120,7 +29,7 @@ test("idle fence revokes unused grants without waiting or charging", async () =>
 });
 
 test("one account cannot hold the data pool and its grant bodies time out promptly", async () => {
-  const { service, session, config, store } = await setup(
+  const { service, session, config, store } = await startService(
     async () => new Response(),
   );
   let read = false;
@@ -245,7 +154,7 @@ test("one account cannot hold the data pool and its grant bodies time out prompt
 });
 
 test("rate limit counts each origin alone, with no shared budget, and limits IPv6 per /64 and /48", async () => {
-  const { service } = await setup(async () => new Response());
+  const { service } = await startService(async () => new Response());
   const enroll = (ip: string | null) =>
     service.handle(
       new Request("http://localhost/v1/sessions", {
@@ -281,7 +190,7 @@ test("rate limit counts each origin alone, with no shared budget, and limits IPv
 });
 
 test("a full origin table forgets its oldest origin instead of refusing new ones", async () => {
-  const { service } = await setup(async () => new Response());
+  const { service } = await startService(async () => new Response());
   const junk = (ip: string) =>
     service.handle(
       new Request("http://localhost/v1/sessions", {
@@ -291,11 +200,18 @@ test("a full origin table forgets its oldest origin instead of refusing new ones
       }),
       ip,
     );
-  for (let origin = 0; origin < 10_000; origin++)
+  const exhaust = async (ip: string) => {
+    for (let count = 0; count < 10; count++)
+      expect((await junk(ip)).status).toBe(400);
+    expect((await junk(ip)).status).toBe(429);
+  };
+  await exhaust("198.51.100.1");
+  for (let origin = 0; origin < 9_998; origin++)
     expect(
       (await junk(`10.${origin >> 16}.${(origin >> 8) & 255}.${origin & 255}`))
         .status,
     ).toBe(400);
+  await exhaust("198.51.100.2");
   const response = await service.handle(
     new Request("http://localhost/v1/sessions", {
       method: "POST",
@@ -305,11 +221,13 @@ test("a full origin table forgets its oldest origin instead of refusing new ones
     "198.51.100.7",
   );
   expect(response.status).toBe(201);
+  expect((await junk("198.51.100.1")).status).toBe(400);
+  expect((await junk("198.51.100.2")).status).toBe(429);
 });
 
 test("missing or invalid enrollment IP refuses only that request and rate-limits diagnostics", async () => {
   let fatal = false;
-  const { service, session } = await setup(
+  const { service, session } = await startService(
     async () => new Response(),
     () => {
       fatal = true;
@@ -359,7 +277,7 @@ test("missing or invalid enrollment IP refuses only that request and rate-limits
 });
 
 test("stalled enrollments have separate bounded slots and cannot starve data or the idle fence", async () => {
-  const { service, session, call, config } = await setup(
+  const { service, session, call, config } = await startService(
     async () => new Response(),
   );
   const abort = new AbortController();
@@ -421,11 +339,13 @@ test("stalled enrollments have separate bounded slots and cannot starve data or 
 });
 
 test("purchases and App Store notifications raise the account's plan over HTTP", async () => {
-  const { call, session, config } = await setup(async () => new Response());
+  const { call, session, config, store } = await startService(
+    async () => new Response(),
+  );
   const free = await (await call("/v1/access", "GET", session.token)).json();
   expect(free.allowance).toMatchObject({
     plan: "free",
-    limit_seconds: 60,
+    limit_seconds: 600,
     pro_limit_seconds: 108_000,
   });
   const invalid = await call("/v1/purchases", "POST", session.token, {
@@ -475,8 +395,15 @@ test("purchases and App Store notifications raise the account's plan over HTTP",
     limit_seconds: 7200,
     pro_limit_seconds: 108_000,
   });
-  const submitted = await call("/v1/purchases", "POST", session.token, {
-    signed_transaction: renewal,
+  const buyer = store.enroll("another-account", Date.now(), "ios");
+  const submitted = await call("/v1/purchases", "POST", buyer.token, {
+    signed_transaction: sign(
+      transaction({
+        transactionId: "2000000000000003",
+        originalTransactionId: "2000000000000003",
+        appAccountToken: buyer.subject,
+      }),
+    ),
   });
   expect(submitted.status).toBe(200);
   expect((await submitted.json()).allowance.plan).toBe("pro");

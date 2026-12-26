@@ -13,7 +13,7 @@ struct LegacyDataOwnershipTests {
         let afterInterruptedCopy = try LegacyDataOwnership.load(directory: directory)
         #expect(afterInterruptedCopy.needsReconciliation("audio-synthetic", currentOwner: "a"))
         #expect(!afterInterruptedCopy.needsReconciliation("audio-synthetic", currentOwner: "b"))
-        #expect(throws: AudioArchiveError.self) {
+        #expect(throws: AudioArchiveError.conflictingRecording) {
             try ownership.assign(["audio-synthetic"], to: "b", directory: directory)
         }
         try ownership.markCopied(["audio-synthetic"], directory: directory)

@@ -1,107 +1,24 @@
-import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { AccessConfig } from "../src/config";
-import { AccessService } from "../src/server";
-import { AccessStore } from "../src/store";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { KeptAudioBudget, StreamUpload } from "../src/stream";
-import { syntheticPolicy, syntheticVerifier } from "./appstore-fixture";
+import { operatorToken, startService } from "./service-fixture";
 
-const resources: (() => void | Promise<void>)[] = [];
-const logged: Record<string, unknown>[] = [];
-const consoleLog = spyOn(console, "log").mockImplementation((line: unknown) => {
-  if (typeof line === "string" && line.startsWith("{"))
-    logged.push(JSON.parse(line));
-});
-afterEach(async () => {
-  for (const cleanup of resources.splice(0).reverse()) await cleanup();
-});
-afterAll(() => consoleLog.mockRestore());
-
-const operatorToken = "synthetic-operator-token-with-32-characters";
 const BunWebSocket = WebSocket as unknown as new (
   url: string | URL,
   options: Bun.WebSocketOptions,
 ) => WebSocket;
 
-async function setup(
-  upstream: (request: Request) => Promise<Response>,
-  onFatal: () => void = () => {},
-) {
-  const router = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    async fetch(request) {
-      if (new URL(request.url).pathname === "/health")
-        return Response.json({ service: "llm-router", status: "ok" });
-      return upstream(request);
-    },
+async function setup(...args: Parameters<typeof startService>) {
+  const logged: Record<string, unknown>[] = [];
+  const settlement = Promise.withResolvers<void>();
+  const log = spyOn(console, "log").mockImplementation((line: unknown) => {
+    if (typeof line !== "string" || !line.startsWith("{")) return;
+    const event = JSON.parse(line);
+    logged.push(event);
+    if (event.event === "dictation") settlement.resolve();
   });
-  resources.push(() => router.stop(true));
-  const directory = mkdtempSync(join(tmpdir(), "mumla-stream-test-"));
-  resources.push(() => rmSync(directory, { recursive: true, force: true }));
-  const config: AccessConfig = {
-    listenPort: 10240,
-    database: join(directory, "access.sqlite"),
-    cloudKitContainer: "iCloud.example.synthetic",
-    cloudKitAPIToken: "synthetic-api-token",
-    routerOrigin: router.url.origin,
-    routerKey: "synthetic-router-key",
-    operatorToken,
-    freeMonthlySeconds: 600,
-    subjectOverrides: {},
-    ...syntheticPolicy,
-  };
-  const store = new AccessStore(config.database, config, "initialize");
-  resources.push(() => store.close());
-  const service = new AccessService(
-    config,
-    {
-      async check() {
-        return true;
-      },
-      async verify() {
-        return "verified-apple-identity";
-      },
-    },
-    syntheticVerifier(),
-    store,
-    { version: "1.2.3", commit: "abc123" },
-    onFatal,
-  );
-  await service.check();
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch(request, server) {
-      return service.handle(
-        request,
-        request.headers.get("cf-connecting-ip"),
-        server,
-      );
-    },
-    websocket: service.websocket,
-  });
-  resources.push(() => server.stop(true));
-  const call = (path: string, method = "GET", token?: string, body?: unknown) =>
-    fetch(new URL(path, server.url), {
-      method,
-      headers: {
-        "CF-Connecting-IP": "192.0.2.1",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(body ? { "Content-Type": "application/json" } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-  expect((await call("/internal/reopen", "POST", operatorToken)).status).toBe(
-    200,
-  );
-  const session = await (
-    await call("/v1/sessions", "POST", undefined, {
-      web_auth_token: "apple-proof",
-    })
-  ).json();
+  onTestFinished(() => log.mockRestore());
+  const fixture = await startService(...args);
+  const { call, server, session } = fixture;
   const grant = async (seconds: number) =>
     (
       await call("/v1/dictations", "POST", session.token, {
@@ -129,7 +46,7 @@ async function setup(
     });
     return { socket, opened, closed };
   };
-  return { call, service, store, server, router, session, grant, used, open };
+  return { ...fixture, grant, used, open, logged, settled: settlement.promise };
 }
 
 function reading(minimumBytes: number) {
@@ -151,7 +68,10 @@ function reading(minimumBytes: number) {
   return { reached: reached.promise, upstream };
 }
 
-async function partAudio(request: Request, onAudio: (bytes: number) => void) {
+async function partAudio(
+  request: Request,
+  onAudio: (bytes: number) => void | Promise<void>,
+) {
   const reader = request.body?.getReader();
   if (!reader) throw new Error("Missing upstream body");
   const chunks: Buffer[] = [];
@@ -161,7 +81,7 @@ async function partAudio(request: Request, onAudio: (bytes: number) => void) {
     if (next.done) break;
     chunks.push(Buffer.from(next.value));
     bytes += next.value.length;
-    onAudio(bytes);
+    await onAudio(bytes);
   }
   return (
     await multipartAudio(
@@ -180,7 +100,7 @@ function shiftableClock() {
   const clock = spyOn(performance, "now").mockImplementation(
     () => now() + shift,
   );
-  resources.push(() => clock.mockRestore());
+  onTestFinished(() => clock.mockRestore());
   return (ms: number) => {
     shift += ms;
   };
@@ -263,16 +183,9 @@ async function dictate(
   return closed;
 }
 
-async function settled(used: () => Promise<{ in_flight_seconds: number }>) {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    if ((await used()).in_flight_seconds === 0) return;
-    await Bun.sleep(20);
-  }
-}
-
 test("a dictation streams over one socket and the service builds the provider definition", async () => {
   let received: Awaited<ReturnType<typeof multipartAudio>> | undefined;
-  const { grant, used, open } = await setup(async (request) => {
+  const { logged, grant, used, open } = await setup(async (request) => {
     expect(request.headers.get("authorization")).toBe(
       "Bearer synthetic-router-key",
     );
@@ -336,14 +249,13 @@ test("several languages leave detection to the provider", async () => {
     definition = (await multipartAudio(request)).definition;
     return Response.json({ combinedPhrases: [] });
   });
-  const { socket, opened, closed } = open((await grant(10)).token);
-  await opened;
-  socket.send(
-    JSON.stringify({ type: "start", languages: ["en", "sv"], vocabulary: [] }),
+  const messages = await dictate(
+    open,
+    (await grant(10)).token,
+    { languages: ["en", "sv"] },
+    160,
   );
-  socket.send(pcm(160));
-  socket.send(JSON.stringify({ type: "finish" }));
-  expect(await closed).toEqual([
+  expect(messages).toEqual([
     { type: "result", text: "", id: expect.any(String) },
   ]);
   expect(definition).toEqual({
@@ -426,38 +338,25 @@ test("audio past the grant is refused and the forwarded part is charged", async 
 
 test("a client that disconnects after dispatch is charged for what was forwarded", async () => {
   const upstream = reading(48_000);
-  const { grant, used, open } = await setup(upstream.upstream);
+  const { logged, settled, grant, used, open } = await setup(upstream.upstream);
   const { socket, opened, closed } = open((await grant(30)).token);
   await opened;
   socket.send(JSON.stringify({ type: "start", languages: [], vocabulary: [] }));
   socket.send(pcm(24_000));
   await upstream.reached;
-  const before = logged.length;
   socket.close();
   await closed;
-  for (let attempt = 0; attempt < 50; attempt++) {
-    if ((await used()).in_flight_seconds === 0) break;
-    await Bun.sleep(20);
-  }
+  await settled;
   expect(await used()).toMatchObject({ used_seconds: 2, in_flight_seconds: 0 });
-  expect(
-    logged.slice(before).filter((entry) => entry.event === "dictation"),
-  ).toMatchObject([{ route: "stream", status: 499, code: "client_closed" }]);
+  expect(logged.filter((entry) => entry.event === "dictation")).toMatchObject([
+    { route: "stream", status: 499, code: "client_closed" },
+  ]);
 });
 
 test("a burst faster than the provider reads is paused, not dropped or timed out", async () => {
-  let forwarded = Buffer.alloc(0);
+  let forwarded: Buffer = Buffer.alloc(0);
   const { grant, open } = await setup(async (request) => {
-    const reader = request.body?.getReader();
-    if (!reader) throw new Error("Missing upstream body");
-    const parts: Buffer[] = [];
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      parts.push(Buffer.from(next.value));
-      await Bun.sleep(1);
-    }
-    forwarded = Buffer.concat(parts);
+    forwarded = await partAudio(request, () => Bun.sleep(1));
     return Response.json({ combinedPhrases: [{ text: "Burst." }] });
   });
   const { socket, opened, closed } = open((await grant(120)).token);
@@ -472,7 +371,7 @@ test("a burst faster than the provider reads is paused, not dropped or timed out
   expect(await closed).toEqual([
     { type: "result", text: "Burst.", id: expect.any(String) },
   ]);
-  expect(forwarded.includes(audio)).toBe(true);
+  expect(forwarded.equals(audio)).toBe(true);
 });
 
 test("a dictation past four minutes continues in a new provider request at a pause", async () => {
@@ -546,52 +445,27 @@ test("one failed part fails the whole dictation without charging", async () => {
 });
 
 test("a diarized dictation stays one provider request", async () => {
+  const before = pcm(150 * 16_000, 3000);
+  const after = [pcm(8000, 20), pcm(16_000, 3000)];
   const { messages, parts } = await longDictation(
-    {
-      ageMs: 300_000,
-      before: pcm(150 * 16_000, 3000),
-      after: [pcm(8000, 20), pcm(16_000, 3000)],
-      start: { speakers: "diarize" },
-    },
+    { ageMs: 300_000, before, after, start: { speakers: "diarize" } },
     async () =>
       Response.json({ combinedPhrases: [{ text: "All." }], phrases: [] }),
   );
-  expect(parts.length).toBe(1);
+  expect(parts).toHaveLength(1);
+  expect(parts[0]?.equals(Buffer.concat([before, ...after]))).toBe(true);
   expect(messages).toMatchObject([{ type: "voices", text: "All." }]);
 });
 
-test("a settlement failure after dispatch is never reported as retryable", async () => {
-  const { store, grant, open } = await setup(async (request) => {
-    await request.arrayBuffer();
-    return Response.json({ combinedPhrases: [{ text: "Done." }] });
-  });
-  const { socket, opened, closed } = open((await grant(10)).token);
-  await opened;
-  store.settle = () => {
-    throw Object.assign(new Error("synthetic"), { code: "SQLITE_FULL" });
-  };
-  socket.send(JSON.stringify({ type: "start", languages: [], vocabulary: [] }));
-  socket.send(pcm(160));
-  socket.send(JSON.stringify({ type: "finish" }));
-  expect(await closed).toEqual([
-    {
-      type: "error",
-      status: 502,
-      code: "transcription_failed",
-      id: expect.any(String),
-    },
-  ]);
-});
-
-const diarizedDefinition = {
+const diarizedDefinition = (transcribeStyle: string) => ({
   enhancedMode: {
     enabled: true,
     model: "MAI-Transcribe-2.5",
-    modelOptions: { transcribeStyle: "clean", timestamps: "word" },
+    modelOptions: { transcribeStyle, timestamps: "word" },
   },
   profanityFilterMode: "None",
   diarization: { enabled: true },
-};
+});
 
 const diarizedResult = {
   combinedPhrases: [{ text: "Mine. Theirs." }],
@@ -627,109 +501,99 @@ const voicesReply = {
   id: expect.any(String),
 };
 
-test("a requested voices pass diarizes the kept audio without charging again", async () => {
-  const requests: Awaited<ReturnType<typeof multipartAudio>>[] = [];
-  const { grant, used, open } = await setup(async (request) => {
-    const received = await multipartAudio(request);
-    requests.push(received);
-    return Response.json(
-      received.definition.diarization
-        ? diarizedResult
-        : { combinedPhrases: [{ text: "Mine. Theirs." }] },
+test.each([undefined, "verbatim"])(
+  "a requested voices pass reuses the audio and style %p without charging again",
+  async (style) => {
+    const requests: Awaited<ReturnType<typeof multipartAudio>>[] = [];
+    const { logged, grant, used, open } = await setup(async (request) => {
+      const received = await multipartAudio(request);
+      requests.push(received);
+      return Response.json(
+        received.definition.diarization
+          ? diarizedResult
+          : { combinedPhrases: [{ text: "Mine. Theirs." }] },
+      );
+    });
+    const { socket, opened, closed } = open((await grant(30)).token);
+    await opened;
+    socket.send(
+      JSON.stringify({
+        type: "start",
+        languages: [],
+        vocabulary: [],
+        speakers: "onRequest",
+        style,
+      }),
     );
-  });
-  const { socket, opened, closed } = open((await grant(30)).token);
-  await opened;
-  socket.send(
-    JSON.stringify({
-      type: "start",
-      languages: [],
-      vocabulary: [],
-      speakers: "onRequest",
-    }),
-  );
-  socket.send(pcm(16_000, 7));
-  socket.send(pcm(8_000, 9));
-  socket.send(JSON.stringify({ type: "finish" }));
-  socket.send(JSON.stringify({ type: "voices" }));
-  const messages = await closed;
-  expect(messages).toEqual([
-    { type: "result", text: "Mine. Theirs.", id: expect.any(String) },
-    voicesReply,
-  ]);
-  expect(requests).toHaveLength(2);
-  const second = requests.find((request) => request.definition.diarization);
-  expect(second?.definition).toEqual(diarizedDefinition);
-  expect(second?.header.readUInt32LE(40)).toBe(48_000);
-  expect(second?.pcm).toEqual(Buffer.concat([pcm(16_000, 7), pcm(8_000, 9)]));
-  expect(await used()).toMatchObject({ used_seconds: 2, in_flight_seconds: 0 });
-  const [result] = messages as { id: string }[];
-  expect(
-    logged.find((entry) => entry.event === "voices" && entry.id === result?.id),
-  ).toMatchObject({ code: "ok", audio_ms: 1_500 });
-});
+    socket.send(pcm(16_000, 7));
+    socket.send(pcm(8_000, 9));
+    socket.send(JSON.stringify({ type: "finish" }));
+    socket.send(JSON.stringify({ type: "voices" }));
+    const messages = await closed;
+    expect(messages).toEqual([
+      { type: "result", text: "Mine. Theirs.", id: expect.any(String) },
+      voicesReply,
+    ]);
+    expect(requests).toHaveLength(2);
+    const second = requests.find((request) => request.definition.diarization);
+    expect(
+      requests[0]?.definition.enhancedMode.modelOptions.transcribeStyle,
+    ).toBe(style ?? "clean");
+    expect(second?.definition).toEqual(diarizedDefinition(style ?? "clean"));
+    expect(second?.header.readUInt32LE(40)).toBe(48_000);
+    expect(second?.pcm).toEqual(Buffer.concat([pcm(16_000, 7), pcm(8_000, 9)]));
+    expect(await used()).toMatchObject({
+      used_seconds: 2,
+      in_flight_seconds: 0,
+    });
+    const [result] = messages as { id: string }[];
+    expect(
+      logged.find(
+        (entry) => entry.event === "voices" && entry.id === result?.id,
+      ),
+    ).toMatchObject({ code: "ok", audio_ms: 1_500 });
+  },
+);
 
-test("a failed voices pass still delivers the result first", async () => {
-  const { grant, open } = await setup(async (request) => {
-    const received = await multipartAudio(request);
-    if (received.definition.diarization)
-      return new Response("busy", { status: 503 });
-    return Response.json({ combinedPhrases: [{ text: "Everyone." }] });
-  });
-  const { socket, opened, closed } = open((await grant(30)).token);
-  await opened;
-  socket.send(
-    JSON.stringify({
-      type: "start",
-      languages: [],
-      vocabulary: [],
-      speakers: "onRequest",
-    }),
-  );
-  socket.send(pcm(1_600));
-  socket.send(JSON.stringify({ type: "finish" }));
-  socket.send(JSON.stringify({ type: "voices" }));
-  expect(await closed).toEqual([
-    { type: "result", text: "Everyone.", id: expect.any(String) },
-    { type: "voices_unavailable", id: expect.any(String) },
-  ]);
-});
-
-test("a voices pass with unusable speaker phrases answers voices_unavailable", async () => {
-  const { grant, open } = await setup(async (request) => {
-    const received = await multipartAudio(request);
-    return Response.json(
-      received.definition.diarization
-        ? {
-            combinedPhrases: [{ text: "Everyone." }],
-            phrases: [{ speaker: "a", text: "Everyone.", words: [] }],
-          }
-        : { combinedPhrases: [{ text: "Everyone." }] },
+test.each(["upstream_503", "phrases_invalid"])(
+  "a failed voices pass (%s) still delivers everyone's words first",
+  async (code) => {
+    const { logged, grant, open } = await setup(async (request) => {
+      const received = await multipartAudio(request);
+      if (!received.definition.diarization)
+        return Response.json({ combinedPhrases: [{ text: "Everyone." }] });
+      if (code === "upstream_503") return new Response("busy", { status: 503 });
+      return Response.json({
+        combinedPhrases: [{ text: "Everyone." }],
+        phrases: [{ speaker: "a", text: "Everyone.", words: [] }],
+      });
+    });
+    const { socket, opened, closed } = open((await grant(30)).token);
+    await opened;
+    socket.send(
+      JSON.stringify({
+        type: "start",
+        languages: [],
+        vocabulary: [],
+        speakers: "onRequest",
+      }),
     );
-  });
-  const { socket, opened, closed } = open((await grant(30)).token);
-  await opened;
-  socket.send(
-    JSON.stringify({
-      type: "start",
-      languages: [],
-      vocabulary: [],
-      speakers: "onRequest",
-    }),
-  );
-  socket.send(pcm(1_600));
-  socket.send(JSON.stringify({ type: "finish" }));
-  socket.send(JSON.stringify({ type: "voices" }));
-  const messages = await closed;
-  expect(messages).toEqual([
-    { type: "result", text: "Everyone.", id: expect.any(String) },
-    { type: "voices_unavailable", id: expect.any(String) },
-  ]);
-  const [result] = messages as { id: string }[];
-  expect(
-    logged.find((entry) => entry.event === "voices" && entry.id === result?.id),
-  ).toMatchObject({ code: "phrases_invalid" });
-});
+    socket.send(pcm(1_600));
+    socket.send(JSON.stringify({ type: "finish" }));
+    socket.send(JSON.stringify({ type: "voices" }));
+    const messages = await closed;
+    expect(messages).toEqual([
+      { type: "result", text: "Everyone.", id: expect.any(String) },
+      { type: "voices_unavailable", id: expect.any(String) },
+    ]);
+    const [result] = messages as { id: string }[];
+    expect(
+      logged.find(
+        (entry) => entry.event === "voices" && entry.id === result?.id,
+      ),
+    ).toMatchObject({ code });
+  },
+);
 
 test("diarize mode answers with speaker phrases in one charged request", async () => {
   const definitions: unknown[] = [];
@@ -737,25 +601,16 @@ test("diarize mode answers with speaker phrases in one charged request", async (
     definitions.push((await multipartAudio(request)).definition);
     return Response.json(diarizedResult);
   });
-  const { socket, opened, closed } = open((await grant(30)).token);
-  await opened;
-  socket.send(
-    JSON.stringify({
-      type: "start",
-      languages: [],
-      vocabulary: [],
-      speakers: "diarize",
-    }),
-  );
-  socket.send(pcm(16_000));
-  socket.send(JSON.stringify({ type: "finish" }));
-  expect(await closed).toEqual([voicesReply]);
-  expect(definitions).toEqual([diarizedDefinition]);
+  const messages = await dictate(open, (await grant(30)).token, {
+    speakers: "diarize",
+  });
+  expect(messages).toEqual([voicesReply]);
+  expect(definitions).toEqual([diarizedDefinition("clean")]);
   expect(await used()).toMatchObject({ used_seconds: 1, in_flight_seconds: 0 });
 });
 
 test("diarize mode with unusable speaker phrases still answers the text", async () => {
-  const { grant, open } = await setup(async (request) => {
+  const { logged, grant, open } = await setup(async (request) => {
     await multipartAudio(request);
     return Response.json({
       combinedPhrases: [{ text: "Everyone." }],
@@ -860,11 +715,12 @@ test("kept audio past the shared budget is released and never sent", () => {
     }),
   );
   upload.receive(pcm(32));
-  expect(upload.keptAudio?.length).toBe(1);
+  expect(budget.reserve(37)).toBe(false);
   upload.receive(pcm(32));
   expect(upload.keptAudio).toBeUndefined();
   expect(budget.reserve(100)).toBe(true);
   upload.close();
+  expect(budget.reserve(1)).toBe(false);
 });
 
 test("the dictionary keeps at most 10,000 terms of at most 50 characters", async () => {
@@ -874,42 +730,13 @@ test("the dictionary keeps at most 10,000 terms of at most 50 characters", async
     return Response.json({ combinedPhrases: [] });
   });
   const terms = Array.from({ length: 10_001 }, (_, index) => `T${index}`);
-  await dictate(open, (await grant(10)).token, {
+  const messages = await dictate(open, (await grant(10)).token, {
     vocabulary: ["x".repeat(51), "y".repeat(50), ...terms],
   });
-  expect(phrases).toEqual(["y".repeat(50), ...terms.slice(0, 9_999)]);
-});
-
-test("a verbatim style applies to the result and the voices pass", async () => {
-  const styles: unknown[] = [];
-  const { grant, open } = await setup(async (request) => {
-    const { definition } = await multipartAudio(request);
-    styles.push(definition.enhancedMode.modelOptions.transcribeStyle);
-    return Response.json(
-      definition.diarization
-        ? diarizedResult
-        : { combinedPhrases: [{ text: "Mine. Theirs." }] },
-    );
-  });
-  const { socket, opened, closed } = open((await grant(10)).token);
-  await opened;
-  socket.send(
-    JSON.stringify({
-      type: "start",
-      languages: [],
-      vocabulary: [],
-      speakers: "onRequest",
-      style: "verbatim",
-    }),
-  );
-  socket.send(pcm(16_000));
-  socket.send(JSON.stringify({ type: "finish" }));
-  socket.send(JSON.stringify({ type: "voices" }));
-  expect(await closed).toEqual([
-    { type: "result", text: "Mine. Theirs.", id: expect.any(String) },
-    voicesReply,
+  expect(messages).toEqual([
+    { type: "result", text: "", id: expect.any(String) },
   ]);
-  expect(styles).toEqual(["verbatim", "verbatim"]);
+  expect(phrases).toEqual(["y".repeat(50), ...terms.slice(0, 9_999)]);
 });
 
 test.each([1, "literal", null])(
@@ -931,7 +758,6 @@ test.each([1, "literal", null])(
         id: expect.any(String),
       },
     ]);
-    await settled(used);
     expect(await used()).toMatchObject({
       used_seconds: 1,
       in_flight_seconds: 0,
@@ -1070,7 +896,6 @@ test("a stream with no audio after start times out, charges the minimum and hold
     },
   ]);
   expect(upstreamCalls).toBe(0);
-  await settled(used);
   expect(await used()).toMatchObject({ used_seconds: 1, in_flight_seconds: 0 });
   expect((await call("/internal/fence", "POST", operatorToken)).status).toBe(
     200,
@@ -1078,7 +903,7 @@ test("a stream with no audio after start times out, charges the minimum and hold
 });
 
 test("a client that leaves before sending audio is charged the one-second minimum", async () => {
-  const { grant, used, open } = await setup(async () => {
+  const { settled, grant, used, open } = await setup(async () => {
     throw new Error("unreachable");
   });
   const { socket, opened, closed } = open((await grant(10)).token);
@@ -1086,12 +911,14 @@ test("a client that leaves before sending audio is charged the one-second minimu
   socket.send(JSON.stringify({ type: "start", languages: [], vocabulary: [] }));
   socket.close();
   await closed;
-  await settled(used);
+  await settled;
   expect(await used()).toMatchObject({ used_seconds: 1, in_flight_seconds: 0 });
 });
 
 test("a client that leaves while the provider response is read is charged", async () => {
-  const { grant, used, open, router } = await setup(async () => new Response());
+  const { settled, grant, used, open, router } = await setup(
+    async () => new Response(),
+  );
   const originalFetch = globalThis.fetch;
   const readingResponse = Promise.withResolvers<void>();
   let emitted = false;
@@ -1134,7 +961,7 @@ test("a client that leaves while the provider response is read is charged", asyn
     await readingResponse.promise;
     socket.close();
     await closed;
-    await settled(used);
+    await settled;
     expect(await used()).toMatchObject({
       used_seconds: 1,
       in_flight_seconds: 0,

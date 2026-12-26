@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -10,17 +11,14 @@ from evaluation_support import (
     write_text_atomic,
 )
 from run_evaluation import (
-    CONFIGURATIONS,
     AdaptiveLimiter,
     InvalidRunLog,
     ProviderConfiguration,
     RunSpec,
     analyze_log,
-    normalized_words,
+    build_plan,
     run_spec,
     selected_configurations,
-    without_fillers,
-    word_error_rate,
 )
 
 MANIFEST = Path(__file__).resolve().parent.parent / "fixtures" / "manifest.json"
@@ -33,13 +31,11 @@ def write_log(path: Path, entries: list[dict]) -> None:
 def test_manifest_is_valid_and_uses_consistent_ids() -> None:
     fixtures = load_fixtures(MANIFEST)
 
-    assert len(fixtures) == 36
-    assert {fixture.language for fixture in fixtures} == {"en", "sv"}
-    assert sum(fixture.language == "en" for fixture in fixtures) == 18
-    assert sum(fixture.language == "sv" for fixture in fixtures) == 18
-    assert all(fixture.file == f"{fixture.id}.wav" for fixture in fixtures)
-    assert fixtures[0].audio_path(MANIFEST).is_file()
-    assert "[pauses]" not in fixtures[0].reference
+    assert Counter(fixture.language for fixture in fixtures) == {"en": 18, "sv": 18}
+    for fixture in fixtures:
+        assert fixture.file == f"{fixture.id}.wav"
+        assert fixture.audio_path(MANIFEST).is_file()
+        assert "[" not in fixture.reference
 
 
 def test_fixture_selection_preserves_manifest_order() -> None:
@@ -55,31 +51,17 @@ def test_fixture_selection_rejects_unknown_ids() -> None:
         select_fixtures(load_fixtures(MANIFEST), "missing")
 
 
-def test_gemini_live_configuration_matches_app_audio_contract() -> None:
-    configuration = CONFIGURATIONS["gemini-3.5-transcribe-live"]
-
-    assert configuration.provider == "gemini"
-    assert configuration.model == "gemini-3.5-transcribe-live"
-    assert configuration.requires_16_khz
-
-
-def test_configuration_selection_uses_explicit_names() -> None:
+def test_selected_providers_get_their_requested_model_and_audio_rate(tmp_path: Path) -> None:
     configurations = selected_configurations(
-        "elevenlabs-scribe-v2,assemblyai-universal-3.5-pro"
+        "elevenlabs-scribe-v2,assemblyai-universal-3.5-pro,gemini-3.5-transcribe-live"
     )
+    plan = build_plan(configurations, load_fixtures(MANIFEST)[:1], MANIFEST, tmp_path, 1, prepare_audio=False)
+    commands = [spec.command(tail_wait=0) for spec in plan]
 
-    assert [configuration.provider for configuration in configurations] == [
-        "elevenlabs",
-        "assemblyai",
-    ]
-
-
-def test_word_error_rate_and_filler_normalization() -> None:
-    reference = normalized_words("Um, hello there")
-    hypothesis = normalized_words("hello there")
-
-    assert word_error_rate(reference, hypothesis) == pytest.approx(1 / 3)
-    assert word_error_rate(without_fillers(reference), without_fillers(hypothesis)) == 0
+    assert [cmd[cmd.index("--provider") + 1] for cmd in commands] == ["elevenlabs", "assemblyai", "gemini"]
+    gemini = commands[-1]
+    assert gemini[gemini.index("--rate") + 1] == "16000"
+    assert gemini[gemini.index("--model") + 1] == "gemini-3.5-transcribe-live"
 
 
 def test_analysis_extracts_stop_latency_and_transcript(tmp_path: Path) -> None:
@@ -117,7 +99,7 @@ def test_analysis_extracts_stop_latency_and_transcript(tmp_path: Path) -> None:
         ],
     )
 
-    analysis = analyze_log(log, "um hello there")
+    analysis = analyze_log(log, "Um, hello there")
 
     assert analysis["stop_latency_ms"] == 250
     assert analysis["transcript"] == "hello there"
@@ -197,9 +179,19 @@ def test_adaptive_limiter_halves_then_additively_recovers() -> None:
     assert asyncio.run(exercise()) == (4, 5)
 
 
-def test_atomic_text_replacement(tmp_path: Path) -> None:
+def test_atomic_text_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "report.md"
     path.write_text("old")
+
+    def fail(source: Path, target: Path) -> None:
+        raise OSError("replacement failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail)
+        with pytest.raises(OSError, match="replacement failed"):
+            write_text_atomic(path, "incomplete")
+    assert path.read_text() == "old"
+    assert list(tmp_path.iterdir()) == [path]
 
     write_text_atomic(path, "new")
 

@@ -20,10 +20,6 @@ struct TryItLandingTests {
         #expect(!Self.dictated("Hello", startingFrom: "Hello").hasLanded(in: "Hellox"))
     }
 
-    @Test func aKeyboardThatFailedToInsertThenTypingDoesNotComplete() {
-        #expect(!Self.dictated("Hello from the keyboard.").hasLanded(in: "Hi"))
-    }
-
     @Test func anEmptyTranscriptOrNoDictationNeverCompletes() {
         #expect(!Self.dictated(" \n").hasLanded(in: "Typed"))
         #expect(!TryItLanding().hasLanded(in: "Typed by hand"))

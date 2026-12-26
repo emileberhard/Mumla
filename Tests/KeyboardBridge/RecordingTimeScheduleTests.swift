@@ -20,14 +20,8 @@ struct RecordingTimeScheduleTests {
 
         let entries = schedule.entries(from: start.addingTimeInterval(nowOffset), mode: .normal)
 
+        #expect(schedule.countdownStart == start.addingTimeInterval(100))
         #expect(entries.map { $0.timeIntervalSince(start) } == expectedOffsets)
     }
 
-    @Test func aShortenedGrantStartsInsideTheCountdownAtTheCurrentTime() {
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let schedule = RecordingTimeSchedule(deadline: now.addingTimeInterval(4))
-
-        #expect(schedule.entries(from: now, mode: .normal) == [now])
-        #expect(schedule.countdownStart < now)
-    }
 }

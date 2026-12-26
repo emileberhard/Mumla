@@ -67,7 +67,7 @@ struct AudioArchiveTests {
         let original = Data([1, 2, 3])
         let corrupt = root.appendingPathComponent("corrupt.part")
         try Data([1, 9, 3]).write(to: corrupt)
-        #expect(throws: AudioArchiveError.self) {
+        #expect(throws: AudioArchiveError.corruptAudio) {
             try archive.receive(info: info(for: original), index: 0, assetURL: corrupt)
         }
         #expect(try archive.recordings().isEmpty)
@@ -96,7 +96,7 @@ struct AudioArchiveTests {
         let originalInfo = info(for: original)
         try archive.save(original, info: originalInfo)
         let replacement = Data([9, 8, 7])
-        #expect(throws: AudioArchiveError.self) {
+        #expect(throws: AudioArchiveError.conflictingRecording) {
             try archive.save(replacement, info: info(for: replacement, id: originalInfo.id))
         }
         #expect(try Data(contentsOf: #require(archive.localAudioURL(originalInfo))) == original)
@@ -116,7 +116,7 @@ struct AudioArchiveTests {
         #expect(decoded == info)
         #expect(index == 0)
         record.encryptedValues["chunkIndex"] = 1
-        #expect(throws: AudioArchiveError.self) { try AudioCloudSchema.metadata(from: record) }
+        #expect(throws: AudioArchiveError.invalidRecording) { try AudioCloudSchema.metadata(from: record) }
     }
 
     @Test @MainActor func retainsAudioWithoutTranscriptAndAcrossRestart() async throws {
@@ -192,36 +192,6 @@ struct AudioArchiveTests {
         #expect(try store.container.mainContext.fetchCount(FetchDescriptor<AudioRecording>()) == 1)
         #expect(try store.container.mainContext.fetchCount(FetchDescriptor<AudioSyncChange>()) == 2)
     }
-    @Test @MainActor func clearsUploadOutboxOnlyAfterEveryChunkIsAcknowledged() async throws {
-        let root = try directory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let container = try ModelContainer(
-            for: AudioRecording.self, AudioSyncChange.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-        let writer = AudioRecordingPersistence(container: container, archive: archive(root))
-        let id = UUID()
-        _ = try await writer.save(
-            .data(Data(repeating: 3, count: AudioRecordingInfo.chunkBytes + 17)),
-            id: id, createdAt: .now, providerRawValue: "test", providerDisplayName: "Test",
-            deviceName: "Test", source: "batch", durationMilliseconds: nil, fileType: .wav
-        )
-        let names = try await writer.pendingRecordNames().sorted()
-        #expect(names.count == 2)
-        let first = try #require(await writer.recordToUpload(named: names[0]))
-        try await writer.acknowledge(first)
-        #expect(try await writer.pendingRecordNames().count == 1)
-        let before = try #require(container.mainContext.fetch(FetchDescriptor<AudioRecording>()).first)
-        #expect(!before.uploaded)
-        let second = try #require(await writer.recordToUpload(named: names[1]))
-        try await writer.acknowledge(second)
-        #expect(try await writer.pendingRecordNames().isEmpty)
-        // Read through a fresh context, as a second app process would.
-        let after = try #require(ModelContext(container).fetch(FetchDescriptor<AudioRecording>()).first)
-        #expect(after.uploaded)
-        try await writer.acknowledge(second)
-        #expect(try await writer.pendingRecordNames().isEmpty)
-    }
 
     @Test @MainActor func conflictingServerCaptureNeverAcknowledgesPendingAudio() async throws {
         let root = try directory()
@@ -232,15 +202,16 @@ struct AudioArchiveTests {
         )
         let writer = AudioRecordingPersistence(container: container, archive: archive(root))
         let id = UUID()
+        let conflict = info(for: Data([9, 8, 7]), id: id)
         _ = try await writer.save(
-            .data(Data([1, 2, 3])), id: id, createdAt: .now, providerRawValue: "test",
-            providerDisplayName: "Test", deviceName: "Test", source: "batch", durationMilliseconds: nil,
-            fileType: .wav
+            .data(Data([1, 2, 3])), id: id, createdAt: conflict.createdAt, providerRawValue: conflict.providerRawValue,
+            providerDisplayName: conflict.providerDisplayName, deviceName: conflict.deviceName, source: conflict.source,
+            durationMilliseconds: conflict.durationMilliseconds, fileType: conflict.fileType
         )
         let name = try #require(await writer.pendingRecordNames().first)
         let record = try #require(await writer.recordToUpload(named: name))
-        record.encryptedValues["metadata"] = try JSONEncoder().encode(info(for: Data([9, 8, 7]), id: id))
-        await #expect(throws: AudioArchiveError.self) { try await writer.acknowledge(record) }
+        record.encryptedValues["metadata"] = try JSONEncoder().encode(conflict)
+        await #expect(throws: AudioArchiveError.conflictingRecording) { try await writer.acknowledge(record) }
         #expect(try await writer.pendingRecordNames() == [name])
     }
 
@@ -276,9 +247,23 @@ struct AudioArchiveTests {
         let info = try #require(try container.mainContext.fetch(FetchDescriptor<AudioRecording>()).first?.info)
         #expect(info.id == id)
         #expect(archive.hasDurableAudio(info))
-        for name in try await writer.pendingRecordNames() {
-            try await writer.acknowledge(try #require(await writer.recordToUpload(named: name)))
-        }
+        let names = try await writer.pendingRecordNames().sorted()
+        try #require(names.count == 2)
+        let first = try #require(await writer.recordToUpload(named: names[0]))
+        try await writer.acknowledge(first)
+        #expect(try await writer.pendingRecordNames() == [names[1]])
+        #expect(archive.hasDurableAudio(info))
+        // Read through a fresh context, as a second app process would.
+        let before = try #require(ModelContext(container).fetch(FetchDescriptor<AudioRecording>()).first)
+        #expect(!before.uploaded)
+
+        let second = try #require(await writer.recordToUpload(named: names[1]))
+        try await writer.acknowledge(second)
+        #expect(try await writer.pendingRecordNames().isEmpty)
+        let after = try #require(ModelContext(container).fetch(FetchDescriptor<AudioRecording>()).first)
+        #expect(after.uploaded)
+        try await writer.acknowledge(second)
+        #expect(try await writer.pendingRecordNames().isEmpty)
         #expect(!archive.hasDurableAudio(info))
         let offloaded = try #require(archive.localAudioURL(info))
         #expect(offloaded.deletingLastPathComponent() == archive.offloadDirectory)
@@ -326,7 +311,7 @@ struct AudioArchiveTests {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
         let encoded = try await OriginalAudioWriter.encode(contentsOf: SyntheticSpeechFixture.url)
-        defer { try? FileManager.default.removeItem(at: encoded) }
+        defer { try? FileManager.default.removeItem(at: encoded.deletingLastPathComponent()) }
         let data = try Data(contentsOf: encoded)
         var opus = info(for: data)
         opus.fileType = .caf

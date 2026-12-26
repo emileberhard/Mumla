@@ -27,7 +27,6 @@ struct KeyboardDictationRoutingTests {
     func onlyTwoKnownDifferentBootsCountAsAReboot(recorded: String?, current: String?, rebooted: Bool) {
         let lease = CaptureLease(bootSession: recorded, launch: UUID(), beat: 100)
 
-        #expect(lease.isFromEarlierBoot(than: current) == rebooted)
         #expect(lease.isAbandoned(by: UUID(), bootSession: current, uptime: 0) == rebooted)
     }
 

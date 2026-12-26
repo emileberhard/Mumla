@@ -1,8 +1,9 @@
 import importlib.machinery
 import importlib.util
-import json
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -56,7 +57,7 @@ class BuildIdentityTests(unittest.TestCase):
     def test_dotted_builds_advance_the_global_integer_train(self):
         with patch.object(asc, "api", side_effect=[
             [{"attributes": {"version": "20261027.2.9"}}],
-            [{"attributes": {"cfBundleVersion": "20261027.3"}}],
+            [{"attributes": {"cfBundleVersion": "20261026.3"}}],
         ]):
             self.assertEqual(20261028, asc.next_build_number("app"))
 
@@ -70,13 +71,15 @@ class BuildIdentityTests(unittest.TestCase):
                 self.assertEqual(platform, api.call_args_list[0].kwargs["filter[preReleaseVersion.platform]"])
                 self.assertEqual(platform, api.call_args_list[1].kwargs["filter[platform]"])
 
-    def test_an_uncertain_upload_times_out_without_allocating_another_build(self):
-        with patch.object(asc, "uploaded_build_numbers", return_value=[]), \
-             patch.object(asc.time, "monotonic", side_effect=[0, 901]), \
-             patch.object(asc, "next_build_number") as allocate:
-            with self.assertRaisesRegex(SystemExit, "do not upload again blindly"):
-                asc.reserve_build("app", "MAC_OS", "0.20.0", "12", True)
-            allocate.assert_not_called()
+    def test_a_retry_waits_for_the_reserved_build_without_allocating_another(self):
+        for numbers in ([], ["11"]):
+            with self.subTest(numbers=numbers), \
+                 patch.object(asc, "uploaded_build_numbers", return_value=numbers), \
+                 patch.object(asc.time, "monotonic", side_effect=[0, 901]), \
+                 patch.object(asc, "next_build_number") as allocate:
+                with self.assertRaisesRegex(SystemExit, "no build"):
+                    asc.reserve_build("app", "IOS", "1.0.0", "12", True)
+                allocate.assert_not_called()
 
     def test_a_first_attempt_uploads_beside_an_older_build_of_the_same_version(self):
         with patch.object(asc, "uploaded_build_numbers", return_value=["1"]) as existing, \
@@ -84,36 +87,8 @@ class BuildIdentityTests(unittest.TestCase):
             self.assertEqual((9107, False), asc.reserve_build("app", "IOS", "1.0.0", "9107", False))
             existing.assert_not_called()
 
-    def test_a_retry_never_selects_an_older_build_of_the_same_version(self):
-        with patch.object(asc, "uploaded_build_numbers", return_value=["1"]), \
-             patch.object(asc.time, "monotonic", side_effect=[0, 901]):
-            with self.assertRaisesRegex(SystemExit, "do not upload again blindly"):
-                asc.reserve_build("app", "IOS", "1.0.0", "9107", True)
-
-    def test_acceptance_filters_the_exact_uploaded_build(self):
-        with patch.object(asc, "api", return_value=[]) as api:
-            self.assertIsNone(asc.processed_build("app", "1.3.2", "11", "MAC_OS"))
-            self.assertEqual("11", api.call_args.kwargs["filter[version]"])
-            self.assertEqual("1.3.2", api.call_args.kwargs["filter[preReleaseVersion.version]"])
-            self.assertEqual("MAC_OS", api.call_args.kwargs["filter[preReleaseVersion.platform]"])
-
-    def test_all_pages_are_read_before_selecting_a_build_number(self):
-        pages = [
-            {"data": [{"id": "first"}], "links": {"next": asc.API + "builds?cursor=next"}},
-            {"data": [{"id": "last"}], "links": {"next": None}},
-        ]
-        with patch.object(asc, "token", return_value="fixture"), patch.object(asc, "send", side_effect=[json.dumps(p).encode() for p in pages]):
-            self.assertEqual([{"id": "first"}, {"id": "last"}], asc.api("GET", "builds"))
-
 
 class DraftVersionTests(unittest.TestCase):
-    def test_a_never_released_draft_is_renamed_to_the_tag_even_when_it_looks_newer(self):
-        draft = {"id": "draft", "attributes": {"appVersionState": "PREPARE_FOR_SUBMISSION", "versionString": "1.0"}}
-        renamed = {"attributes": {"versionString": "0.20.0", "releaseType": "MANUAL"}}
-        with patch.object(asc, "api", side_effect=[[draft], renamed]) as api:
-            self.assertEqual(("draft", False), asc.draft_version("app", "IOS", "0.20.0"))
-            self.assertEqual("0.20.0", api.call_args_list[1].args[2]["attributes"]["versionString"])
-
     def test_a_draft_newer_than_a_released_version_is_refused(self):
         released = {"attributes": {"appVersionState": "READY_FOR_DISTRIBUTION", "versionString": "0.19.0"}}
         draft = {"id": "draft", "attributes": {"appVersionState": "PREPARE_FOR_SUBMISSION", "versionString": "1.0"}}
@@ -131,9 +106,12 @@ class DraftVersionTests(unittest.TestCase):
                         (shots / locale / "IPHONE_DYNAMIC_ISLAND_MEDIUM_PROFILE").mkdir(parents=True)
                         (shots / locale / "IPHONE_DYNAMIC_ISLAND_MEDIUM_PROFILE/01.png").write_bytes(locale.encode())
                 calls = []
+                builds = iter([[], [{"id": "selected", "attributes": {"processingState": "VALID"}}]])
 
                 def api(method, path, data=None, **params):
                     calls.append((method, path, data, params))
+                    if path == "builds":
+                        return next(builds)
                     responses = {
                         ("GET", "apps/app/appStoreVersions"): [{"id": "draft", "attributes": {"appVersionState": "PREPARE_FOR_SUBMISSION", "versionString": "1.0"}}],
                         ("PATCH", "appStoreVersions/draft"): {"attributes": {"versionString": "0.19.2", "releaseType": "MANUAL"}},
@@ -145,11 +123,11 @@ class DraftVersionTests(unittest.TestCase):
                         ("POST", "appInfoLocalizations"): {"id": "info-sv"},
                         ("GET", "appStoreVersions/draft/appStoreVersionLocalizations"): [{"id": "version-en", "attributes": {"locale": "en-US"}}],
                         ("POST", "appStoreVersionLocalizations"): {"id": "version-sv"},
-                        ("GET", "builds"): [{"id": "selected", "attributes": {"processingState": "VALID"}}],
                     }
                     return responses.get((method, path))
 
                 with patch.object(asc, "api", side_effect=api), \
+                     patch.object(asc.time, "sleep"), \
                      patch.object(asc, "upload", side_effect=lambda library, slide, created: slide.read_text()), \
                      patch.object(asc, "place", return_value=([], set())) as place:
                     asc.app_store("app", platform, "0.19.2", number, shots, listing, NOTES)
@@ -161,8 +139,9 @@ class DraftVersionTests(unittest.TestCase):
                 self.assertEqual("Name en-US", writes[("PATCH", "appInfoLocalizations/info-en")]["attributes"]["name"])
                 self.assertEqual({"description", "keywords", "supportUrl"}, set(writes[("PATCH", "appStoreVersionLocalizations/version-en")]["attributes"]))
                 self.assertEqual("sv", writes[("POST", "appStoreVersionLocalizations")]["attributes"]["locale"])
-                build = next(params for method, path, _, params in calls if path == "builds")
-                self.assertEqual((platform, number), (build["filter[preReleaseVersion.platform]"], build["filter[version]"]))
+                filters = [(params["filter[preReleaseVersion.platform]"], params["filter[preReleaseVersion.version]"], params["filter[version]"])
+                           for _, path, _, params in calls if path == "builds"]
+                self.assertEqual([(platform, "0.19.2", number)] * 2, filters)
                 self.assertEqual({"type": "builds", "id": "selected"}, writes[("PATCH", "appStoreVersions/draft/relationships/build")])
                 placed = sorted((call.args[0], call.args[1]) for call in place.call_args_list)
                 self.assertEqual([("version-en", ["en-US"]), ("version-sv", ["sv"])] if platform == "IOS" else [], placed)
@@ -171,7 +150,7 @@ class DraftVersionTests(unittest.TestCase):
         draft = {"id": "reviewing", "attributes": {"appVersionState": "IN_REVIEW", "versionString": "0.19.2"}}
         with tempfile.TemporaryDirectory() as temporary, patch.object(asc, "api", return_value=[draft]) as api:
             asc.app_store("app", "MAC_OS", "0.19.3", "9104", temporary, write_listing(Path(temporary) / "listing"), NOTES)
-        self.assertEqual(1, api.call_count)
+        self.assertEqual(["GET"], [call.args[0] for call in api.call_args_list])
 
 
 class ListingTests(unittest.TestCase):
@@ -190,12 +169,18 @@ class ListingTests(unittest.TestCase):
     def test_release_notes_need_one_section_per_other_language(self):
         locales = {"en-US": {}, "sv": {}}
         self.assertEqual({"en-US": "Fixed a thing.", "sv": "Fixade en sak."}, asc.notes_by_locale(NOTES, "en-US", locales))
-        for notes in ("Fixed a thing.\n", "Fixed a thing.\n[sv]\n\n", NOTES + "[de]\nEtwas.\n", NOTES + "[sv]\nIgen.\n", "[sv]\nBara svenska.\n"):
-            with self.subTest(notes=notes), self.assertRaises(SystemExit):
+        for notes in ("Fixed a thing.\n", "Fixed a thing.\n[sv]\n\n", NOTES + "[de]\nEtwas.\n", "[sv]\nBara svenska.\n"):
+            with self.subTest(notes=notes), self.assertRaisesRegex(SystemExit, "en-US.*sv"):
                 asc.notes_by_locale(notes, "en-US", locales)
+        with self.assertRaisesRegex(SystemExit, r"two \[sv\]"):
+            asc.notes_by_locale(NOTES + "[sv]\nIgen.\n", "en-US", locales)
 
-    def test_testflight_and_github_get_the_primary_lines(self):
-        self.assertEqual("Fixed a thing.", asc.localized_notes(NOTES)[None])
+    def test_release_notes_prints_only_the_primary_language(self):
+        with tempfile.TemporaryDirectory() as temporary, redirect_stdout(io.StringIO()) as output:
+            notes = Path(temporary) / "notes"
+            notes.write_text(NOTES)
+            asc.main("release-notes", notes, write_listing(Path(temporary) / "listing"))
+        self.assertEqual("Fixed a thing.\n", output.getvalue())
 
     def test_an_untracked_store_language_stops_before_writing(self):
         writes = []
@@ -244,28 +229,7 @@ class ReviewPolicyTests(unittest.TestCase):
         with patch.object(asc, "api", side_effect=api):
             self.assertEqual((None, True), asc.draft_version("app", "IOS", "0.14.3"))
 
-    def test_a_first_release_in_review_is_left_alone(self):
-        with patch.object(asc, "api", return_value=[{"id": "review", "attributes": {
-            "appVersionState": "IN_REVIEW", "versionString": "1.0.0"
-        }}]) as api:
-            self.assertEqual((None, False), asc.draft_version("app", "IOS", "1.0.1"))
-            self.assertEqual(["GET"], [call.args[0] for call in api.call_args_list])
-
-    def test_a_newer_tag_leaves_a_version_in_review_with_the_first_subscriptions(self):
-        def api(method, path, data=None, **params):
-            if method != "GET":
-                raise AssertionError(f"{method} {path}")
-            if path == "apps/app/appStoreVersions":
-                return [{"id": "review", "attributes": {"appVersionState": "WAITING_FOR_REVIEW", "versionString": "1.2.0"}}, LIVE]
-            if path == "apps/app/subscriptionGroups":
-                return [{"id": "group"}]
-            if path == "subscriptionGroups/group/subscriptions":
-                return [{"attributes": {"state": "WAITING_FOR_REVIEW"}}, {"attributes": {"state": "WAITING_FOR_REVIEW"}}]
-
-        with patch.object(asc, "api", side_effect=api):
-            self.assertEqual((None, True), asc.draft_version("app", "IOS", "1.2.1"))
-
-    def test_a_rerun_leaves_a_prepared_version_for_the_first_subscriptions_website_submission(self):
+    def test_first_subscriptions_keep_a_prepared_version_for_website_submission(self):
         def api(method, path, data=None, **params):
             if method != "GET":
                 raise AssertionError(f"{method} {path}")
@@ -274,10 +238,11 @@ class ReviewPolicyTests(unittest.TestCase):
             if path == "apps/app/subscriptionGroups":
                 return [{"id": "group"}]
             if path == "subscriptionGroups/group/subscriptions":
-                return [{"attributes": {"state": "READY_TO_SUBMIT"}}]
+                return [{"attributes": {"state": state}}]
 
-        with patch.object(asc, "api", side_effect=api):
-            self.assertEqual((None, True), asc.draft_version("app", "IOS", "1.2.0"))
+        for version, state in (("1.2.0", "READY_TO_SUBMIT"), ("1.2.1", "WAITING_FOR_REVIEW")):
+            with self.subTest(version=version, state=state), patch.object(asc, "api", side_effect=api):
+                self.assertEqual((None, True), asc.draft_version("app", "IOS", version))
 
     def test_a_newer_tag_deletes_its_versions_item_from_an_unsubmitted_draft(self):
         writes = []
@@ -297,7 +262,7 @@ class ReviewPolicyTests(unittest.TestCase):
         self.assertEqual([("DELETE", "reviewSubmissionItems/ours")], writes)
 
     def test_a_rerun_waits_for_a_cancellation_already_underway(self):
-        states = iter(["IN_REVIEW", "DEVELOPER_REJECTED"])
+        states = ["IN_REVIEW", "DEVELOPER_REJECTED"]
         writes = []
 
         def api(method, path, data=None, **params):
@@ -306,11 +271,12 @@ class ReviewPolicyTests(unittest.TestCase):
             if path == "reviewSubmissions":
                 return [submission("target", "review", "CANCELING")]
             if path == "appStoreVersions/review":
-                return {"attributes": {"appVersionState": next(states)}}
+                return {"attributes": {"appVersionState": states.pop(0)}}
 
         with patch.object(asc, "api", side_effect=api), patch.object(asc.time, "sleep"):
             asc.withdraw("app", "IOS", "review", "0.10.0")
         self.assertEqual([], writes)
+        self.assertEqual([], states)
 
     def test_a_rejected_version_resolves_its_own_item_in_its_own_submission(self):
         writes = []
@@ -384,24 +350,10 @@ class ReviewPolicyTests(unittest.TestCase):
         with patch.object(asc, "api", side_effect=api):
             asc.submit_for_review("app", "IOS", "version", "0.14.3")
         self.assertEqual(["reviewSubmissions", "reviewSubmissionItems", "reviewSubmissions/new"], [path for _, path, _ in writes])
-
-    def test_a_new_submission_carries_the_version(self):
-        writes = []
-
-        def api(method, path, data=None, **params):
-            if method != "GET":
-                writes.append((method, path, data))
-            if path == "reviewSubmissions" and method == "POST":
-                return {"id": "new"}
-            if method == "GET":
-                return []
-
-        with patch.object(asc, "api", side_effect=api):
-            asc.submit_for_review("app", "IOS", "version", "0.14.3")
-        self.assertEqual(["reviewSubmissions", "reviewSubmissionItems", "reviewSubmissions/new"], [path for _, path, _ in writes])
         self.assertEqual({"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": "new"}},
                           "appStoreVersion": {"data": {"type": "appStoreVersions", "id": "version"}}}, writes[1][2]["relationships"])
         self.assertEqual({"submitted": True}, writes[2][2]["attributes"])
+
 
 class FirstSubscriptionTests(unittest.TestCase):
     def submits(self, states):

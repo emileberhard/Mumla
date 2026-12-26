@@ -238,10 +238,6 @@ final class UnifiedDictationLibrary {
 
     var languagesSave: SpokenLanguagesSave? { profileWriter.languagesSave }
 
-    func updateProfile(_ edit: DictationProfileEdit, account: DictationAccountSession, creatingFrom base: DictationProfile) async throws {
-        try await profileWriter.submit(edit, account: account, creatingFrom: base).value
-    }
-
     private func profileSaved(account: DictationAccountSession) async {
         guard accountSession == account else { return }
         do { try store.validateAccountSession(account) } catch { return }

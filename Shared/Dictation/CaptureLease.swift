@@ -27,7 +27,7 @@ nonisolated struct CaptureLease: Codable, Equatable, Sendable {
         return kill(process, 0) != 0 && errno == ESRCH
     }
 
-    func isFromEarlierBoot(than bootSession: String?) -> Bool {
+    private func isFromEarlierBoot(than bootSession: String?) -> Bool {
         guard let bootSession, let recorded = self.bootSession else { return false }
         return recorded != bootSession
     }

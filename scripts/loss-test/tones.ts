@@ -16,15 +16,17 @@ const frequency = (word: number) => 500 + 300 * word;
 
 export const spoken = words;
 
-export function speech(sampleRate = 48_000) {
+export function speech(phrase = spoken) {
+  const sampleRate = 48_000;
+  const frequencies = phrase.map((word) => frequency(words.indexOf(word)));
   const perWord = Math.round(wordSeconds * sampleRate);
-  const samples = new Int16Array(perWord * words.length);
+  const samples = new Int16Array(perWord * phrase.length);
   for (let index = 0; index < samples.length; index++) {
     const offset = index % perWord;
     if (offset >= toneSeconds * sampleRate) continue;
     const word = Math.floor(index / perWord);
     samples[index] =
-      12_000 * Math.sin((2 * Math.PI * frequency(word) * offset) / sampleRate);
+      12_000 * Math.sin((2 * Math.PI * frequencies[word] * offset) / sampleRate);
   }
   const pcm = Buffer.from(samples.buffer);
   const header = Buffer.alloc(44);
