@@ -65,6 +65,29 @@ def requests(cli, monkeypatch, tmp_path):
     return requests
 
 
+def test_answered_reads_leave_no_command_behind(cli, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    ok = True
+
+    def wake(args, identifier):
+        response = tmp_path / cli.RELATIVE_ROOT / identifier / "response.json"
+        response.write_text(
+            json.dumps({"formatVersion": 1, "requestID": identifier, "ok": ok})
+        )
+
+    monkeypatch.setattr(cli, "wake", wake)
+    assert cli.main(["list", "--offset", "200"]) == 0
+    ok = False
+    assert cli.main(["search", "an idea"]) == 1
+    assert not list((tmp_path / cli.RELATIVE_ROOT).iterdir())
+
+    monkeypatch.setattr(cli, "wake", lambda *args: None)
+    capsys.readouterr()
+    assert cli.main(["--timeout", "0.1", "list"]) == 3
+    pending = json.loads(capsys.readouterr().out)["requestID"]
+    assert (tmp_path / cli.RELATIVE_ROOT / pending / "request.json").exists()
+
+
 def test_history_and_dictionary_requests_keep_the_account(cli, requests):
     terms = ["Mumla", "Södra Sandby"]
     assert cli.main(["dictionary", "--account", "a" * 64, "add", *terms]) == 0
