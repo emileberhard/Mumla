@@ -17,6 +17,7 @@ local router stand-in that refuses requests longer than five minutes, as the
 provider does.
 
 Use the exact Bun version in `.bun-version`; the build refuses another runtime.
+When updating Bun, copy the `bun-linux-x64.zip` digest from that release’s `SHASUMS256.txt` into `.bun-linux-x64.sha256`.
 The build produces one Linux x64 executable with its version and commit embedded.
 The private tag poller builds only admitted annotated releases from main; CI uses
 0.0.0 to check the build. A release uses the app's same plain version tag. The
