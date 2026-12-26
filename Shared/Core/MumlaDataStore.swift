@@ -415,7 +415,12 @@ final class MumlaDataStore {
         voiceProfiles?.retire()
         voiceProfiles = ownerID.map { _ in VoiceProfileStore(accountDirectory: directory) }
         voiceProfileFile = ownerID.map { _ in directory.appendingPathComponent("VoiceProfile.json", isDirectory: false) }
-        container = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
+        let opened = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
+        if ownerID != nil {
+            do { try SharedHistoryProjection.mergeDuplicateRecordingsIfNeeded(in: opened) }
+            catch { onPersistenceError?(error) }
+        }
+        container = opened
         container.mainContext.autosaveEnabled = false
         audioArchive = AudioArchive(
             directory: directory,

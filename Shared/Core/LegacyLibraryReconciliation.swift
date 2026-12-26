@@ -64,10 +64,12 @@ struct LegacyLibraryReconciliation {
         let historyByID = Dictionary(uniqueKeysWithValues: existingHistory.map { ($0.id, $0) })
         var identities = Set(existingHistory.map(HistoryIdentity.init))
         let vocabularyByID = Dictionary(uniqueKeysWithValues: try destination.fetch(FetchDescriptor<VocabularyEntry>()).map { ($0.id, $0) })
-        let audioByID = Dictionary(uniqueKeysWithValues: try destination.fetch(FetchDescriptor<AudioRecording>()).map { recording in
+        var audioByID: [UUID: AudioRecordingInfo] = [:]
+        for recording in try destination.fetch(FetchDescriptor<AudioRecording>()) {
             guard let info = recording.info else { throw AudioArchiveError.invalidRecording }
-            return (info.id, info)
-        })
+            guard audioByID[info.id] == nil else { throw AudioArchiveError.conflictingRecording }
+            audioByID[info.id] = info
+        }
         var report = LegacyLibraryReport()
         var history: [HistoryEntry] = []
         var vocabulary: [VocabularyEntry] = []
