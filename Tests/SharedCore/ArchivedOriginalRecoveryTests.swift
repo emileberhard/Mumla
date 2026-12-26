@@ -8,8 +8,10 @@ struct ArchivedOriginalRecoveryTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ArchivedOriginalRecovery-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
+        let encoded = try await OriginalAudioWriter.encode(contentsOf: SyntheticSpeechFixture.url)
+        defer { try? FileManager.default.removeItem(at: encoded.deletingLastPathComponent()) }
         let id = try await store.saveAudio(
-            .file(OriginalAudioWriter.encode(contentsOf: SyntheticSpeechFixture.url)), providerRawValue: "synthetic", providerDisplayName: "Synthetic",
+            .file(encoded), providerRawValue: "synthetic", providerDisplayName: "Synthetic",
             source: "realtime", durationMilliseconds: nil, fileType: .caf
         )
         #expect(try store.recordingInfo(for: id).fileType == .caf)

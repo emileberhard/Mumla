@@ -268,12 +268,14 @@ const scenarios: Scenario[] = [
   },
   {
     name: "Killed mid-speech",
+    pasted: 0,
     spokenUntilKill: spoken.length / 2,
     run: killedAt("half"),
   },
-  { name: "Killed while sealing", run: killedAt("stopped") },
+  { name: "Killed while sealing", pasted: 0, run: killedAt("stopped") },
   {
     name: "Killed after the stop, before the network took it",
+    pasted: 0,
     async run(bench) {
       const launch = await bench.record();
       launch.start();
@@ -289,6 +291,7 @@ const scenarios: Scenario[] = [
   },
   {
     name: "Killed after finish, before the result",
+    pasted: 0,
     async run(bench) {
       const launch = await bench.record();
       bench.provider.hold();
@@ -303,6 +306,7 @@ const scenarios: Scenario[] = [
   { name: "Killed right after history", run: killedAt("recorded") },
   {
     name: "Offline all along, quit, next launch online",
+    pasted: 0,
     async run(bench) {
       const launch = await bench.record();
       bench.network.cut();
@@ -316,6 +320,7 @@ const scenarios: Scenario[] = [
   },
   {
     name: "Offline all along, quit, back online after the next launch",
+    pasted: 0,
     async run(bench) {
       const launch = await bench.record();
       bench.network.cut();
@@ -332,6 +337,7 @@ const scenarios: Scenario[] = [
   },
   {
     name: "Killed mid-speech, killed again while recovering",
+    pasted: 0,
     spokenUntilKill: spoken.length / 2,
     async run(bench) {
       const launch = await bench.record("half");
@@ -369,7 +375,8 @@ function judge(
   const history = end?.history;
   if (!history) return { passed: false, finding: "the app did not answer" };
   const count = `${history.length || "no"} transcript${history.length === 1 ? "" : "s"}`;
-  if (history.length !== expected.length) return { passed: false, finding: count };
+  if (history.length !== expected.length)
+    return { passed: false, finding: count };
   if (end.recordings !== Math.max(1, expected.length))
     return { passed: false, finding: `${end.recordings ?? 0} recordings` };
   if (
