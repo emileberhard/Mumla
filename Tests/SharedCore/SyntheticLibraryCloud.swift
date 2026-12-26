@@ -46,21 +46,23 @@ actor SyntheticLibraryCloud: LibraryCloud {
 
     func saveProfile(_ profile: DictationProfile) { profileValue = profile }
 
-    func create(_ record: CKRecord) throws {
-        let name = record.recordID.recordName
-        if let existing = zones[account]?.records[name] {
-            guard existing.encryptedValues[DictationLibrarySchema.contentHashKey] as? String
-                    == record.encryptedValues[DictationLibrarySchema.contentHashKey] as? String else {
-                throw DictationLibraryError.contentConflict(name)
-            }
-            return
-        }
+    func create(_ records: [CKRecord]) throws {
         var zone = zones[account] ?? Zone()
-        if let asset = record[DictationLibrarySchema.originalAssetKey] as? CKAsset, let url = asset.fileURL {
-            zone.chunks[name] = try Data(contentsOf: url)
+        for record in records {
+            let name = record.recordID.recordName
+            if let existing = zone.records[name] {
+                guard existing.encryptedValues[DictationLibrarySchema.contentHashKey] as? String
+                        == record.encryptedValues[DictationLibrarySchema.contentHashKey] as? String else {
+                    throw DictationLibraryError.contentConflict(name)
+                }
+                continue
+            }
+            if let asset = record[DictationLibrarySchema.originalAssetKey] as? CKAsset, let url = asset.fileURL {
+                zone.chunks[name] = try Data(contentsOf: url)
+            }
+            zone.records[name] = record
+            zone.log.append(name)
         }
-        zone.records[name] = record
-        zone.log.append(name)
         zones[account] = zone
     }
 

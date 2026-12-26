@@ -50,7 +50,7 @@ private actor UploadedVocabularyCloud: LibraryCloud {
         preferences.dictionary = []
     }
 
-    func create(_ record: CKRecord) {}
+    func create(_ records: [CKRecord]) {}
 
     func missing(_ ids: [CKRecord.ID]) -> Set<CKRecord.ID> { Set(ids) }
 

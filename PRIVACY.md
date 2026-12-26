@@ -1,6 +1,6 @@
 # Privacy
 
-Last updated: 2026-11-11
+Last updated: 2026-12-26
 
 Mumla turns your speech into text on Mac and iPhone. It has no sign-up or
 advertising, does not track you across other apps or websites, and sells no
@@ -134,6 +134,11 @@ requests. It keeps the random ID of the last delivery you canceled so the
 keyboard cannot insert it later. These records stay on the device.
 
 ## History, dictionary and recordings
+
+To diagnose sync delays, each library and archive keeps delivery details
+for up to 500 dictations on the device. These records contain dictation IDs,
+timestamps and error codes. They contain no text or audio and never leave
+the device.
 
 Mumla keeps your transcripts, with their time, provider and the name of the
 device they were made on, your dictionary and your recordings on your device.

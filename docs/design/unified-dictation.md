@@ -236,9 +236,11 @@ pass in that expired work interval; durable originals and receipts let later
 admitted work resume.
 The Mac implementation needs no UIKit assertion.
 
-SpeechKit's pass owns recovery before account verification, newest-first
-publication, chunk-before-capture-before-result ordering, retries and receipts,
-so hosts keep no retry timer and show no retry or refresh control. The library
+SpeechKit owns recovery before account verification, publication, retries and
+receipts. For a fresh original of at most 1 MiB, it waits up to 10 seconds for
+the first result so it can save the audio, capture and text in one iCloud
+write. If sealing or upload takes too long, it sends the selected text ahead
+of the audio. The host needs no retry timer or refresh control. The library
 reads `publicationOutcomes()` and logs only a failed pass or a changed held
 count: trigger, duration, next attempt, pending and held counts, and at most
 three capture failures with only UUID, typed case, domain and numeric code via

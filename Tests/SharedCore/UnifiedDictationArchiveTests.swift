@@ -50,7 +50,7 @@ private actor ArchiveFixtureCloud: LibraryCloud {
     func accountIdentifier() -> String? { "synthetic-account" }
     func profile() -> DictationProfile? { nil }
     func saveProfile(_ profile: DictationProfile) throws { throw DictationLibraryError.profileUnavailable }
-    func create(_ record: CKRecord) throws { throw DictationLibraryError.heldCapture(UUID()) }
+    func create(_ records: [CKRecord]) throws { throw DictationLibraryError.heldCapture(UUID()) }
     func missing(_ ids: [CKRecord.ID]) -> Set<CKRecord.ID> { Set(ids) }
     func records(_ ids: [CKRecord.ID], desiredKeys: [String]) -> [CKRecord.ID: CKRecord] { [:] }
     func changes(since token: Data?, desiredKeys: [String]) -> LibraryCloudPage { LibraryCloudPage(records: [], deletedCount: 0, token: Data(), moreComing: false) }

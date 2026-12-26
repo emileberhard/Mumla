@@ -232,7 +232,7 @@ private nonisolated struct SyntheticICloud: AccessIdentity, LibraryCloud {
     func accountIdentifier() async throws -> String? { try reachable(status == .available ? "synthetic-account" : nil) }
     func profile() async throws -> DictationProfile? { try reachable(DictationProfile(languages: ["en"], dictionary: [])) }
     func saveProfile(_ profile: DictationProfile) async throws { try reachable(()) }
-    func create(_ record: CKRecord) async throws { throw CKError(.networkUnavailable) }
+    func create(_ records: [CKRecord]) async throws { throw CKError(.networkUnavailable) }
     func missing(_ ids: [CKRecord.ID]) async throws -> Set<CKRecord.ID> { try reachable(Set(ids)) }
     func records(_ ids: [CKRecord.ID], desiredKeys: [String]) async throws -> [CKRecord.ID: CKRecord] { try reachable([:]) }
     func changes(since token: Data?, desiredKeys: [String]) async throws -> LibraryCloudPage {
