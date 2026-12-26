@@ -17,6 +17,7 @@ from pathlib import Path
 
 BUNDLE = "emileberhard.WisprClone.ios"
 RELATIVE_ROOT = "Library/Application Support/WisprClone/AgentCommands"
+REPEATABLE_READS = {"status", "list", "search", "audio"}
 
 
 class Failure(Exception):
@@ -317,7 +318,9 @@ def main(argv=None):
             return 3
         if args.operation == "audio" and result["ok"]:
             export_audio(args, result, temporary)
-        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True), flush=True)
+        if args.operation in REPEATABLE_READS and not args.device:
+            shutil.rmtree(Path.home() / RELATIVE_ROOT / identifier)
         return 0 if result["ok"] else 1
 
 
