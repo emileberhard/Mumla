@@ -155,10 +155,26 @@ account-bound SwiftData read models, with audio fetched only on request. See
 
 ## Receiving
 
-`SharedHistoryProjection` is the only writer of shared rows. It takes
-`SharedCaptureUpdate` values built by `SharedDictation` from archive entries,
-unpaired results, this device's unpublished entries or recent App Group
-copies, and upserts them in keyed batches of 200 captures: chunked ID
+`SharedHistoryProjection` is the only writer of shared rows. Adopting a
+recording can immediately put it in the receiver’s unpublished batch.
+Inbox recovery and the receiver check the capture ID and save on the same
+actor without suspending, so either can arrive first.
+
+Before exposing an account store to History, reconciliation or sync,
+`activatePartition` repairs duplicate recording rows in a private context.
+It reads IDs first and decodes metadata only for repeated IDs. Two
+`unified/` rows must agree on capture ID, SHA-256 and byte count. The
+surviving row keeps the duration when available and either row's hidden
+and uploaded flags. Audio, transcripts and cloud records stay untouched.
+
+The repair writes its marker beside the store after saving. On failure,
+the store still opens, reports the error and retries on the next open.
+Both legacy inspection and import use that same account store. If duplicate
+IDs remain, reconciliation reports a conflict before copying anything.
+
+The projection takes `SharedCaptureUpdate` values built by `SharedDictation`
+from archive entries, unpaired results, this device's unpublished entries or
+recent App Group copies, and upserts them in keyed batches of 200 captures: chunked ID
 predicates, every update validated before any change, and a conflicting capture
 isolated from the rest of its batch. Rows it owns carry `HistoryEntry.isShared`;
 that flag, or a link to a `unified/` recording, is the one classification the

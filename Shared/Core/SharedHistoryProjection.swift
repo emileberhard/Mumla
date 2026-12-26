@@ -10,7 +10,6 @@ nonisolated struct SharedProjectionReport: Equatable, Sendable {
 
 actor SharedHistoryProjection {
     static let batchLimit = 200
-    nonisolated let storeURL: URL?
     private let container: ModelContainer
     private lazy var context: ModelContext = {
         let context = ModelContext(container)
@@ -20,12 +19,74 @@ actor SharedHistoryProjection {
 
     init(container: ModelContainer) {
         self.container = container
-        storeURL = container.configurations.first.flatMap { $0.isStoredInMemoryOnly ? nil : $0.url }
     }
 
     func cursor() throws -> DictationCatalogCursor? {
         guard let stored = try storedCursor() else { return nil }
         return try JSONDecoder().decode(DictationCatalogCursor.self, from: stored.cursor)
+    }
+
+    @MainActor
+    static func mergeDuplicateRecordingsIfNeeded(in container: ModelContainer) throws {
+        guard let configuration = container.configurations.first, !configuration.isStoredInMemoryOnly else { return }
+        let marker = configuration.url.appendingPathExtension("recordings-merged")
+        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
+
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        var query = FetchDescriptor<AudioRecording>()
+        query.propertiesToFetch = [\.id]
+        var originals: [UUID: AudioRecording] = [:]
+        for row in try context.fetch(query) {
+            if let original = originals[row.id] {
+                if merge(row, into: original) { context.delete(row) }
+            } else {
+                originals[row.id] = row
+            }
+        }
+        if context.hasChanges { try context.save() }
+        try Data().write(to: marker, options: .atomic)
+    }
+
+    private static func merge(_ row: AudioRecording, into original: AudioRecording) -> Bool {
+        guard let stored = original.info, let incoming = row.info,
+              stored.id == original.id, incoming.id == row.id, incoming.id == stored.id,
+              stored.source.hasPrefix("unified/"), incoming.source.hasPrefix("unified/"),
+              stored.sha256.count == 64, incoming.sha256 == stored.sha256,
+              stored.byteCount > 0, incoming.byteCount == stored.byteCount else { return false }
+        if stored.durationMilliseconds == nil, incoming.durationMilliseconds != nil {
+            original.metadata = row.metadata
+            original.createdAt = row.createdAt
+        }
+        if row.isHidden { original.isHidden = true }
+        if row.uploaded { original.uploaded = true }
+        if original.syncError == nil { original.syncError = row.syncError }
+        return true
+    }
+
+    func insertLocal(_ entry: DictationEntry, original: URL, deviceName: String, source: String, lease: AccountPartitionLease) throws {
+        try Task.checkCancellation()
+        guard lease.isActive else { throw LibraryAgentError.accountChanged }
+        let bytes = try Data(contentsOf: original, options: .mappedIfSafe)
+        let info = AudioRecordingInfo(
+            id: entry.id, createdAt: entry.startedAt, providerRawValue: TranscriptionProviderType.dictation.rawValue,
+            providerDisplayName: TranscriptionProviderType.dictationDisplayName, deviceName: deviceName,
+            source: "unified/" + source, durationMilliseconds: entry.durationMilliseconds,
+            byteCount: bytes.count, sha256: AudioArchive.digest(bytes), fileType: .caf
+        )
+        let recording = try AudioRecording(info: info)
+        do {
+            if let existing = try recordings(withIDs: [entry.id]).first {
+                guard Self.merge(recording, into: existing) else { throw AudioArchiveError.conflictingRecording }
+            } else {
+                context.insert(recording)
+            }
+            guard lease.isActive else { throw LibraryAgentError.accountChanged }
+            if context.hasChanges { try context.save() }
+        } catch {
+            context.rollback()
+            throw error
+        }
     }
 
     func insertLocal(_ result: SharedResult, source: String, unfilteredText: String?, lease: AccountPartitionLease) throws {
