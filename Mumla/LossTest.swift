@@ -38,6 +38,7 @@ enum LossTest {
         var text: String?
         var history: [String]?
         var recordings: Int?
+        var linkedRecordings: Int?
     }
 
     static func runAndExit() -> Never {
@@ -104,12 +105,13 @@ enum LossTest {
                     report(Line(state: (microphone?.progress ?? 0) >= 1 ? "stopped" : "gaveUp"))
                     dictating = false
                 }
-                let (history, recordings) = contents(of: store)
-                if recordings > 0 { report(Line(state: "sealed")) }
-                if history.count > transcripts {
-                    for _ in transcripts..<history.count { report(Line(state: "recorded")) }
+                if let (history, recordings, _) = try? contents(of: store) {
+                    if recordings > 0 { report(Line(state: "sealed")) }
+                    if history.count > transcripts {
+                        for _ in transcripts..<history.count { report(Line(state: "recorded")) }
+                    }
+                    transcripts = history.count
                 }
-                transcripts = history.count
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -131,17 +133,17 @@ enum LossTest {
             }
         }
         watch.cancel()
-        let (history, recordings) = contents(of: store)
-        report(Line(state: "history", history: history, recordings: recordings))
+        guard let (history, recordings, linked) = try? contents(of: store) else { return }
+        report(Line(state: "history", history: history, recordings: recordings, linkedRecordings: linked))
     }
 
-    private static func contents(of store: MumlaDataStore) -> (history: [String], recordings: Int) {
+    private static func contents(of store: MumlaDataStore) throws -> (history: [String], recordings: Int, linked: Int) {
         let context = ModelContext(store.container)
-        let history = (try? context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden }))) ?? []
-        let recordings = (try? context.fetch(FetchDescriptor<AudioRecording>())) ?? []
+        let history = try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden }))
+        let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
         let ids = Set(recordings.map(\.id))
         let answered = Set(history.compactMap(\.audioRecordingID)).intersection(ids)
-        return (history.map(\.text), history.isEmpty ? ids.count : answered.count)
+        return (history.map(\.text), ids.count, answered.count)
     }
 }
 

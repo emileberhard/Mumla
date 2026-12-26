@@ -379,6 +379,8 @@ function judge(
     return { passed: false, finding: count };
   if (end.recordings !== Math.max(1, expected.length))
     return { passed: false, finding: `${end.recordings ?? 0} recordings` };
+  if (end.linkedRecordings !== history.length)
+    return { passed: false, finding: "missing or shared recording link" };
   if (
     pastes.length > Math.min(1, expected.length) ||
     (pasted !== undefined && pasted !== pastes.length)

@@ -142,6 +142,7 @@ export interface Line {
   text?: string;
   history?: string[];
   recordings?: number;
+  linkedRecordings?: number;
 }
 
 class Launch {

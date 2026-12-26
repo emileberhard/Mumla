@@ -38,17 +38,17 @@ struct SharedHistoryProjectionTests {
         #expect(Set(SharedDictation.select([first, second], source: "Mumla").rows.map(\.id)) == [first.id, second.id])
     }
 
-    @Test(arguments: [false, true])
-    func unfilteredTextAppearsOnlyAlongsideItsChildInEitherOrder(childFirst: Bool) async throws {
+    @Test(arguments: [("Mumla", false), ("Mumla", true), ("RemoteCoder", false)])
+    func unfilteredTextAppearsOnlyAlongsideItsChildInEitherOrder(source: String, childFirst: Bool) async throws {
         let fixture = Fixture()
         defer { fixture.remove() }
         let capture = UUID()
         let parent = Self.result(capture, "Everyone talking", role: .unfiltered)
-        try await fixture.projection.apply([Self.update(capture, source: "Mumla", results: [parent], audio: nil)], lease: lease)
+        try await fixture.projection.apply([Self.update(capture, source: source, results: [parent], audio: nil)], lease: lease)
         #expect(try fixture.visibleTexts() == [])
         let child = Self.result(capture, "Only me", role: .selected, parent: parent.id)
         let pair = childFirst ? [child, parent] : [parent, child]
-        try await fixture.projection.apply([Self.update(capture, source: "Mumla", results: pair, audio: nil)], lease: lease)
+        try await fixture.projection.apply([Self.update(capture, source: source, results: pair, audio: nil)], lease: lease)
         let rows = try ModelContext(fixture.store.container).fetch(FetchDescriptor<HistoryEntry>())
         #expect(rows.map(\.id) == [child.id])
         #expect(rows.map(\.text) == ["Only me"])
