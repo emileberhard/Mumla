@@ -16,7 +16,7 @@ struct TranscriptsView: View {
         .navigationSubtitle(coordinator.dataStore.activity.status?.text ?? Text(verbatim: ""))
         .toolbarTitleDisplayMode(.inlineLarge)
         .task(id: RemoteChangePolling(scenePhase: scenePhase, partitionID: coordinator.dataStore.partitionID)) {
-            guard RemoteChangePollingPolicy.shouldPoll(in: scenePhase) else { return }
+            guard scenePhase == .active else { return }
             await coordinator.dataStore.refreshRemoteChangesWhileVisible()
         }
     }

@@ -514,12 +514,6 @@
       ]
     },
     {
-      "path": "ios/MumlaiOS/Sources/RemoteChangePollingPolicy.swift",
-      "target-membership": [
-        "MumlaSharedTests/compile-sources"
-      ]
-    },
-    {
       "path": "ios/MumlaiOS/Sources/Services/DictationInterruptionPolicy.swift",
       "target-membership": [
         "MumlaSharedTests/compile-sources"
