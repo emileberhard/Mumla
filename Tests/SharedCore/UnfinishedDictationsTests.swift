@@ -243,8 +243,9 @@ struct UnfinishedDictationsTests {
         #expect(try !bench.store.hasRecording(live.id))
     }
 
-    @Test func textThatArrivesBeforeTheAccountIsConfirmedWaitsForItsHistory() async throws {
-        let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false)
+    @Test(arguments: [CKAccountStatus.available, .couldNotDetermine])
+    func textThatArrivesBeforeTheAccountIsConfirmedWaitsForItsHistory(status: CKAccountStatus) async throws {
+        let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false, accessStatus: status)
         let live = try await bench.record()
 
         #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .complete)
@@ -322,7 +323,7 @@ struct UnfinishedDictationsTests {
     }
 
     @Test func anOfflineLaunchWithAStaleSessionOffersRecoveryWithoutChoosingAnAccount() async throws {
-        let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false)
+        let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false, accessStatus: .couldNotDetermine)
         let live = try await bench.record()
         #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .complete)
         await bench.clock.untilSleeping(1)
@@ -466,7 +467,8 @@ private final class RecoveryBench {
     private(set) var unfinished: UnfinishedDictations
     var inbox: DictationInbox { store.unfinishedDictations }
 
-    init(archive: DictationEntry.Archive = .local, answers: [UnfinishedDictationsTests.Answer], usedSeconds: Int = 0, accountReachable: Bool = true) async throws {
+    init(archive: DictationEntry.Archive = .local, answers: [UnfinishedDictationsTests.Answer], usedSeconds: Int = 0, accountReachable: Bool = true,
+         accessStatus: CKAccountStatus = .available) async throws {
         self.archive = archive
         let finished = SharedCount()
         self.finished = finished
@@ -485,7 +487,7 @@ private final class RecoveryBench {
         service.alwaysReply("POST /v1/dictations", 201, StubAccessService.grant("synthetic-grant", samples: AccessGrant.maximumAudioSeconds * AccessGrant.sampleRate))
         let identity = FakeAccessIdentity()
         let owner = AccountPartition.name(ownerID: "synthetic-account")
-        identity.change(to: .available, account: owner)
+        identity.change(to: accessStatus, account: owner)
         let session = StoredAccessSession(token: "s0", expiresAt: .now + 20 * 86_400, account: owner, subject: FakeAccessIdentity.subject)
         access = MumlaAccess(client: service.client(identity: identity, store: MemoryAccessSessionStore(session)), sleep: { _ in try await Task.sleep(for: .seconds(600)) })
         await cloud.setReachable(accountReachable)
@@ -499,6 +501,10 @@ private final class RecoveryBench {
         keyboard = DictationInbox(root: root.appending(path: "KeyboardCaptures"))
         unfinished = Self.launch(store: store, access: access, keyboard: keyboard, clock: clock)
         setUsedSeconds(usedSeconds)
+        if accessStatus == .couldNotDetermine {
+            let access = access
+            try #require(await eventually { access.state == .iCloudUnavailable(.couldNotDetermine) })
+        }
         guard archive == .library, accountReachable else { return }
         let store = store
         _ = await eventually { store.partitionOwner != nil }
