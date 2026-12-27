@@ -19,6 +19,7 @@ final class LiveDictation {
     fileprivate(set) var entry: DictationEntry
     fileprivate var isClosed = false
     fileprivate var beat: Task<Void, Never>?
+    fileprivate private(set) var inputDrain: Task<Void, Never>?
     private var sealing: Task<URL, any Error>?
 
     fileprivate init(entry: DictationEntry, original: OriginalAudioWriter, dictation: GrantedDictation, request: DictationRequest) {
@@ -29,9 +30,17 @@ final class LiveDictation {
         self.request = request
     }
 
+    func drainInput(_ task: Task<Void, Never>) {
+        precondition(inputDrain == nil && sealing == nil)
+        inputDrain = task
+    }
+
     fileprivate func seal() -> Task<URL, any Error> {
         if let sealing { return sealing }
-        let sealing = Task { [original] in try await original.finish() }
+        let sealing = Task { [original, inputDrain] in
+            await inputDrain?.value
+            return try await original.finish()
+        }
         self.sealing = sealing
         return sealing
     }
@@ -186,6 +195,7 @@ final class UnfinishedDictations {
     }
 
     func finish(_ dictation: LiveDictation, duration: Duration) async -> DictationOutcome? {
+        await dictation.inputDrain?.value
         guard !dictation.isClosed else { return nil }
         work.begin()
         defer { work.end() }

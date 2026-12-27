@@ -105,7 +105,10 @@ and delivery behavior remain host-owned.
 
 No screen shows archival status, ownership or storage. Original sealing runs
 independently of text delivery. Mumla ends microphone buffering before
-overlapping original sealing and provider finalization. PCM journals remain
+overlapping original sealing and provider finalization. On Mac, both await
+the serial microphone queue after detaching its delegate. Cancel records
+its disposition immediately and sealing still waits for the last buffer.
+PCM journals remain
 recoverable throughout sealing.
 
 ## No dictation is lost
