@@ -516,10 +516,6 @@ def analyze_log(path: Path, reference: str) -> dict[str, Any]:
                 if text.strip():
                     turn_order = event.get("turn_order", len(assemblyai_turns))
                     assemblyai_turns[turn_order] = (event_time, text)
-            elif kind == "AddTranscript":
-                text = (event.get("metadata") or {}).get("transcript", "")
-                if text.strip():
-                    commits.append((event_time, text))
             elif kind == "Results" and event.get("is_final"):
                 alternatives = ((event.get("channel") or {}).get("alternatives")) or [
                     {}
