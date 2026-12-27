@@ -76,18 +76,18 @@ def device_command(device, args):
             )
 
 
-def copy_from_device(device, source, destination):
+def device_copy(device, direction, source, destination):
     device_command(
         device,
         [
             "copy",
-            "from",
+            direction,
             "--domain-type",
             "appDataContainer",
             "--domain-identifier",
             BUNDLE,
             "--source",
-            source,
+            str(source),
             "--destination",
             str(destination),
         ],
@@ -110,8 +110,8 @@ def read_response(args, identifier, temporary):
         response = temporary / "response.json"
         response.unlink(missing_ok=True)
         try:
-            copy_from_device(
-                args.device, f"{RELATIVE_ROOT}/{identifier}/response.json", response
+            device_copy(
+                args.device, "from", f"{RELATIVE_ROOT}/{identifier}/response.json", response
             )
         except Failure as error:
             if error.code != "missingFile":
@@ -161,7 +161,7 @@ def export_audio(args, result, temporary):
         relative = Path(data["containerRelativePath"])
         if relative.is_absolute() or ".." in relative.parts:
             raise Failure("response", "The original path is invalid.")
-        copy_from_device(args.device, str(relative), source)
+        device_copy(args.device, "from", str(relative), source)
     else:
         shutil.copyfile(data["path"], source)
     with source.open("rb") as original:
@@ -286,21 +286,7 @@ def main(argv=None):
                 raise Failure("arguments", "The request exceeds 16 KiB. Send fewer words.")
             os.chmod(source, 0o600)
             if args.device:
-                device_command(
-                    args.device,
-                    [
-                        "copy",
-                        "to",
-                        "--domain-type",
-                        "appDataContainer",
-                        "--domain-identifier",
-                        BUNDLE,
-                        "--source",
-                        str(source),
-                        "--destination",
-                        f"{RELATIVE_ROOT}/{identifier}/request.json",
-                    ],
-                )
+                device_copy(args.device, "to", source, f"{RELATIVE_ROOT}/{identifier}/request.json")
             else:
                 folder = Path.home() / RELATIVE_ROOT / identifier
                 folder.mkdir(parents=True, mode=0o700)
