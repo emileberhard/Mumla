@@ -470,7 +470,7 @@ The iOS lane writes the `testflight` environment's `MUMLA_CLOUDKIT_API_TOKEN`
 into `Local.xcconfig`, signs ad hoc with `Apple/Config/entitlements-ios.json`,
 cloud-signs one export, checks it (`scripts/sign-bundles check`,
 `scripts/check-access-configuration`) and uploads that file. Every publishing
-step waits up to 30 minutes for the access service to report the tag's version
+step waits up to 45 minutes for the access service to report the tag's version
 and commit, and the upload also for the notarized DMG, so a Mac failure ships
 no channel.
 

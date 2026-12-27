@@ -103,7 +103,7 @@ jobs:
     environment: testflight
     outputs:
       build: ${{ steps.build.outputs.number }}
-    timeout-minutes: 130
+    timeout-minutes: 145
     permissions:
       actions: read
       contents: read
@@ -218,7 +218,7 @@ jobs:
 
       - name: Wait for the ready access-service release
         if: steps.build.outputs.uploaded != 'true'
-        timeout-minutes: 32
+        timeout-minutes: 47
         env:
           SOURCE_COMMIT: ${{ github.sha }}
         run: python3 .github/scripts/wait-for-access-service.py
@@ -350,7 +350,7 @@ jobs:
     needs: testflight-ios
     runs-on: ubuntu-24.04
     environment: testflight
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       VERSION: ${{ github.ref_name }}
       IOS_BUILD: ${{ needs.testflight-ios.outputs.build }}
@@ -361,7 +361,7 @@ jobs:
           persist-credentials: false
 
       - name: Wait for the ready access-service release
-        timeout-minutes: 32
+        timeout-minutes: 47
         env:
           SOURCE_COMMIT: ${{ github.sha }}
         run: python3 .github/scripts/wait-for-access-service.py
@@ -407,7 +407,7 @@ jobs:
     needs: [testflight-ios, screenshots]
     runs-on: ubuntu-24.04
     environment: testflight
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       VERSION: ${{ github.ref_name }}
       BUILD_NUMBER: ${{ needs.testflight-ios.outputs.build }}
@@ -422,7 +422,7 @@ jobs:
           path: .local/screenshots
 
       - name: Wait for the ready access-service release
-        timeout-minutes: 32
+        timeout-minutes: 47
         env:
           SOURCE_COMMIT: ${{ github.sha }}
         run: python3 .github/scripts/wait-for-access-service.py
@@ -461,7 +461,7 @@ jobs:
           persist-credentials: false
 
       - name: Wait for the ready access-service release
-        timeout-minutes: 32
+        timeout-minutes: 47
         env:
           SOURCE_COMMIT: ${{ github.sha }}
         run: python3 .github/scripts/wait-for-access-service.py

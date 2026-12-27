@@ -610,7 +610,7 @@ An enrollment may be interrupted during an idle replacement, because it has no
 durable work until its final admission recheck; closing admission cancels its
 body/proof exchange and the client retries. The idle fence atomically revokes
 unused grants, which incur no charge. Database rows alone are not proof of live
-work. Wait with admission open for at most 15 minutes, then abort with admission
+work. Wait with admission open for at most 35 minutes, then abort with admission
 open if no idle window occurs. Once idle, atomically fence admission and confirm
 idle again. If work won that race, reopen immediately and keep waiting within
 the same bound. Replace only after confirmed idle; readiness must complete
