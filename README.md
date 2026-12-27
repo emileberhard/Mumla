@@ -61,8 +61,9 @@ just loss-test      # cut the network and kill the app during dictations
 the Mac app's own recording, streaming, archive and retry code, against the
 code in `services/access/` on localhost with a stand-in provider and iCloud.
 Each scenario cuts or stalls the connection, breaks the service or kills the
-app, with and without the shared library, and passes only when History ends up
-with the whole transcript exactly once and it was pasted at most once. It uses no microphone, account or
+app, with and without the shared library. After Stop, History must contain
+the transcript exactly once and it may be pasted at most once. A kill during
+recording must leave one original for explicit transcription. It uses no microphone, account or
 provider, and pastes nothing. `just loss-test "mid-speech"` runs the scenarios
 with that name; `.local/loss-test/report.json` holds each one's timeline.
 

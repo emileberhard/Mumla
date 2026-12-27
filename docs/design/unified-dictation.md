@@ -122,14 +122,18 @@ with the library on or off. The order is what makes it safe:
 
 1. Save the ID, owner and launch in `DictationInbox` before input.
 2. Journal audio with a detached `DictationCaptureWriter`.
-3. Count the send when the live stream ends and persist the answer before
+3. Count the send synchronously at Stop, before draining input. Persist the answer before
    pasting. A failed stream reserves its retry before resending a complete
    original, reusing an unopened grant.
 4. Save the recording and any text to persistent history. Read failures
    and a memory-only store leave the entry pending.
 
-Recovery waits for a matching owner, an expired capture lease and available
-minutes. Launch, a
+Recovery waits for a matching owner and an expired capture lease. A raw
+recording interrupted before Stop stays in Transcripts at its original date
+until the user chooses Transcribe Again. Persist this disposition before
+sealing, so another interruption cannot turn it into a send. A recorded
+Stop reservation or recoverable outcome keeps its bounded retry policy.
+Only sending requires available minutes. Launch, a
 confirmed account, new minutes, a regained network, wake and activation start a
 pass at once; otherwise `TranscriptionRetries` follows `DictationRetrySchedule`
 and then every ten minutes, and on iOS the background refresh task runs one pass.

@@ -235,7 +235,9 @@ container `iCloud.emileberhard.WisprClone`.
 - `mumla` requests run through the app's account lease; bounded private request
   files authorize them, not the wake URL ([contract](docs/design/library-agent-tools.md)).
 - Keep sync and recovery automatic except for the sync toggle, Transcribe
-  Again, unowned recordings and post-deletion restoration.
+  Again, unowned recordings and post-deletion restoration. An abandoned
+  recording without a Stop reservation or an outcome stays audio-only
+  until Transcribe Again. Preserve existing answers and bounded retries.
 - Signed `--dictation-library` commands run before app initialization
   ([design](docs/design/unified-dictation.md)).
 - Intentional CloudKit deletion pauses sync until the user restores.

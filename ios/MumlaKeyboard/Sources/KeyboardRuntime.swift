@@ -207,6 +207,7 @@ final class KeyboardRuntime {
 
     private func finish(_ attempt: Attempt, reason: StaticString) {
         let duration = attempt.started.duration(to: .now)
+        try? attempt.record.reserveSend(after: 0)
         leaveRecording(attempt)
         CrashReporting.breadcrumb("Keyboard capture stopping", category: "keyboard_capture",
                                   metadata: ["attempt": attempt.id.uuidString, "reason": String(describing: reason)])
@@ -256,7 +257,6 @@ final class KeyboardRuntime {
         hold.release()
         if let tail = attempt.converter.flush()?.pcm16MonoData { attempt.dictation.append(tail) }
         let original = Task { _ = try await attempt.writer.finish() }
-        try? attempt.record.reserveSend(after: 0)
         let outcome = await attempt.dictation.finish { sent in
             try await original.value
             try attempt.record.reserveSend(after: sent)

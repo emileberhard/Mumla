@@ -606,6 +606,7 @@ final class FlowCoordinator {
         AppDiagnostics.info("Stopping realtime recording", category: "realtime",
                             metadata: ["recording_id": dictation.id.uuidString, "duration_ms": String(Int(duration / .milliseconds(1)))])
         recordingStartTime = nil
+        let finalize = unfinished.stop(dictation, duration: duration)
         finishing = dictation
         state = .processing
         let patience = Task { [weak self] in
@@ -614,8 +615,8 @@ final class FlowCoordinator {
             finishing = nil
             showSaved()
         }
-        Task(name: "RealtimeStop") { [weak self, unfinished] in
-            let outcome = await unfinished.finish(dictation, duration: duration)
+        Task(name: "RealtimeStop") { [weak self] in
+            let outcome = await finalize()
             patience.cancel()
             guard let self, let outcome else { return }
             access.refreshInBackground()

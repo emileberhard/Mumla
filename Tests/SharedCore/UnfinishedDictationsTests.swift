@@ -12,6 +12,7 @@ struct UnfinishedDictationsTests {
     nonisolated enum Leftover: CaseIterable, Sendable {
         case killedWhileRecording
         case killedWhileRecordingBeforeReboot
+        case stoppedBeforeSealing
         case killedAfterSealing
         case neverSent
         case sentWithoutAnswer
@@ -32,7 +33,7 @@ struct UnfinishedDictationsTests {
         let bench = try await RecoveryBench(archive: archive, answers: answers)
         let live = try await bench.record()
 
-        let outcome = try #require(await bench.unfinished.finish(live, duration: .seconds(2)))
+        let outcome = try #require(await bench.finish(live, duration: .seconds(2)))
 
         #expect(outcome.text == "Synthetic text. ")
         #expect(live.entry.result?.text == "Synthetic text. ")
@@ -43,11 +44,32 @@ struct UnfinishedDictationsTests {
         #expect(bench.finishes == (answers.first == .hangUp ? 1 : answers.count))
     }
 
+    @Test func twoMinutesOfStreamingFinishOnceWithTheEntireRecording() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let live = try await bench.begin()
+        let audio = try SyntheticCapture.audio(frames: 96_000)
+        let block = Data(count: 64_000)
+        for group in 1...4 {
+            for _ in 0..<15 {
+                live.original.write(audio)
+                live.dictation.append(block)
+            }
+            try #require(await eventually { bench.audioBytes.value == group * 15 * block.count })
+        }
+        let outcome = await bench.finish(live, duration: .seconds(120))
+        #expect(outcome?.text == "Synthetic text. ")
+        #expect(await bench.settled())
+        #expect(bench.finishes == 1)
+        #expect(bench.grantRequests.count == 1)
+        let url = try await bench.store.audioFile(for: live.id)
+        #expect(try OriginalAudioReader(url: url).sampleCount == 120 * AccessGrant.sampleRate)
+    }
+
     @Test func aStreamThatNeverOpenedLeavesItsGrantToTheResend() async throws {
         let bench = try await RecoveryBench(answers: [.hangUp, .text])
         let live = try await bench.record()
 
-        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .complete)
+        #expect(await bench.finish(live, duration: .seconds(2))?.disposition == .complete)
 
         #expect(bench.grantRequests == [AccessGrant.maximumAudioSeconds])
     }
@@ -57,7 +79,7 @@ struct UnfinishedDictationsTests {
         let bench = try await RecoveryBench(archive: archive, answers: [.drop])
         let live = try await bench.record()
 
-        let outcome = try #require(await bench.unfinished.finish(live, duration: .seconds(2)))
+        let outcome = try #require(await bench.finish(live, duration: .seconds(2)))
         #expect(outcome.disposition == .uncertainDispatch)
         #expect(outcome.uncertainDispatches == 2)
         await bench.clock.untilSleeping(1)
@@ -81,7 +103,7 @@ struct UnfinishedDictationsTests {
         let bench = try await RecoveryBench(answers: Array(repeating: .refusal, count: refusals) + [.text])
         let live = try await bench.record()
 
-        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .neverDispatched)
+        #expect(await bench.finish(live, duration: .seconds(2))?.disposition == .neverDispatched)
         for pause in 1...2 {
             await bench.clock.untilSleeping(pause)
             #expect(bench.inbox.entry(live.id)?.uncertainDispatches == 0)
@@ -100,7 +122,7 @@ struct UnfinishedDictationsTests {
         let bench = try await RecoveryBench(answers: [.text])
         let live = try await bench.record(grants: SyntheticGrants([.failure(CancellationError()), .failure(CancellationError())]))
 
-        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .neverDispatched)
+        #expect(await bench.finish(live, duration: .seconds(2))?.disposition == .neverDispatched)
         await bench.clock.untilSleeping(1)
         #expect(bench.inbox.entry(live.id)?.disposition == .neverDispatched)
         bench.clock.advance()
@@ -168,7 +190,7 @@ struct UnfinishedDictationsTests {
 
         bench.unfinished.cancel(live)
 
-        #expect(await bench.unfinished.finish(live, duration: .seconds(2)) == nil)
+        #expect(await bench.finish(live, duration: .seconds(2)) == nil)
         #expect(await bench.settled())
         #expect(try bench.store.hasRecording(live.id))
         #expect(bench.history.isEmpty)
@@ -181,13 +203,13 @@ struct UnfinishedDictationsTests {
         let live = try await bench.begin()
         let buffer = try SyntheticCapture.audio(frames: 96_000)
         live.drainInput(Task {
-            #expect(bench.inbox.entry(live.id)?.sends == 0)
+            #expect(bench.inbox.entry(live.id)?.sends == 1)
             bench.unfinished.cancel(live)
             await Task.yield()
             live.original.write(buffer)
         })
 
-        #expect(await bench.unfinished.finish(live, duration: .seconds(2)) == nil)
+        #expect(await bench.finish(live, duration: .seconds(2)) == nil)
         #expect(await bench.settled())
         #expect(try bench.store.hasRecording(live.id))
         #expect(bench.finishes == 0)
@@ -197,7 +219,9 @@ struct UnfinishedDictationsTests {
         let bench = try await RecoveryBench(answers: [.silence])
         let live = try await bench.record()
         #expect(bench.inbox.entry(live.id)?.sends == 0)
-        let finishing = Task { await bench.unfinished.finish(live, duration: .seconds(2)) }
+        let finalize = bench.unfinished.stop(live, duration: .seconds(2))
+        #expect(bench.inbox.entry(live.id)?.sends == 1)
+        let finishing = Task { await finalize() }
         #expect(await eventually { bench.finishes == 1 })
         #expect(bench.inbox.entry(live.id)?.sends == 1)
 
@@ -209,7 +233,7 @@ struct UnfinishedDictationsTests {
     func cancelingDuringTheResendStopsItAndDeliversNothing(first: Answer) async throws {
         let bench = try await RecoveryBench(answers: [first, .silence])
         let live = try await bench.record()
-        let finishing = Task { await bench.unfinished.finish(live, duration: .seconds(2)) }
+        let finishing = Task { await bench.finish(live, duration: .seconds(2)) }
         #expect(await eventually { bench.finishes == 2 })
         #expect(bench.inbox.entry(live.id)?.uncertainDispatches == (first == .drop ? 2 : 1))
 
@@ -226,7 +250,7 @@ struct UnfinishedDictationsTests {
         let bench = try await RecoveryBench(answers: [.drop])
         let live = try await bench.record()
 
-        _ = await bench.unfinished.finish(live, duration: .milliseconds(200))
+        _ = await bench.finish(live, duration: .milliseconds(200))
 
         #expect(await bench.settled())
         #expect(try !bench.store.needsTranscript(live.id))
@@ -248,7 +272,7 @@ struct UnfinishedDictationsTests {
         let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false, accessStatus: status)
         let live = try await bench.record()
 
-        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .complete)
+        #expect(await bench.finish(live, duration: .seconds(2))?.disposition == .complete)
         await bench.clock.untilSleeping(1)
         #expect(bench.history.isEmpty)
         #expect(bench.inbox.entry(live.id)?.result?.text == "Synthetic text. ")
@@ -296,18 +320,37 @@ struct UnfinishedDictationsTests {
     }
 
     @Test(arguments: Leftover.allCases, [DictationEntry.Archive.library, .local])
-    func aDictationLeftByAnotherLaunchIsTranscribed(_ leftover: Leftover, _ archive: DictationEntry.Archive) async throws {
+    func restartRecoversEachOriginalAndOnlyResumesRequestedTranscriptions(_ leftover: Leftover, _ archive: DictationEntry.Archive) async throws {
         let bench = try await RecoveryBench(archive: archive, answers: [.text])
         let keyboard = try await bench.leave(leftover, in: bench.keyboard)
         let app = try await bench.leave(leftover, in: bench.inbox)
+        let entry = try #require(bench.keyboard.entry(keyboard))
+        let interrupted = leftover == .killedWhileRecording || leftover == .killedWhileRecordingBeforeReboot
 
-        bench.unfinished.start()
-
-        #expect(await bench.settled())
-        #expect(try bench.store.hasRecording(keyboard))
-        #expect(try bench.store.hasRecording(app))
-        #expect(bench.history == Array(repeating: leftover == .answered ? "Synthetic answer" : "Synthetic text. ", count: 2))
-        #expect(bench.finishes == (leftover == .answered ? 0 : 2))
+        for _ in 0..<2 {
+            bench.unfinished.start()
+            await bench.unfinished.retries.retryAndWait()
+            #expect(bench.inbox.entries().isEmpty && bench.keyboard.entries().isEmpty)
+            let rows = try ModelContext(bench.store.container).fetch(FetchDescriptor<AudioRecording>())
+            #expect(rows.count == 2)
+            #expect(Set(rows.map(\.id)) == [keyboard, app])
+            #expect(rows.first { $0.id == keyboard }?.createdAt == entry.startedAt)
+            #expect(bench.finishes == (interrupted || leftover == .answered ? 0 : 2))
+            if interrupted {
+                #expect(try bench.store.needsTranscript(keyboard))
+                #expect(try bench.store.needsTranscript(app))
+                #expect(bench.history.isEmpty)
+                #expect(bench.grantRequests.isEmpty)
+            } else {
+                #expect(bench.history == Array(repeating: leftover == .answered ? "Synthetic answer" : "Synthetic text. ", count: 2))
+            }
+            bench.relaunch()
+        }
+        if interrupted {
+            try await bench.unfinished.transcribeAgain(keyboard)
+            #expect(bench.history == ["Synthetic text. "])
+            #expect(bench.finishes == 1)
+        }
     }
 
     @Test func aDictationStillBeingRecordedElsewhereIsLeftAlone() async throws {
@@ -325,7 +368,7 @@ struct UnfinishedDictationsTests {
     @Test func anOfflineLaunchWithAStaleSessionOffersRecoveryWithoutChoosingAnAccount() async throws {
         let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false, accessStatus: .couldNotDetermine)
         let live = try await bench.record()
-        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .complete)
+        #expect(await bench.finish(live, duration: .seconds(2))?.disposition == .complete)
         await bench.clock.untilSleeping(1)
         bench.relaunch()
         await bench.cloud.setAccount("another-account")
@@ -421,7 +464,7 @@ struct UnfinishedDictationsTests {
 
         bench.unfinished.abandon(live)
 
-        #expect(await bench.unfinished.finish(live, duration: .seconds(2)) == nil)
+        #expect(await bench.finish(live, duration: .seconds(2)) == nil)
         #expect(await eventually { (try? bench.store.hasRecording(live.id)) == true })
         #expect(bench.inbox.entry(live.id)?.disposition == nil)
     }
@@ -459,6 +502,7 @@ private final class RecoveryBench {
     private let service: StubAccessService
     private let streams: SyntheticStreamServer
     private let finished: SharedCount
+    let audioBytes: SharedCount
     let cloud = SyntheticLibraryCloud(account: "synthetic-account", profile: SyntheticCapture.profile())
     let store: MumlaDataStore
     let access: MumlaAccess
@@ -472,7 +516,10 @@ private final class RecoveryBench {
         self.archive = archive
         let finished = SharedCount()
         self.finished = finished
+        let audioBytes = SharedCount()
+        self.audioBytes = audioBytes
         streams = try await SyntheticStreamServer(accepts: { $0 >= answers.count || answers[$0] != .hangUp }) { connection, message in
+            if message.type == "audio" { audioBytes.increment(by: message.audioBytes) }
             guard message.type == "finish" else { return [] }
             finished.increment()
             return switch answers[min(connection, answers.count - 1)] {
@@ -565,6 +612,11 @@ private final class RecoveryBench {
         }
     }
 
+    func finish(_ live: LiveDictation, duration: Duration) async -> DictationOutcome? {
+        let finalize = unfinished.stop(live, duration: duration)
+        return await finalize()
+    }
+
     func record(grants: (any DictationGrants)? = nil) async throws -> LiveDictation {
         let live = try await begin(grants: grants)
         live.original.write(try SyntheticCapture.audio(frames: 96_000))
@@ -584,7 +636,11 @@ private final class RecoveryBench {
         )
         switch leftover {
         case .killedWhileRecording, .killedWhileRecordingBeforeReboot: break
-        case .killedAfterSealing: _ = try await writer.finish()
+        case .stoppedBeforeSealing:
+            try entry.reserveSend(after: 0, in: inbox)
+        case .killedAfterSealing:
+            try entry.reserveSend(after: 0, in: inbox)
+            _ = try await writer.finish()
         case .neverSent, .sentWithoutAnswer, .answered:
             _ = try await writer.finish()
             entry.state = .ready
@@ -599,5 +655,5 @@ private final class RecoveryBench {
 nonisolated private final class SharedCount: Sendable {
     private let count = Mutex(0)
     var value: Int { count.withLock { $0 } }
-    func increment() { count.withLock { $0 += 1 } }
+    func increment(by value: Int = 1) { count.withLock { $0 += value } }
 }

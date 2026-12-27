@@ -944,6 +944,7 @@ final class DictationCoordinator {
             return
         }
         recordingDictation = nil
+        let finalize = unfinished.stop(dictation, duration: duration)
         finishingDictation = dictation
         phase = .processing
         let captureTailStartedAt = ContinuousClock.now
@@ -966,7 +967,7 @@ final class DictationCoordinator {
             phase = .idle
         }
         Task(name: "iOSRealtimeStop") {
-            let outcome = await unfinished.finish(dictation, duration: duration)
+            let outcome = await finalize()
             patience.cancel()
             access.refreshInBackground()
             guard let outcome, finishingDictation === dictation else { return }

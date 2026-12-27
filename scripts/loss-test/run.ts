@@ -9,7 +9,6 @@ const second = spoken.toReversed();
 
 interface Scenario {
   name: string;
-  spokenUntilKill?: number;
   expected?: string[][];
   pasted?: number;
   run(bench: Bench): Promise<Line | undefined>;
@@ -37,8 +36,19 @@ function killedAt(state: State): Scenario["run"] {
     launch.start();
     await launch.until([state], 20);
     await launch.died();
+    if (state === "half") return recoverRecording(bench);
     return outcome(bench.recover(), recoverySeconds);
   };
+}
+
+async function recoverRecording(bench: Bench) {
+  const requests = bench.provider.requests;
+  const launch = bench.recover();
+  await launch.until(["sealed"], recoverySeconds);
+  const end = await launch.quit();
+  if (bench.provider.requests !== requests)
+    throw new Error("Unrequested transcription during recovery");
+  return end;
 }
 
 const scenarios: Scenario[] = [
@@ -269,7 +279,7 @@ const scenarios: Scenario[] = [
   {
     name: "Killed mid-speech",
     pasted: 0,
-    spokenUntilKill: spoken.length / 2,
+    expected: [],
     run: killedAt("half"),
   },
   { name: "Killed while sealing", pasted: 0, run: killedAt("stopped") },
@@ -338,18 +348,16 @@ const scenarios: Scenario[] = [
   {
     name: "Killed mid-speech, killed again while recovering",
     pasted: 0,
-    spokenUntilKill: spoken.length / 2,
+    expected: [],
     async run(bench) {
       const launch = await bench.record("half");
       launch.start();
       await launch.until(["half"], 20);
       await launch.died();
-      bench.provider.hold();
       const second = bench.recover();
-      await bench.provider.heardEverything();
+      await second.until(["ready"], recoverySeconds);
       await second.kill();
-      bench.provider.release();
-      return outcome(bench.recover(), recoverySeconds);
+      return recoverRecording(bench);
     },
   },
 ];
@@ -370,7 +378,7 @@ interface Result {
 function judge(
   end: Line | undefined,
   pastes: (string | undefined)[],
-  { spokenUntilKill, expected = [spoken], pasted }: Scenario,
+  { expected = [spoken], pasted }: Scenario,
 ) {
   const history = end?.history;
   if (!history) return { passed: false, finding: "the app did not answer" };
@@ -392,7 +400,7 @@ function judge(
     const index = remaining.findIndex((text) => {
       const heard = text.match(/[a-z]+/gi) ?? [];
       return (
-        heard.length >= (spokenUntilKill ? spokenUntilKill - 1 : phrase.length) &&
+        heard.length === phrase.length &&
         heard.every((word, i) => word === phrase[i])
       );
     });

@@ -201,17 +201,22 @@ final class UnfinishedDictations {
         return dictation
     }
 
-    func finish(_ dictation: LiveDictation, duration: Duration) async -> DictationOutcome? {
+    func stop(_ dictation: LiveDictation, duration: Duration) -> @MainActor () async -> DictationOutcome? {
+        guard !dictation.isClosed else { return { nil } }
+        dictation.entry.durationMilliseconds = Int(duration / .milliseconds(1))
+        do { try dictation.entry.reserveSend(after: 0, in: app.inbox) } catch {
+            report("Live send could not be counted", error: error, entry: dictation.entry)
+        }
+        return { await self.finish(dictation, duration: duration) }
+    }
+
+    private func finish(_ dictation: LiveDictation, duration: Duration) async -> DictationOutcome? {
         await dictation.inputDrain?.value
         guard !dictation.isClosed else { return nil }
         work.begin()
         defer { work.end() }
-        dictation.entry.durationMilliseconds = Int(duration / .milliseconds(1))
         let isShort = duration < Self.shortestDictation
         let sealing = dictation.seal()
-        do { try dictation.entry.reserveSend(after: 0, in: app.inbox) } catch {
-            report("Live send could not be counted", error: error, entry: dictation.entry)
-        }
         let outcome = await dictation.dictation.finish { sent in
             guard !isShort else { throw DictationLibraryError.noAudio }
             let url = try await sealing.value
@@ -355,6 +360,14 @@ final class UnfinishedDictations {
             guard DictationInbox.isAdoptable(entry, launch: launch, after: source.abandonedAfter) else {
                 stillWaiting = true
                 continue
+            }
+            if entry.disposition == nil, entry.result == nil, entry.lastSentAt == nil, (entry.uncertainDispatches ?? 0) == 0 {
+                entry.disposition = .incomplete
+                do { try source.inbox.save(entry) } catch {
+                    report("Recovered recording could not be marked for manual transcription", error: error, entry: entry)
+                    stillWaiting = true
+                    continue
+                }
             }
             switch await settle(entry, in: source) {
             case .done: continue

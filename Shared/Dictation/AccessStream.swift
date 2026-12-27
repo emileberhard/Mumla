@@ -139,13 +139,15 @@ nonisolated final class AccessStream: Sendable {
     }
 
     private func deliver(_ message: URLSessionWebSocketTask.Message) async throws {
-        do {
-            try await withTaskCancellationHandler { try await socket.send(message) } onCancel: { cancel() }
-        } catch {
-            try Task.checkCancellation()
-            if case .failure(let reported) = await reply.result { throw reported }
-            throw Self.failure(error, on: socket)
-        }
+        try await withTaskCancellationHandler {
+            do {
+                try await socket.send(message)
+            } catch {
+                try Task.checkCancellation()
+                if case .failure(let reported) = await reply.result { throw reported }
+                throw Self.failure(error, on: socket)
+            }
+        } onCancel: { cancel() }
     }
 
     private static func awaitReply(on socket: URLSessionWebSocketTask) async throws -> AccessStreamReply {
