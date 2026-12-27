@@ -467,7 +467,7 @@ final class FlowCoordinator {
             endDictation { $0.cancel($1) }
             return
         }
-        capture.microphone.stop()
+        capture.dictation.drainInput(capture.microphone.stop())
         self.capture = nil
         finish(capture.dictation)
     }
@@ -495,7 +495,7 @@ final class FlowCoordinator {
         captureStart?.cancel()
         captureStart = nil
         if let capture {
-            capture.microphone.stop()
+            capture.dictation.drainInput(capture.microphone.stop())
             AudioAnalyzer.resetLevel()
             end(unfinished, capture.dictation)
             access.refreshInBackground()

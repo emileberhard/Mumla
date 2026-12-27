@@ -186,7 +186,10 @@ private final class FileMicrophone: DictationMicrophone {
         }
     }
 
-    func stop() { feed?.cancel() }
+    func stop() -> Task<Void, Never> {
+        feed?.cancel()
+        return feed ?? Task {}
+    }
 }
 
 private nonisolated struct FileAccessSessionStore: AccessSessionStore {

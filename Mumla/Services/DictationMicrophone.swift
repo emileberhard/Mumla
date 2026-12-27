@@ -6,7 +6,7 @@ import OSLog
 protocol DictationMicrophone: AnyObject {
     var metadata: [String: String] { get }
     func start(timeoutMilliseconds: Int) async throws
-    func stop()
+    func stop() -> Task<Void, Never>
 }
 
 typealias MakeDictationMicrophone = @MainActor (CapturedAudio) throws -> any DictationMicrophone
@@ -141,7 +141,7 @@ enum MicrophoneCaptureStartup {
             do {
                 try await microphone.start(timeoutMilliseconds: firstBufferTimeoutMilliseconds)
                 guard !Task.isCancelled else {
-                    microphone.stop()
+                    await microphone.stop().value
                     throw CancellationError()
                 }
                 AppDiagnostics.info("Realtime microphone capture started", category: "audio",
@@ -280,18 +280,24 @@ final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAu
                 throw MicrophoneCaptureStartupError.noInputBuffers(timeoutMilliseconds: timeoutMilliseconds, attempt: 0)
             }
         } catch {
-            stop()
+            await stop().value
             throw error
         }
     }
 
-    func stop() {
-        deliversPCM.withLock { $0 = false }
+    func stop() -> Task<Void, Never> {
         captureOutput.setSampleBufferDelegate(nil, queue: nil)
-        captureQueue.sync {}
         sessionQueue.async { [captureSession] in
             if captureSession.isRunning {
                 captureSession.stopRunning()
+            }
+        }
+        return Task {
+            await withCheckedContinuation { continuation in
+                captureQueue.async { [deliversPCM] in
+                    deliversPCM.withLock { $0 = false }
+                    continuation.resume()
+                }
             }
         }
     }

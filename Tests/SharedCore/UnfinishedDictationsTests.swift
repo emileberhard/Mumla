@@ -176,6 +176,23 @@ struct UnfinishedDictationsTests {
         #expect(bench.grantRequests.count == 1)
     }
 
+    @Test func cancelDuringInputDrainKeepsTheLastBufferWithoutSending() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let live = try await bench.begin()
+        let buffer = try SyntheticCapture.audio(frames: 96_000)
+        live.drainInput(Task {
+            #expect(bench.inbox.entry(live.id)?.sends == 0)
+            bench.unfinished.cancel(live)
+            await Task.yield()
+            live.original.write(buffer)
+        })
+
+        #expect(await bench.unfinished.finish(live, duration: .seconds(2)) == nil)
+        #expect(await bench.settled())
+        #expect(try bench.store.hasRecording(live.id))
+        #expect(bench.finishes == 0)
+    }
+
     @Test func aLiveDictationCountsItsSendOnceItEnds() async throws {
         let bench = try await RecoveryBench(answers: [.silence])
         let live = try await bench.record()
