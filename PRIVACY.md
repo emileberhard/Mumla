@@ -137,8 +137,9 @@ keyboard cannot insert it later. These records stay on the device.
 
 To diagnose sync delays, each library and archive keeps delivery details
 for up to 500 dictations on the device. These records contain dictation IDs,
-timestamps and error codes. They contain no text or audio and never leave
-the device.
+timestamps and error codes. They contain no text or audio. Mumla does not
+upload them. You can read delivery details for the current account with
+the local command-line tool, including from a trusted connected device.
 
 Mumla keeps your transcripts, with their time, provider and the name of the
 device they were made on, your dictionary and your recordings on your device.

@@ -195,7 +195,8 @@ def main(argv=None):
     )
     parser.add_argument("--timeout", type=float, default=120)
     operations = parser.add_subparsers(dest="operation", required=True)
-    operations.add_parser("status")
+    status = operations.add_parser("status")
+    status.add_argument("--deliveries", action="store_true", help="Show local send and receive times for the verified account")
     operations.add_parser(
         "export", help="Seal a complete account export on the archival Mac"
     )
@@ -269,7 +270,7 @@ def main(argv=None):
             request = {
                 "formatVersion": 1,
                 "createdAt": time.time(),
-                "operation": operation,
+                "operation": "deliveries" if getattr(args, "deliveries", False) else operation,
             }
             for flag in ("limit", "offset", "text", "id", "terms", "accountHash"):
                 if hasattr(args, flag):

@@ -284,6 +284,10 @@ actor SharedHistoryProjection {
         }
     }
 
+    func visibleRecordingIDs(in ids: Set<UUID>) throws -> Set<UUID> {
+        Set(try recordings(withIDs: ids).filter { !$0.isHidden && $0.isUnified }.map(\.id))
+    }
+
     private func recordings(withIDs ids: Set<UUID>) throws -> [AudioRecording] {
         try Self.chunks(ids).flatMap { chunk in
             try context.fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { chunk.contains($0.id) }))

@@ -97,6 +97,11 @@ def test_answered_reads_leave_no_command_behind(cli, monkeypatch, tmp_path, caps
     assert (tmp_path / cli.RELATIVE_ROOT / pending / "request.json").exists()
 
 
+def test_delivery_status_requests_only_local_diagnostics(cli, requests):
+    assert cli.main(["status", "--deliveries"]) == 0
+    assert requests[0]["operation"] == "deliveries"
+
+
 def test_history_and_dictionary_requests_keep_the_account(cli, requests):
     terms = ["Mumla", "Södra Sandby"]
     assert cli.main(["dictionary", "--account", "a" * 64, "add", *terms]) == 0
