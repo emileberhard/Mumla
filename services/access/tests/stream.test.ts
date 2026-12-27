@@ -157,15 +157,18 @@ async function dictate(
   open: Awaited<ReturnType<typeof setup>>["open"],
   token: string,
   start: Record<string, unknown> = {},
-  samples = 16_000,
+  audio: number | Buffer<ArrayBuffer>[] = 16_000,
 ) {
   const { socket, opened, closed } = open(token);
   await opened;
   socket.send(
     JSON.stringify({ type: "start", languages: [], vocabulary: [], ...start }),
   );
-  socket.send(pcm(samples));
+  for (const frame of typeof audio === "number" ? [pcm(audio)] : audio)
+    socket.send(frame);
   socket.send(JSON.stringify({ type: "finish" }));
+  if (start.speakers === "onRequest")
+    socket.send(JSON.stringify({ type: "voices" }));
   return closed;
 }
 
@@ -500,22 +503,12 @@ test.each([undefined, "verbatim"])(
           : { combinedPhrases: [{ text: "Mine. Theirs." }] },
       );
     });
-    const { socket, opened, closed } = open((await grant(30)).token);
-    await opened;
-    socket.send(
-      JSON.stringify({
-        type: "start",
-        languages: [],
-        vocabulary: [],
-        speakers: "onRequest",
-        style,
-      }),
+    const messages = await dictate(
+      open,
+      (await grant(30)).token,
+      { speakers: "onRequest", style },
+      [pcm(16_000, 7), pcm(8_000, 9)],
     );
-    socket.send(pcm(16_000, 7));
-    socket.send(pcm(8_000, 9));
-    socket.send(JSON.stringify({ type: "finish" }));
-    socket.send(JSON.stringify({ type: "voices" }));
-    const messages = await closed;
     expect(messages).toEqual([
       { type: "result", text: "Mine. Theirs.", id: expect.any(String) },
       voicesReply,
@@ -554,20 +547,12 @@ test.each(["upstream_503", "phrases_invalid"])(
         phrases: [{ speaker: "a", text: "Everyone.", words: [] }],
       });
     });
-    const { socket, opened, closed } = open((await grant(30)).token);
-    await opened;
-    socket.send(
-      JSON.stringify({
-        type: "start",
-        languages: [],
-        vocabulary: [],
-        speakers: "onRequest",
-      }),
+    const messages = await dictate(
+      open,
+      (await grant(30)).token,
+      { speakers: "onRequest" },
+      1_600,
     );
-    socket.send(pcm(1_600));
-    socket.send(JSON.stringify({ type: "finish" }));
-    socket.send(JSON.stringify({ type: "voices" }));
-    const messages = await closed;
     expect(messages).toEqual([
       { type: "result", text: "Everyone.", id: expect.any(String) },
       { type: "voices_unavailable", id: expect.any(String) },
@@ -603,19 +588,12 @@ test("diarize mode with unusable speaker phrases still answers the text", async 
       phrases: [{ speaker: -1, text: "Everyone.", words: [] }],
     });
   });
-  const { socket, opened, closed } = open((await grant(30)).token);
-  await opened;
-  socket.send(
-    JSON.stringify({
-      type: "start",
-      languages: [],
-      vocabulary: [],
-      speakers: "diarize",
-    }),
+  const messages = await dictate(
+    open,
+    (await grant(30)).token,
+    { speakers: "diarize" },
+    1_600,
   );
-  socket.send(pcm(1_600));
-  socket.send(JSON.stringify({ type: "finish" }));
-  const messages = await closed;
   expect(messages).toEqual([
     { type: "result", text: "Everyone.", id: expect.any(String) },
   ]);
