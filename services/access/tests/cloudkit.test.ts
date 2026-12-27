@@ -2,6 +2,27 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { CloudKitIdentity } from "../src/cloudkit";
 
 const originalFetch = globalThis.fetch;
+function mockFetch(
+  respond: (
+    url: URL,
+    options?: Parameters<typeof fetch>[1],
+  ) => Promise<Response>,
+) {
+  return spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      (
+        input: Parameters<typeof fetch>[0],
+        options?: Parameters<typeof fetch>[1],
+      ) =>
+        respond(
+          new URL(input instanceof Request ? input.url : input.toString()),
+          options,
+        ),
+      { preconnect: originalFetch.preconnect },
+    ),
+  );
+}
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
 });
@@ -9,35 +30,26 @@ afterEach(() => {
 test("only Apple's returned record name selects identity; query tokens are encoded", async () => {
   let recordName = "apple-record-a";
   let calls = 0;
-  spyOn(globalThis, "fetch").mockImplementation(
-    Object.assign(
-      async (
-        input: Parameters<typeof fetch>[0],
-        options: Parameters<typeof fetch>[1],
-      ) => {
-        const url = new URL(input as URL);
-        expect(url.origin).toBe("https://api.apple-cloudkit.com");
-        expect(url.pathname).toBe(
-          "/database/1/iCloud.example.synthetic/production/public/users/caller",
-        );
-        if (!url.searchParams.has("ckWebAuthToken"))
-          return Response.json(
-            { serverErrorCode: "AUTHENTICATION_REQUIRED" },
-            { status: 421 },
-          );
-        expect(url.searchParams.get("ckWebAuthToken")).toBe("proof+/=");
-        expect(url.searchParams.get("ckAPIToken")).toBe("synthetic-api-token");
-        expect(options?.redirect).toBe("error");
-        calls++;
-        return Response.json({
-          userRecordName: recordName,
-          firstName: `ignored-${calls}`,
-          ckWebAuthToken: "discarded-replacement",
-        });
-      },
-      { preconnect: originalFetch.preconnect },
-    ),
-  );
+  mockFetch(async (url, options) => {
+    expect(url.origin).toBe("https://api.apple-cloudkit.com");
+    expect(url.pathname).toBe(
+      "/database/1/iCloud.example.synthetic/production/public/users/caller",
+    );
+    if (!url.searchParams.has("ckWebAuthToken"))
+      return Response.json(
+        { serverErrorCode: "AUTHENTICATION_REQUIRED" },
+        { status: 421 },
+      );
+    expect(url.searchParams.get("ckWebAuthToken")).toBe("proof+/=");
+    expect(url.searchParams.get("ckAPIToken")).toBe("synthetic-api-token");
+    expect(options?.redirect).toBe("error");
+    calls++;
+    return Response.json({
+      userRecordName: recordName,
+      firstName: `ignored-${calls}`,
+      ckWebAuthToken: "discarded-replacement",
+    });
+  });
   const verifier = new CloudKitIdentity(
     "iCloud.example.synthetic",
     "synthetic-api-token",
@@ -99,23 +111,13 @@ test.each([
 ])(
   "startup validates the API token without a user proof at status %s",
   async (status, body, ready) => {
-    spyOn(globalThis, "fetch").mockImplementation(
-      Object.assign(
-        async (input: Parameters<typeof fetch>[0]) => {
-          const url = new URL(
-            input instanceof Request ? input.url : input.toString(),
-          );
-          expect(url.searchParams.get("ckAPIToken")).toBe(
-            "synthetic-api-token",
-          );
-          expect(url.searchParams.has("ckWebAuthToken")).toBe(false);
-          return typeof body === "string"
-            ? new Response(body, { status })
-            : Response.json(body, { status });
-        },
-        { preconnect: originalFetch.preconnect },
-      ),
-    );
+    mockFetch(async (url) => {
+      expect(url.searchParams.get("ckAPIToken")).toBe("synthetic-api-token");
+      expect(url.searchParams.has("ckWebAuthToken")).toBe(false);
+      return typeof body === "string"
+        ? new Response(body, { status })
+        : Response.json(body, { status });
+    });
     const check = new CloudKitIdentity(
       "iCloud.example.synthetic",
       "synthetic-api-token",
@@ -131,22 +133,14 @@ test.each([
 );
 
 function mockProofResponse(response: () => Response) {
-  spyOn(globalThis, "fetch").mockImplementation(
-    Object.assign(
-      async (input: Parameters<typeof fetch>[0]) => {
-        const url = new URL(
-          input instanceof Request ? input.url : input.toString(),
+  mockFetch(async (url) => {
+    return url.searchParams.has("ckWebAuthToken")
+      ? response()
+      : Response.json(
+          { serverErrorCode: "AUTHENTICATION_REQUIRED" },
+          { status: 421 },
         );
-        return url.searchParams.has("ckWebAuthToken")
-          ? response()
-          : Response.json(
-              { serverErrorCode: "AUTHENTICATION_REQUIRED" },
-              { status: 421 },
-            );
-      },
-      { preconnect: originalFetch.preconnect },
-    ),
-  );
+  });
 }
 
 test.each(["network", "timeout", "server"])(
@@ -157,33 +151,24 @@ test.each(["network", "timeout", "server"])(
     const log = spyOn(console, "error").mockImplementation(() => {});
     let recovered = false;
     let probes = 0;
-    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
-      Object.assign(
-        async (input: Parameters<typeof fetch>[0]) => {
-          const url = new URL(
-            input instanceof Request ? input.url : input.toString(),
-          );
-          if (url.searchParams.has("ckWebAuthToken"))
-            return Response.json({ userRecordName: "synthetic-account" });
-          probes++;
-          if (!recovered) {
-            if (failure === "network")
-              throw new TypeError("synthetic DNS failure");
-            if (failure === "timeout")
-              throw new DOMException("synthetic timeout", "TimeoutError");
-            return Response.json(
-              { serverErrorCode: "TRY_AGAIN_LATER" },
-              { status: 503 },
-            );
-          }
-          return Response.json(
-            { serverErrorCode: "AUTHENTICATION_REQUIRED" },
-            { status: 421 },
-          );
-        },
-        { preconnect: originalFetch.preconnect },
-      ),
-    );
+    const fetchSpy = mockFetch(async (url) => {
+      if (url.searchParams.has("ckWebAuthToken"))
+        return Response.json({ userRecordName: "synthetic-account" });
+      probes++;
+      if (!recovered) {
+        if (failure === "network") throw new TypeError("synthetic DNS failure");
+        if (failure === "timeout")
+          throw new DOMException("synthetic timeout", "TimeoutError");
+        return Response.json(
+          { serverErrorCode: "TRY_AGAIN_LATER" },
+          { status: 503 },
+        );
+      }
+      return Response.json(
+        { serverErrorCode: "AUTHENTICATION_REQUIRED" },
+        { status: 421 },
+      );
+    });
     try {
       const verifier = new CloudKitIdentity(
         "iCloud.example.synthetic",
@@ -223,32 +208,21 @@ test("canceling enrollment aborts the in-flight CloudKit proof exchange", async 
   const started = Promise.withResolvers<void>();
   const response = Promise.withResolvers<Response>();
   let upstreamSignal: AbortSignal | null | undefined;
-  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
-    Object.assign(
-      async (
-        input: Parameters<typeof fetch>[0],
-        init?: Parameters<typeof fetch>[1],
-      ) => {
-        const url = new URL(
-          input instanceof Request ? input.url : input.toString(),
-        );
-        if (!url.searchParams.has("ckWebAuthToken"))
-          return Response.json(
-            { serverErrorCode: "AUTHENTICATION_REQUIRED" },
-            { status: 421 },
-          );
-        const signal = init?.signal;
-        if (!signal) throw new Error("Missing cancellation signal");
-        started.resolve();
-        upstreamSignal = signal;
-        const abort = () => response.reject(signal.reason);
-        signal.addEventListener("abort", abort, { once: true });
-        if (signal.aborted) abort();
-        return await response.promise;
-      },
-      { preconnect: originalFetch.preconnect },
-    ),
-  );
+  const fetchSpy = mockFetch(async (url, init) => {
+    if (!url.searchParams.has("ckWebAuthToken"))
+      return Response.json(
+        { serverErrorCode: "AUTHENTICATION_REQUIRED" },
+        { status: 421 },
+      );
+    const signal = init?.signal;
+    if (!signal) throw new Error("Missing cancellation signal");
+    started.resolve();
+    upstreamSignal = signal;
+    const abort = () => response.reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    return await response.promise;
+  });
   const abort = new AbortController();
   const verifier = new CloudKitIdentity(
     "iCloud.example.synthetic",
