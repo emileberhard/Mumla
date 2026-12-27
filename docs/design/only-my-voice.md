@@ -151,8 +151,10 @@ The app supplies its verified account's isolated `Accounts/<SHA256>` directory
 to `VoiceProfileStore`; unconfirmed accounts have no voice store. Profiles are
 excluded from backup and never enter a sync outbox. `VoiceProfiles` applies the
 synced forget date before loading, displaying or using a profile. The app
-fetches only local-original metadata and supplies `OriginalAudio.pcm16` as the
-history decoder. The package owns history eligibility, ordering and trust;
+offers only local originals with words in a linked legacy transcript or a
+shared provider result. It checks the text with SpeechKit’s live sound-event
+rule before decoding any audio with `OriginalAudio.pcm16`. The package owns
+duration and date eligibility, ordering and trust;
 the app cancels history work when its partition changes.
 
 ### Diagnostics

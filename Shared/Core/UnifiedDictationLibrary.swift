@@ -403,7 +403,8 @@ final class UnifiedDictationLibrary {
         guard let session = accountSession else { throw DictationLibraryError.accountUnavailable }
         try store.validateAccountSession(session)
         return try await store.entries().compactMap { entry in
-            guard let url = entry.originalURL, let finishedAt = entry.capture.finishedAt else { return nil }
+            guard let url = entry.originalURL, let finishedAt = entry.capture.finishedAt,
+                  entry.results.contains(where: { $0.kind == .providerOutput && TranscriptSoundEvents.containsSpeech($0.text) }) else { return nil }
             return VoiceHistoryRecording(url: url, startedAt: entry.capture.startedAt, finishedAt: finishedAt)
         }
     }
