@@ -1,7 +1,11 @@
 import { AppStoreVerifier } from "./appstore";
 import { CloudKitIdentity } from "./cloudkit";
 import { readConfig } from "./config";
-import { appStoreNotificationBodyBytes, OperatorIncident } from "./protocol";
+import {
+  appStoreNotificationBodyBytes,
+  logIncident,
+  OperatorIncident,
+} from "./protocol";
 import { checkRouter } from "./readiness";
 import { AccessService } from "./server";
 import { AccessStore, validateSnapshot } from "./store";
@@ -62,13 +66,9 @@ async function main() {
     process.exit(0);
   }
   if (store.recoveredReservations)
-    console.error(
-      JSON.stringify({
-        event: "access_service_incident",
-        code: "recovered_reservations",
-        count: store.recoveredReservations,
-      }),
-    );
+    logIncident("recovered_reservations", {
+      count: store.recoveredReservations,
+    });
   const stop = (code: number) => {
     void server.stop().then(() => {
       try {
@@ -109,12 +109,7 @@ async function main() {
   });
   process.on("SIGTERM", () => {
     if (!service.fenceForShutdown()) {
-      console.error(
-        JSON.stringify({
-          event: "access_service_incident",
-          code: "shutdown_while_active",
-        }),
-      );
+      logIncident("shutdown_while_active");
       return;
     }
     stop(0);
@@ -122,11 +117,8 @@ async function main() {
   console.log(JSON.stringify({ event: "access_service_started", ...release }));
 }
 void main().catch((error) => {
-  console.error(
-    JSON.stringify({
-      event: "access_service_incident",
-      code: error instanceof OperatorIncident ? error.code : "startup_failed",
-    }),
+  logIncident(
+    error instanceof OperatorIncident ? error.code : "startup_failed",
   );
   process.exit(1);
 });

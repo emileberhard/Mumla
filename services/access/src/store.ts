@@ -5,6 +5,7 @@ import { chmod, rename, rm } from "node:fs/promises";
 import type { SignedTransaction } from "./appstore";
 import {
   AccessError,
+  logIncident,
   OperatorIncident,
   type Platform,
   sampleRate,
@@ -306,12 +307,7 @@ export class AccessStore {
       .run();
     if (this.analyticsCapacityReported === utcDay(now)) return;
     this.analyticsCapacityReported = utcDay(now);
-    console.error(
-      JSON.stringify({
-        event: "access_service_incident",
-        code: "analytics_capacity",
-      }),
-    );
+    logIncident("analytics_capacity");
   }
 
   private recordActivity(

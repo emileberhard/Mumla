@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   AccessError,
   boundedBytes,
+  logIncident,
   OperatorIncident,
   parseJSON,
   RequestIncident,
@@ -84,12 +85,7 @@ export class CloudKitIdentity implements IdentityVerifier {
     this.retryDelay = Math.min(60_000, this.retryDelay * 2);
     if (now >= this.reportAfter) {
       this.reportAfter = now + 60_000;
-      console.error(
-        JSON.stringify({
-          event: "access_service_incident",
-          code: "cloudkit_unavailable",
-        }),
-      );
+      logIncident("cloudkit_unavailable");
     }
   }
 

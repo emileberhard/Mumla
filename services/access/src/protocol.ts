@@ -6,6 +6,17 @@ export const appStoreNotificationBodyBytes = 64 * 1024;
 export const sessionLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 export const streamPath = "/v1/dictations/stream";
 
+export function logIncident(
+  code: string,
+  details?:
+    | { count: number }
+    | { error_class: string; sqlite_code: string | undefined },
+) {
+  console.error(
+    JSON.stringify({ event: "access_service_incident", code, ...details }),
+  );
+}
+
 export class AccessError extends Error {
   constructor(
     readonly status: number,

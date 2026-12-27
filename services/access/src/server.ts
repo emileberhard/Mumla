@@ -11,6 +11,7 @@ import {
   exactKeys,
   integer,
   jsonBody,
+  logIncident,
   maximumAudioSeconds,
   OperatorIncident,
   type Platform,
@@ -204,12 +205,7 @@ export class AccessService {
     const now = Date.now();
     if ((this.requestIncidents.get(error.incidentCode) ?? 0) > now) return;
     this.requestIncidents.set(error.incidentCode, now + 60_000);
-    console.error(
-      JSON.stringify({
-        event: "access_service_incident",
-        code: error.incidentCode,
-      }),
-    );
+    logIncident(error.incidentCode);
   }
 
   private incident(error: unknown) {
@@ -228,14 +224,9 @@ export class AccessService {
       /^[A-Za-z]{1,64}$/.test(candidate.name)
         ? candidate.name
         : typeof error;
-    console.error(
-      JSON.stringify({
-        event: "access_service_incident",
-        code:
-          error instanceof OperatorIncident ? error.code : "unexpected_failure",
-        error_class: errorClass,
-        sqlite_code: sqliteCode,
-      }),
+    logIncident(
+      error instanceof OperatorIncident ? error.code : "unexpected_failure",
+      { error_class: errorClass, sqlite_code: sqliteCode },
     );
   }
 
