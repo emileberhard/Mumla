@@ -393,17 +393,12 @@ export class AccessService {
         const grant = this.store.claim(bearer(request), now);
         const owner = subject;
         const counter = subjectCounter;
-        let released = false;
         const state: StreamState = {
           grant,
           platform: platform(request),
           claimedAt: now,
           client: new AbortController(),
-          release: () => {
-            if (released) return;
-            released = true;
-            this.freeSlot(owner, counter);
-          },
+          release: () => this.freeSlot(owner, counter),
         };
         if (!server.upgrade(request, { data: state })) {
           this.store.settle(grant, 0, false, Date.now(), state.platform);
