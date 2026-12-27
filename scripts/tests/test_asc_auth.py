@@ -1,17 +1,13 @@
-import importlib.machinery
-import importlib.util
 import io
 import json
 import unittest
 import urllib.error
 import urllib.request
-from pathlib import Path
 from unittest.mock import patch
 
-loader = importlib.machinery.SourceFileLoader("asc_auth", str(Path(__file__).resolve().parents[1] / "app-store-connect"))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-asc = importlib.util.module_from_spec(spec)
-loader.exec_module(asc)
+from script_module import load
+
+asc = load("app-store-connect")
 
 
 class AuthenticationTests(unittest.TestCase):

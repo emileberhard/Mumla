@@ -1,21 +1,15 @@
-import importlib.machinery
-import importlib.util
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from script_module import load
+
 
 @pytest.fixture
 def cli():
-    loader = importlib.machinery.SourceFileLoader(
-        "mumla_cli", str(Path(__file__).parents[1] / "mumla")
-    )
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+    return load("mumla")
 
 
 def test_private_request_round_trip_and_result_readback(

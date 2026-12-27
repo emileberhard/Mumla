@@ -1,5 +1,3 @@
-import importlib.machinery
-import importlib.util
 import io
 import tempfile
 import unittest
@@ -7,10 +5,9 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-loader = importlib.machinery.SourceFileLoader("app_store_connect", str(Path(__file__).resolve().parents[1] / "app-store-connect"))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-asc = importlib.util.module_from_spec(spec)
-loader.exec_module(asc)
+from script_module import load
+
+asc = load("app-store-connect")
 
 NOTES = "Fixed a thing.\n\n[sv]\nFixade en sak.\n"
 

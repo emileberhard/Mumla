@@ -1,15 +1,12 @@
-import importlib.machinery
-import importlib.util
 import plistlib
 import subprocess
 from pathlib import Path
 
 import pytest
 
-loader = importlib.machinery.SourceFileLoader("sign_bundles", str(Path(__file__).resolve().parents[1] / "sign-bundles"))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-signing = importlib.util.module_from_spec(spec)
-loader.exec_module(signing)
+from script_module import load
+
+signing = load("sign-bundles")
 
 
 @pytest.mark.parametrize(("channel", "authority"), [("ios", "Apple Distribution"), ("macos", "Apple Distribution"), ("developer-id", "Developer ID Application")])
