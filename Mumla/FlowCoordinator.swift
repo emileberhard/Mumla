@@ -129,6 +129,7 @@ final class FlowCoordinator {
     }
 
     private(set) var shortcutStatus: ShortcutStatus = .waitingForPermissions
+    @ObservationIgnored private var permissionWatch: Task<Void, Never>?
     private let inputMonitoringGrantedAtLaunch = SystemPermission.inputMonitoring.isGranted
 
     var launchAtLogin: Bool {
@@ -250,7 +251,6 @@ final class FlowCoordinator {
 
     func startInterface() {
         setupKeyboardMonitor()
-        observePermissions()
         Task {
             FloatingWindowController.shared.showWindow()
             OnboardingController.shared.showIfNeeded(coordinator: self)
@@ -367,7 +367,7 @@ final class FlowCoordinator {
         }
         // No prompt at launch: the onboarding window owns permission
         // requests, so a fresh install is not greeted by raw system dialogs.
-        refreshShortcutPermissions()
+        observePermissions()
     }
 
     /// Creates the global hotkey event tap only once the permissions it needs
@@ -394,12 +394,16 @@ final class FlowCoordinator {
     /// Keeps permission state live and starts the hotkey event tap as soon
     /// as the required grants land, so a grant made while the app runs takes
     /// effect without a relaunch.
-    private func observePermissions() {
-        for permission in [SystemPermission.inputMonitoring, .accessibility] {
-            Task {
-                for await _ in PermissionMonitor.updates(for: permission) {
-                    refreshShortcutPermissions()
-                }
+    func observePermissions() {
+        permissionWatch?.cancel()
+        refreshShortcutPermissions()
+        guard !inputMonitoringPermissionGranted || !accessibilityPermissionGranted else { return }
+        let missing: SystemPermission = inputMonitoringPermissionGranted ? .accessibility : .inputMonitoring
+        permissionWatch = Task { [weak self] in
+            for await granted in PermissionMonitor.updates(for: missing) where granted {
+                guard !Task.isCancelled else { return }
+                self?.observePermissions()
+                return
             }
         }
     }

@@ -11,6 +11,7 @@ final class MumlaAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        FlowCoordinator.shared.observePermissions()
         FlowCoordinator.shared.dataStore.fetchRemoteChanges()
     }
 
