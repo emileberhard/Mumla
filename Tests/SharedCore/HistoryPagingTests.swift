@@ -58,6 +58,19 @@ struct HistoryPagingTests {
         }
     }
 
+    @Test func commandSearchPagesSavedTextWithoutRepeatingProjectedRecordings() async throws {
+        let context = container.mainContext
+        context.insert(Self.transcript("Téxt later", at: 350, of: nil))
+        context.insert(Self.transcript("Text hidden", at: 450, of: nil, hidden: true))
+        context.insert(Self.transcript("Text projected", at: 550, of: oldest))
+        try context.save()
+        let request = LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: "search", accountHash: nil,
+                                          text: "text", limit: 1, offset: 1, id: nil, terms: nil)
+        let page = try await MumlaDataStore.historyPage(in: container, catalog: ([], []), request: request)
+        #expect(page.total == 2)
+        #expect(page.rows.map(\.text) == ["text only"])
+    }
+
     @Test func aFullPageShowsOnlyTheUntranscribedRecordingsWithinItsDates() throws {
         #expect(try timeline(limit: 2) == [middle.id, untranscribed.id, newest.id])
     }

@@ -378,8 +378,14 @@ final class UnifiedDictationLibrary {
     func fullCatalog() async throws -> (entries: [DictationArchiveEntry], unpaired: [DictationResultVersion]) {
         guard let session = accountSession else { throw DictationLibraryError.accountUnavailable }
         try store.validateAccountSession(session)
+        return try await Self.fullCatalog(archive: archive(), store: store, session: session)
+    }
+
+    @concurrent
+    private static func fullCatalog(archive: DictationArchive, store: DictationLibraryStore, session: DictationAccountSession) async throws
+        -> (entries: [DictationArchiveEntry], unpaired: [DictationResultVersion]) {
         let collected = CatalogCollector()
-        _ = try await archive().projectChanges(since: nil, session: session) { entries, unpaired in
+        _ = try await archive.projectChanges(since: nil, session: session) { entries, unpaired in
             await collected.add(entries, unpaired)
         }
         var merged = Dictionary(await collected.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

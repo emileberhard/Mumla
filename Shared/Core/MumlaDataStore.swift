@@ -327,24 +327,13 @@ final class MumlaDataStore {
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let catalog = try await library.fullCatalog()
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
-            let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
-            let sharedIDs = Set(recordings.filter(\.isUnified).map(\.id))
-            let hiddenCaptures = Set(recordings.filter { $0.isUnified && $0.isHidden }.map(\.id))
-            let history = try context.fetch(FetchDescriptor<HistoryEntry>())
-            var entries = history.filter { !$0.isHidden && !Self.isShared($0, unifiedRecordingIDs: sharedIDs) }.map(LibraryAgentHistory.init)
-            let hidden = Set(history.filter(\.isHidden).map(\.id))
-            entries += LibraryAgentHistory.shared(entries: catalog.entries, unpaired: catalog.unpaired,
-                                                  hiddenResultIDs: hidden, hiddenCaptureIDs: hiddenCaptures)
-            if let text = request.text {
-                entries = entries.filter { $0.text.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-            }
-            entries.sort { $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt }
+            let page = try await Self.historyPage(in: container, catalog: catalog, request: request)
+            guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let offset = request.offset ?? 0
-            let page = Array(entries.dropFirst(offset).prefix(request.limit ?? 50))
-            output["totalCount"] = entries.count
+            output["totalCount"] = page.total
             output["offset"] = offset
-            output["hasMore"] = offset + page.count < entries.count
-            output["entries"] = try JSONSerialization.jsonObject(with: encoder.encode(page))
+            output["hasMore"] = offset + page.rows.count < page.total
+            output["entries"] = try JSONSerialization.jsonObject(with: encoder.encode(page.rows))
         case "export":
             #if os(macOS)
             output["exportDirectory"] = try await exportCombinedArchive().path
@@ -385,6 +374,33 @@ final class MumlaDataStore {
         output["pendingHistoryChanges"] = try context.fetchCount(FetchDescriptor<HistorySyncChange>())
         output["pendingAudioChunks"] = try context.fetchCount(FetchDescriptor<AudioSyncChange>())
         return try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
+    }
+
+    @concurrent
+    static func historyPage(in container: ModelContainer,
+                            catalog: (entries: [DictationArchiveEntry], unpaired: [DictationResultVersion]),
+                            request: LibraryAgentRequest) async throws -> (total: Int, rows: [LibraryAgentHistory]) {
+        let context = ModelContext(container)
+        let history = try context.fetch(FetchDescriptor<HistoryEntry>())
+        let visible = history.filter { !$0.isHidden && !$0.isShared }
+        let linkedIDs = Set(visible.compactMap(\.audioRecordingID))
+        var sharedIDs = Set<UUID>()
+        var hiddenCaptures = Set<UUID>()
+        for recording in try context.fetch(FetchDescriptor<AudioRecording>()) {
+            guard recording.isHidden || linkedIDs.contains(recording.id), recording.isUnified else { continue }
+            sharedIDs.insert(recording.id)
+            if recording.isHidden { hiddenCaptures.insert(recording.id) }
+        }
+        try Task.checkCancellation()
+        var entries = visible.filter { !isShared($0, unifiedRecordingIDs: sharedIDs) }.map(LibraryAgentHistory.init)
+        entries += LibraryAgentHistory.shared(entries: catalog.entries, unpaired: catalog.unpaired,
+                                              hiddenResultIDs: Set(history.filter(\.isHidden).map(\.id)), hiddenCaptureIDs: hiddenCaptures)
+        if let text = request.text {
+            entries = entries.filter { $0.text.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+        entries.sort { $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt }
+        try Task.checkCancellation()
+        return (entries.count, Array(entries.dropFirst(request.offset ?? 0).prefix(request.limit ?? 50)))
     }
 
     private func inspectLegacyData(lease: AccountPartitionLease) throws -> LegacyLibraryReport {
