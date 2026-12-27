@@ -1,3 +1,4 @@
+import DictationLibrary
 import Foundation
 import SwiftData
 
@@ -118,8 +119,9 @@ enum LegacyArchiveExporter {
         let accountDirectory = parent.appendingPathComponent(accountHash, isDirectory: true)
         try FileManager.default.createDirectory(at: accountDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let identifier = UUID()
-        let staging = accountDirectory.appendingPathComponent(".staging-\(identifier)", isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let transaction = try DictationExportStaging(in: accountDirectory)
+        defer { withExtendedLifetime(transaction) {} }
+        let staging = transaction.directory
         do {
             let excluded = Set(snapshot.recordings.filter { $0.source.hasPrefix("unified/") }.map(\.id))
             let history = snapshot.history.filter { $0.audioRecordingID.map { !excluded.contains($0) } ?? true }.sorted {

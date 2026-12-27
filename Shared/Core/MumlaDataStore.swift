@@ -547,6 +547,7 @@ final class MumlaDataStore {
             try await receiver?.receive()
             guard lease.isActive else { throw CancellationError() }
             let recordings = try await Self.legacyRecordingInfos(in: target)
+            try await CombinedArchiveExporter.reclaimInterrupted(in: root, ownerID: lease.ownerID)
             var bytes = try await CombinedArchiveExporter.allocatedBytes(at: root)
             for info in recordings {
                 guard lease.isActive else { throw CancellationError() }

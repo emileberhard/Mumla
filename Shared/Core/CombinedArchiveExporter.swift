@@ -1,3 +1,4 @@
+import DictationLibrary
 import Foundation
 
 nonisolated enum CombinedArchiveExporter {
@@ -21,6 +22,13 @@ nonisolated enum CombinedArchiveExporter {
         let complete: Bool
         let account: Manifest.Account
         let files: [Manifest.File]
+    }
+
+    @concurrent static func reclaimInterrupted(in root: URL, ownerID: String) async throws {
+        for name in ["DictationLibraryExports", "LegacyDictationExports", "CombinedDictationExports"] {
+            let parent = root.appending(path: name).appending(path: AccountPartition.name(ownerID: ownerID))
+            try DictationExportStaging.reclaimInterrupted(in: parent)
+        }
     }
 
     @concurrent static func allocatedBytes(at directory: URL) async throws -> Int64 {
@@ -51,12 +59,12 @@ nonisolated enum CombinedArchiveExporter {
         let accountHash = AccountPartition.directory(root: parent, ownerID: lease.ownerID).lastPathComponent
         let accountDirectory = parent.appendingPathComponent(accountHash, isDirectory: true)
         try FileManager.default.createDirectory(at: accountDirectory, withIntermediateDirectories: true)
-        let staging = accountDirectory.appendingPathComponent(".staging-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        var published = false
-        defer { if !published { try? FileManager.default.removeItem(at: staging) } }
+        let transaction = try DictationExportStaging(in: accountDirectory)
+        defer { withExtendedLifetime(transaction) {} }
+        let staging = transaction.directory
         var files: [Manifest.File] = []
         for (name, section) in sections.sorted(by: { $0.key < $1.key }) {
+            try Task.checkCancellation()
             guard !name.isEmpty, !name.contains("/"), !name.hasPrefix(".") else { throw AudioArchiveError.invalidRecording }
             let sectionValues = try section.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             let sectionManifest = section.appendingPathComponent("manifest.json")
@@ -115,10 +123,10 @@ nonisolated enum CombinedArchiveExporter {
         }
         try AudioArchive.syncDirectory(staging)
         guard lease.isActive else { throw CancellationError() }
+        try Task.checkCancellation()
         let name = snapshotName(createdAt: now, id: UUID())
         let destination = accountDirectory.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.moveItem(at: staging, to: destination)
-        published = true
         try AudioArchive.syncDirectory(accountDirectory)
         try retainLatestTwoSynchronously(in: accountDirectory, preserving: destination)
         return destination
