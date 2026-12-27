@@ -104,8 +104,7 @@ nonisolated enum CrashReporting {
         crumb.message = message
         crumb.category = category
         crumb.level = level
-        let data = attributes.filter { $0.key != "category" }
-        crumb.data = data.isEmpty ? nil : data
+        for (key, value) in attributes where key != "category" { crumb.setData(value: value, key: key) }
         SentrySDK.addBreadcrumb(crumb)
     }
 
