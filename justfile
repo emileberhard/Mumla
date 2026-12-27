@@ -5,6 +5,7 @@ export DEVELOPER_DIR := shell('if [ -n "${DEVELOPER_DIR:-}" ]; then echo "$DEVEL
 
 iOS_scheme := "MumlaiOS"
 mac_scheme := "MumlaMac"
+install_derived := ".local/derived/install"
 device := ""
 delivery := "auto"
 simulator := "iPhone 17 Pro"
@@ -39,7 +40,7 @@ deliver-iphone $app_path:
 build-sim: packages
     xcodebuild -project Mumla.xcodeproj -scheme {{ iOS_scheme }} \
         -destination 'generic/platform=iOS Simulator' \
-        -derivedDataPath /tmp/wcios-dd build
+        -derivedDataPath .local/derived/simulator build
 
 # Run isolated keyboard lifecycle and delivery regressions without providers or a simulator.
 test-keyboard: packages
@@ -50,13 +51,13 @@ test-keyboard: packages
 test-access-live: packages
     #!/usr/bin/env bash
     set -euo pipefail
-    just _build-mac-signed /tmp/mumla-access-probe-dd
+    just _build-mac-signed .local/derived/access-probe
     receipt="$(mktemp -d /tmp/mumla-access-probe.XXXXXX)/receipt.json"
     status=0
     MUMLA_ACCESS_PROBE=1 \
         MUMLA_ACCESS_PROBE_FIXTURE="$PWD/Evaluations/RealtimeTranscription/fixtures/en-short-technical.wav" \
         MUMLA_ACCESS_PROBE_RECEIPT="$receipt" \
-        "/tmp/mumla-access-probe-dd/Build/Products/Debug/Mumla Dev.app/Contents/MacOS/Mumla Dev" || status=$?
+        ".local/derived/access-probe/Build/Products/Debug/Mumla Dev.app/Contents/MacOS/Mumla Dev" || status=$?
     cat "$receipt"
     exit "$status"
 
@@ -112,7 +113,7 @@ _keyboard-preview $mode $preset:
             --project-path Mumla.xcodeproj \
             --scheme {{ quote(iOS_scheme) }} \
             --configuration Debug \
-            --derived-data-path /tmp/wc-keyboard-preview-dd \
+            --derived-data-path "$PWD/.local/derived/keyboard" \
             "${simulator_args[@]}"
     fi
 
@@ -169,7 +170,7 @@ _keyboard-preview $mode $preset:
 build-mac: packages
     xcodebuild -project Mumla.xcodeproj -scheme {{ mac_scheme }} \
         -configuration Debug \
-        -derivedDataPath /tmp/wcmac-dd \
+        -derivedDataPath .local/derived/mac \
         CODE_SIGNING_ALLOWED=NO \
         build
 
@@ -198,8 +199,8 @@ test-realtime-eval:
 
 # Build a signed Debug macOS app and install it as "/Applications/Mumla Dev.app".
 install-mac launch="1": packages
-    just _build-mac-signed /tmp/wcmac-dd
-    MUMLA_INSTALL_LAUNCH="{{ launch }}" ./scripts/install-local-mumla.sh
+    just _build-mac-signed .local/derived/install
+    MUMLA_INSTALL_LAUNCH="{{ launch }}" ./scripts/install-local-mumla.sh .local/derived/install
 
 _build-mac-signed derived_data:
     #!/usr/bin/env bash
