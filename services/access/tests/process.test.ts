@@ -3,9 +3,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AccessConfig } from "../src/config";
 import { AccessStore } from "../src/store";
-import { syntheticPolicy } from "./appstore-fixture";
+import { freePort, syntheticConfig } from "./service-fixture";
 import { finish, pcm, start, streamDictation } from "./stream-client";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
@@ -27,26 +26,8 @@ async function fixture(
       return upstream(request);
     },
   });
-  const listener = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
-  const port = listener.port;
-  await listener.stop(true);
-  if (!port) throw new Error("Missing port");
-  const config: AccessConfig = {
-    listenPort: port,
-    database: join(directory, "access.sqlite"),
-    cloudKitContainer: "iCloud.example.synthetic",
-    cloudKitAPIToken: "synthetic-api-token",
-    routerOrigin: router.url.origin,
-    routerKey: "synthetic-router-key",
-    operatorToken: "synthetic-operator-token-with-32-characters",
-    freeMonthlySeconds: 600,
-    subjectOverrides: {},
-    ...syntheticPolicy,
-  };
+  const port = await freePort();
+  const config = syntheticConfig(directory, router.url.origin, port, 600);
   const store = new AccessStore(config.database, config, "initialize");
   const session = store.enroll("synthetic-account", Date.now(), "ios");
   store.close();

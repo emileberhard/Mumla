@@ -1,11 +1,7 @@
 import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { KeptAudioBudget, StreamUpload } from "../src/stream";
 import { operatorToken, startService } from "./service-fixture";
-
-const BunWebSocket = WebSocket as unknown as new (
-  url: string | URL,
-  options: Bun.WebSocketOptions,
-) => WebSocket;
+import { openStream } from "./stream-client";
 
 async function setup(...args: Parameters<typeof startService>) {
   const logged: Record<string, unknown>[] = [];
@@ -28,18 +24,8 @@ async function setup(...args: Parameters<typeof startService>) {
   const used = async () =>
     (await (await call("/v1/access", "GET", session.token)).json()).allowance;
   const open = (token: string) => {
-    const socket = new BunWebSocket(
-      new URL("/v1/dictations/stream", server.url.href.replace("http", "ws")),
-      { headers: { Authorization: `Bearer ${token}` } },
-    );
+    const { socket, closed } = openStream(server.url.href, token);
     socket.binaryType = "arraybuffer";
-    const messages: unknown[] = [];
-    const closed = new Promise<unknown[]>((resolve) => {
-      socket.addEventListener("message", (event) =>
-        messages.push(JSON.parse(String(event.data))),
-      );
-      socket.addEventListener("close", () => resolve(messages));
-    });
     const opened = new Promise<void>((resolve, reject) => {
       socket.addEventListener("open", () => resolve());
       socket.addEventListener("error", () => reject(new Error("handshake")));

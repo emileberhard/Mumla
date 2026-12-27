@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { syntheticPolicy } from "./appstore-fixture";
+import { freePort, syntheticConfig } from "./service-fixture";
 import { finish, pcm, start, streamDictation } from "./stream-client";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
@@ -24,27 +24,8 @@ test("CLI initializes explicitly, starts fenced, snapshots live state and checks
       return Response.json({ service: "llm-router", status: "ok" });
     },
   });
-  const listener = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch() {
-      return new Response();
-    },
-  });
-  const port = listener.port;
-  await listener.stop(true);
-  const config = {
-    listenPort: port,
-    database: join(directory, "access.sqlite"),
-    cloudKitContainer: "iCloud.example.synthetic",
-    cloudKitAPIToken: "synthetic-api-token",
-    routerOrigin: router.url.origin,
-    routerKey: "synthetic-router-key",
-    operatorToken: "synthetic-operator-token-with-32-characters",
-    freeMonthlySeconds: 60,
-    subjectOverrides: {},
-    ...syntheticPolicy,
-  };
+  const port = await freePort();
+  const config = syntheticConfig(directory, router.url.origin, port, 60);
   const configPath = join(directory, "config.json");
   await Bun.write(configPath, JSON.stringify(config));
   const run = (operation: string, path: string) =>

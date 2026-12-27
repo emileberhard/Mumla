@@ -9,6 +9,38 @@ import { syntheticPolicy, syntheticVerifier } from "./appstore-fixture";
 
 export const operatorToken = "synthetic-operator-token-with-32-characters";
 
+export function syntheticConfig(
+  directory: string,
+  routerOrigin: string,
+  listenPort: number,
+  freeMonthlySeconds: number,
+): AccessConfig {
+  return {
+    listenPort,
+    database: join(directory, "access.sqlite"),
+    cloudKitContainer: "iCloud.example.synthetic",
+    cloudKitAPIToken: "synthetic-api-token",
+    routerOrigin,
+    routerKey: "synthetic-router-key",
+    operatorToken,
+    freeMonthlySeconds,
+    subjectOverrides: {},
+    ...syntheticPolicy,
+  };
+}
+
+export async function freePort() {
+  const listener = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(),
+  });
+  const port = listener.port;
+  await listener.stop(true);
+  if (!port) throw new Error("Missing port");
+  return port;
+}
+
 export async function startService(
   upstream: (request: Request) => Promise<Response>,
   onFatal: () => void = () => {},
@@ -29,18 +61,7 @@ export async function startService(
   resources.push(() => router.stop(true));
   const directory = mkdtempSync(join(tmpdir(), "mumla-service-test-"));
   resources.push(() => rmSync(directory, { recursive: true, force: true }));
-  const config: AccessConfig = {
-    listenPort: 10240,
-    database: join(directory, "access.sqlite"),
-    cloudKitContainer: "iCloud.example.synthetic",
-    cloudKitAPIToken: "synthetic-api-token",
-    routerOrigin: router.url.origin,
-    routerKey: "synthetic-router-key",
-    operatorToken,
-    freeMonthlySeconds: 600,
-    subjectOverrides: {},
-    ...syntheticPolicy,
-  };
+  const config = syntheticConfig(directory, router.url.origin, 10240, 600);
   const store = new AccessStore(config.database, config, "initialize");
   resources.push(() => store.close());
   const service = new AccessService(
