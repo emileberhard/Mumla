@@ -449,6 +449,13 @@ def without_fillers(words: list[str]) -> list[str]:
     return [word for word in words if not FILLER_WORD.fullmatch(word)]
 
 
+def score_words(reference: list[str], hypothesis: list[str]) -> tuple[float, float]:
+    return (
+        round(word_error_rate(reference, hypothesis), 4),
+        round(word_error_rate(without_fillers(reference), without_fillers(hypothesis)), 4),
+    )
+
+
 def analyze_log(path: Path, reference: str) -> dict[str, Any]:
     stop_time: float | None = None
     commits: list[tuple[float, str]] = []
@@ -542,23 +549,15 @@ def analyze_log(path: Path, reference: str) -> dict[str, Any]:
         if final_time is not None and final_time > stop_time
         else 0
     )
-    reference_words = normalized_words(reference)
-    transcript_words = normalized_words(transcript)
+    wer, wer_nf = (
+        score_words(normalized_words(reference), normalized_words(transcript))
+        if transcript
+        else (1.0, 1.0)
+    )
     return {
         "stop_latency_ms": stop_latency_ms,
-        "word_error_rate": round(word_error_rate(reference_words, transcript_words), 4)
-        if transcript
-        else 1.0,
-        "filler_normalized_word_error_rate": (
-            round(
-                word_error_rate(
-                    without_fillers(reference_words), without_fillers(transcript_words)
-                ),
-                4,
-            )
-            if transcript
-            else 1.0
-        ),
+        "word_error_rate": wer,
+        "filler_normalized_word_error_rate": wer_nf,
         "transcript": transcript,
         "segments": len(commits),
         "detected_languages": detected_languages,

@@ -32,7 +32,7 @@ from evaluation_support import (
     router_key,
     write_text_atomic,
 )
-from run_evaluation import normalized_words, without_fillers, word_error_rate
+from run_evaluation import normalized_words, score_words
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 RESULTS = Path(__file__).resolve().parent.parent / "results" / "batch-models"
@@ -74,15 +74,8 @@ def score(reference: str, hypothesis: str) -> dict[str, float]:
     hypothesis_words = normalized_words(hypothesis)
     if not hypothesis_words:
         return {"wer": 1.0, "wer_nf": 1.0}
-    return {
-        "wer": round(word_error_rate(reference_words, hypothesis_words), 4),
-        "wer_nf": round(
-            word_error_rate(
-                without_fillers(reference_words), without_fillers(hypothesis_words)
-            ),
-            4,
-        ),
-    }
+    wer, wer_nf = score_words(reference_words, hypothesis_words)
+    return {"wer": wer, "wer_nf": wer_nf}
 
 
 def request_json(request: urllib.request.Request, timeout: int = 300) -> dict[str, Any]:
