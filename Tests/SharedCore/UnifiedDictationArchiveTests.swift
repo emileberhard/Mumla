@@ -3,6 +3,7 @@ import CloudKit
 @testable import DictationLibrary
 import Foundation
 import SpeechKit
+import SpeakerRecognition
 import Testing
 
 @Suite("Unified dictation archive")
@@ -24,7 +25,8 @@ struct UnifiedDictationArchiveTests {
         try file.read(into: buffer)
         writer.write(buffer)
         _ = try await writer.finish()
-        _ = try await host.publish()
+        await host.refresh()
+        #expect(try await host.localOriginals().isEmpty)
         let text = "Synthetic transcript."
         let raw = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: Date(timeIntervalSince1970: 1_000), kind: .providerOutput,
             text: text, model: TranscriptionProviderType.dictation.batchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
@@ -33,6 +35,7 @@ struct UnifiedDictationArchiveTests {
         #expect(local.capture.account?.accountIdentifier == "synthetic-account")
         let original = try #require(local.originalURL)
         #expect(try OriginalAudioReader(url: original).sampleCount > 0)
+        #expect(try await host.localOriginals().map(\.url) == [original])
 
         let retranscribed = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: raw.createdAt + 1, kind: .providerOutput,
             text: text, model: TranscriptionProviderType.dictation.batchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
