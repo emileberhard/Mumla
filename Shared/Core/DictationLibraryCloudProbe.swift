@@ -115,11 +115,16 @@ nonisolated enum DictationLibraryCloudProbe {
             }
             guard uploaded.pendingCaptureCount == 0, uploaded.failures.isEmpty,
                   FileManager.default.fileExists(atPath: writer.originalURL.path) else { throw AudioArchiveError.invalidRecording }
-            let tightStore = try DictationLibraryStore(directory: root.appendingPathComponent("producer"), source: "synthetic-development-probe", capacityBytes: uploaded.usedBytes, containerIdentifier: MumlaDataStore.cloudContainerIdentifier)
+            let producer = root.appendingPathComponent("producer")
+            let constrained = root.appendingPathComponent("constrained")
+            try FileManager.default.copyItem(at: producer, to: constrained)
+            let tightStore = try DictationLibraryStore(directory: constrained, source: "synthetic-development-probe", capacityBytes: uploaded.usedBytes, containerIdentifier: MumlaDataStore.cloudContainerIdentifier)
             _ = try await tightStore.refresh()
+            let constrainedURL = try await tightStore.entry(for: capture.id)?.originalURL
+            guard let constrainedURL, FileManager.default.fileExists(atPath: constrainedURL.path) else { throw AudioArchiveError.invalidRecording }
             let reclaimed = try await tightStore.publishPending()
             guard reclaimed.pendingCaptureCount == 0, reclaimed.failures.isEmpty, reclaimed.usedBytes < uploaded.usedBytes,
-                  !FileManager.default.fileExists(atPath: writer.originalURL.path) else { throw AudioArchiveError.invalidRecording }
+                  !FileManager.default.fileExists(atPath: constrainedURL.path) else { throw AudioArchiveError.invalidRecording }
             let cloudIDs = [CKRecord.ID(recordName: "capture-\(capture.id.uuidString)", zoneID: HistoryCloudSchema.zoneID)]
                 + (0..<chunks).map { CKRecord.ID(recordName: "original-\(capture.id.uuidString)-\($0)", zoneID: HistoryCloudSchema.zoneID) }
             let cloudRecords = try await database.records(for: cloudIDs, desiredKeys: [])
@@ -234,9 +239,8 @@ nonisolated enum DictationLibraryCloudProbe {
         let history = MumlaDataStore(directoryURL: root.appendingPathComponent("receive-history"), cloudSyncEnabled: false)
         let projection = SharedHistoryProjection(container: history.container)
         let lease = AccountPartitionLease(ownerID: session.accountIdentifier)
-        let archive = try library.archive()
         func receiver() -> DictationLibraryReceiver {
-            DictationLibraryReceiver(archive: archive, store: library.store, projection: projection, lease: lease, onFailure: { _ in })
+            DictationLibraryReceiver(reader: library.archiveReader, store: library.store, projection: projection, lease: lease, onFailure: { _ in })
         }
         try await receiver().receive()
         let id = capture.id
@@ -275,7 +279,7 @@ nonisolated enum DictationLibraryCloudProbe {
         guard !early.manifest.complete, early.manifest.completeness.unpairedResultCaptureIDs?.contains(id) == true else { throw AudioArchiveError.invalidRecording }
         let history = MumlaDataStore(directoryURL: root.appendingPathComponent("early-history"), cloudSyncEnabled: false)
         let projection = SharedHistoryProjection(container: history.container)
-        let receiver = DictationLibraryReceiver(archive: observer, store: store, projection: projection,
+        let receiver = DictationLibraryReceiver(reader: DictationArchiveReader { observer }, store: store, projection: projection,
                                                 lease: AccountPartitionLease(ownerID: session.accountIdentifier), onFailure: { _ in })
         try await receiver.receive()
         let resultID = result.id

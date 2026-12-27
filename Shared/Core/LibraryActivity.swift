@@ -4,6 +4,8 @@ import SwiftUI
 
 nonisolated enum LibraryStatus: Equatable, Sendable {
     case checkingAccount
+    case libraryInUse
+    case openFailed
     case checkingCloud
     case receiving(captures: Int)
     case upToDate
@@ -11,6 +13,8 @@ nonisolated enum LibraryStatus: Equatable, Sendable {
 
     var text: Text {
         switch self {
+        case .libraryInUse: Text("Another copy of Mumla has the library open")
+        case .openFailed: Text("Couldn’t open the dictation library")
         case .checkingAccount: Text("Checking account")
         case .checkingCloud: Text("Checking iCloud")
         case .receiving(let captures): Text("Receiving from iCloud · \(captures) so far")
@@ -26,6 +30,7 @@ nonisolated enum LibraryStatus: Equatable, Sendable {
 
     var announcement: LocalizedStringResource? {
         switch self {
+        case .libraryInUse, .openFailed: nil
         case .checkingAccount: "Checking account"
         case .checkingCloud, .receiving: "Receiving from iCloud"
         case .upToDate: "Up to date"
@@ -69,6 +74,13 @@ final class LibraryActivity {
     func checkingAccount() {
         guard phase == .idle else { return }
         begin(.checkingAccount)
+    }
+
+    func openFailed(_ error: any Error) {
+        timer?.cancel()
+        phase = .idle
+        revealed = false
+        status = (error as? POSIXError)?.code == .EWOULDBLOCK ? .libraryInUse : .openFailed
     }
 
     func accountSettled() {
@@ -151,6 +163,7 @@ final class LibraryActivity {
         case .checkingCloud, .receiving: 1
         case .upToDate: 2
         case .failed: 3
+        case .libraryInUse, .openFailed: 4
         }
     }
 }

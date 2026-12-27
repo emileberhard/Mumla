@@ -31,10 +31,17 @@ struct LegacyLibraryReconciliationTests {
 
         let cloud = SyntheticLibraryCloud(account: owner, profile: SyntheticCapture.profile())
         let store = MumlaDataStore(directoryURL: root, libraryBackend: DictationLibraryBackend(
-            makeStore: { try DictationLibraryStore(directory: $0.appending(path: "library"), source: "synthetic", capacityBytes: 64 * 1_024 * 1_024, cloud: cloud) },
-            makeArchive: { _ in throw DictationLibraryError.accountUnavailable }
+            makeStore: { root in
+                #expect(!Thread.isMainThread)
+                return try DictationLibraryStore(directory: root.appending(path: "library"), source: "synthetic", capacityBytes: 64 * 1_024 * 1_024, cloud: cloud) },
+            makeArchive: { root in
+                #expect(!Thread.isMainThread)
+                return try DictationArchive(directory: root.appending(path: "archive"), capacityBytes: 64 * 1_024 * 1_024, cloud: cloud)
+            }
         ))
-        await store.library?.refresh()
+        let opened = try #require(await store.openedLibrary())
+        await opened.refresh()
+        _ = try await opened.archive()
         try await store.reconcileLegacyData(expectedOwnerID: owner)
 
         let reader = ModelContext(store.container)

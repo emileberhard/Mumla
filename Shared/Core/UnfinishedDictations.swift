@@ -284,7 +284,7 @@ final class UnfinishedDictations {
     }
 
     private func plannedCapture() async -> (plan: DictationPlan, account: String?)? {
-        do { return try await dataStore.library?.capturePlan(context: .prose) } catch {
+        do { return try await dataStore.openedLibrary()?.capturePlan(context: .prose) } catch {
             report("Library capture plan unavailable", error: error)
             return nil
         }

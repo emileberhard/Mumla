@@ -181,7 +181,7 @@ final class DictationCoordinator {
     }
 
     var spokenLanguagesOwner: SpokenLanguagesOwner {
-        dataStore.library?.spokenLanguagesOwner(iCloudSignedOut: access.state.isICloudSignedOut) ?? .local
+        dataStore.library?.spokenLanguagesOwner(iCloudSignedOut: access.state.isICloudSignedOut) ?? dataStore.languageFallback
     }
 
     var spokenLanguages: [String] {
@@ -203,7 +203,7 @@ final class DictationCoordinator {
         let edit: SpokenLanguagesEdit
         do {
             edit = try dataStore.library?.editSpokenLanguages(languages, iCloudSignedOut: access.state.isICloudSignedOut)
-                ?? SpokenLanguagesOwner.local.edit(languages)
+                ?? dataStore.languageFallback.edit(languages)
         } catch {
             CrashReporting.capture(message: "Spoken languages edit failed", context: "dictation_library", error: error)
             return
@@ -1043,7 +1043,7 @@ final class DictationCoordinator {
     }
 
     private func keyboardSnapshot(owner: String) async throws -> KeyboardDictationSnapshot {
-        let prepared = try await dataStore.library?.capturePlan(context: .prose)
+        let prepared = try await dataStore.openedLibrary()?.capturePlan(context: .prose)
         guard dataStore.partitionOwner == owner else { throw CancellationError() }
         if let prepared {
             return KeyboardDictationSnapshot(

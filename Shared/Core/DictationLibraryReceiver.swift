@@ -18,6 +18,22 @@ nonisolated struct LibraryFailure: Equatable, Sendable {
     }
 }
 
+actor DictationArchiveReader {
+    private let create: @Sendable () throws -> DictationArchive
+    private var archive: DictationArchive?
+
+    init(create: @escaping @Sendable () throws -> DictationArchive) {
+        self.create = create
+    }
+
+    func open() throws -> DictationArchive {
+        if let archive { return archive }
+        let opened = try create()
+        archive = opened
+        return opened
+    }
+}
+
 actor DictationLibraryReceiver {
     private enum Pass: Int, Comparable {
         case local, full
@@ -29,7 +45,7 @@ actor DictationLibraryReceiver {
         let continuation: AsyncThrowingStream<Void, any Error>.Continuation
     }
 
-    private let archive: DictationArchive
+    private let reader: DictationArchiveReader
     private let store: DictationLibraryStore
     private let projection: SharedHistoryProjection
     private let lease: AccountPartitionLease
@@ -44,10 +60,10 @@ actor DictationLibraryReceiver {
     private var received = Set<UUID>()
     private var lastPassChanged = false
 
-    init(archive: DictationArchive, store: DictationLibraryStore, projection: SharedHistoryProjection, lease: AccountPartitionLease,
+    init(reader: DictationArchiveReader, store: DictationLibraryStore, projection: SharedHistoryProjection, lease: AccountPartitionLease,
          onEvent: @escaping @MainActor @Sendable (LibraryReceiveEvent) -> Void = { _ in },
          onFailure: @escaping @Sendable (any Error) -> Void) {
-        self.archive = archive
+        self.reader = reader
         self.store = store
         self.projection = projection
         self.lease = lease
@@ -117,6 +133,8 @@ actor DictationLibraryReceiver {
             }
             var changed = try await projectDisk(session: session)
             if pass == .full {
+                let archive = try await reader.open()
+                try activeSession(session)
                 let report = try await archive.refresh { [weak self] ids in
                     try await self?.pageReceived(ids, session: session)
                 }
@@ -171,6 +189,8 @@ actor DictationLibraryReceiver {
         let projection = projection
         let lease = lease
         let inserted = Counter()
+        let archive = try await reader.open()
+        try activeSession(session)
         let next = try await archive.projectChanges(since: cursor, session: session) { entries, unpaired in
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let updates = SharedDictation.updates(entries: entries, unpaired: unpaired)

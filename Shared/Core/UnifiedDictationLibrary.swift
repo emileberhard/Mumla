@@ -44,10 +44,14 @@ enum SpokenLanguagesEdit: Equatable {
     case ignored
 }
 
-struct DictationLibraryBackend {
-    let makeStore: @MainActor (_ rootDirectory: URL) throws -> DictationLibraryStore
-    let makeArchive: @MainActor (_ rootDirectory: URL) throws -> DictationArchive
+nonisolated struct DictationLibraryBackend: Sendable {
+    let makeStore: @Sendable (_ rootDirectory: URL) throws -> DictationLibraryStore
+    let makeArchive: @Sendable (_ rootDirectory: URL) throws -> DictationArchive
     var syncsHistory = false
+
+    @concurrent func open(at root: URL) async throws -> DictationLibraryStore {
+        try makeStore(root)
+    }
 
     static let iCloud = DictationLibraryBackend(
         makeStore: { try UnifiedDictationLibrary.makeStore(rootDirectory: $0, recent: UnifiedDictationLibrary.hostRecentSharing) },
@@ -65,7 +69,7 @@ struct DictationLibraryBackend {
 @Observable
 final class UnifiedDictationLibrary {
     let store: DictationLibraryStore
-    private let makeArchive: @MainActor (URL) throws -> DictationArchive
+    private let makeArchive: @Sendable (URL) throws -> DictationArchive
     let rootDirectory: URL
     private(set) var profile: DictationProfile?
     private(set) var profileState: DictationProfileState = .unverified
@@ -86,14 +90,22 @@ final class UnifiedDictationLibrary {
     }
     private var accountTask: Task<Void, Never>?
     private var outcomeTask: Task<Void, Never>?
-    private var reader: DictationArchive?
+    @ObservationIgnored private var currentReader: DictationArchiveReader?
+
+    var archiveReader: DictationArchiveReader {
+        if let currentReader { return currentReader }
+        let reader = DictationArchiveReader { [makeArchive, rootDirectory] in try makeArchive(rootDirectory) }
+        currentReader = reader
+        return reader
+    }
+
     private let languages: @MainActor () -> [String]
     private let vocabulary: @MainActor () -> [String]
     private let transcriptStyle: @MainActor () -> TranscriptStyle
     private let onAccountChange: @MainActor (DictationAccountSession?) -> Void
     private let onCapturesChanged: @MainActor () -> Void
 
-    static func makeStore(rootDirectory: URL, recent: DictationRecentSharing?) throws -> DictationLibraryStore {
+    nonisolated static func makeStore(rootDirectory: URL, recent: DictationRecentSharing?) throws -> DictationLibraryStore {
         try DictationLibraryStore(
             directory: rootDirectory.appendingPathComponent("UnifiedDictation", isDirectory: true),
             source: Self.source, capacityBytes: 512 * 1_024 * 1_024, containerIdentifier: MumlaDataStore.cloudContainerIdentifier,
@@ -111,7 +123,7 @@ final class UnifiedDictationLibrary {
     }
 
     init(store: DictationLibraryStore,
-         makeArchive: @escaping @MainActor (URL) throws -> DictationArchive = DictationLibraryBackend.iCloud.makeArchive,
+         makeArchive: @escaping @Sendable (URL) throws -> DictationArchive = DictationLibraryBackend.iCloud.makeArchive,
          rootDirectory: URL,
          background: any DictationBackgroundExecution,
          languages: @escaping @MainActor () -> [String],
@@ -230,7 +242,7 @@ final class UnifiedDictationLibrary {
         profileState = .unverified
         archiveSave = nil
         creatingProfile = nil
-        reader = nil
+        currentReader = nil
         profileWriter.accountChanged()
         if let session { profileWriter.retryLanguages(account: session) }
         onAccountChange(session)
@@ -530,7 +542,7 @@ final class UnifiedDictationLibrary {
         let destination: ResultDestination
         switch try await store.ownership(ofCapture: id) {
         case .current, .awaitingVerification, .held: destination = .producer
-        case .unknown: destination = .archive(try archive(), session)
+        case .unknown: destination = .archive(try await archive(), session)
         case .otherAccount: throw DictationLibraryError.accountChanged
         }
         guard let entry = try await entry(for: id) else { throw DictationLibraryError.invalidCapture(id) }
@@ -576,7 +588,7 @@ final class UnifiedDictationLibrary {
     }
 
     func exportUnifiedArchive() async throws -> URL {
-        let reader = try archive()
+        let reader = try await archive()
         try await retainOriginals(reader: reader, entries: try await reader.entries())
         let export = try await reader.export(to: rootDirectory.appendingPathComponent("DictationLibraryExports", isDirectory: true))
         let pending = export.manifest.completeness.unpairedResultCaptureIDs?.count ?? 0
@@ -584,11 +596,11 @@ final class UnifiedDictationLibrary {
         return export.directory
     }
 
-    func archive() throws -> DictationArchive {
-        if let reader { return reader }
-        let reader = try makeArchive(rootDirectory)
-        self.reader = reader
-        return reader
+    func archive() async throws -> DictationArchive {
+        let reader = archiveReader
+        let archive = try await reader.open()
+        guard reader === currentReader else { throw DictationLibraryError.accountChanged }
+        return archive
     }
 }
 

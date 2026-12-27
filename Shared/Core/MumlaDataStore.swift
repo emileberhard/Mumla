@@ -184,6 +184,8 @@ final class MumlaDataStore {
         return try await self.executeAgentRequest(request)
     }
     private var accountTask: Task<Void, Never>?
+    private let libraryBackend: DictationLibraryBackend
+    @ObservationIgnored private var openingLibrary: Task<Void, Never>?
     private let rootDirectory: URL
     private let offloadRootDirectory: URL
     private let accountPartitioningEnabled: Bool
@@ -219,6 +221,7 @@ final class MumlaDataStore {
         #endif
         let directory = accountPartitioningEnabled ? AccountPartition.directory(root: root, ownerID: nil) : root
         self.onPersistenceError = onPersistenceError
+        self.libraryBackend = libraryBackend
         syncsHistory = libraryBackend.syncsHistory
         self.wordSuggestions = WordSuggestions(preferences: cloudSyncEnabled ? CloudPreferenceStore() : nil)
         let initialContainer = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
@@ -233,20 +236,7 @@ final class MumlaDataStore {
         self.audioPersistence = AudioRecordingPersistence(container: initialContainer, archive: initialArchive)
         initialContainer.mainContext.autosaveEnabled = false
         if accountPartitioningEnabled {
-            do {
-                library = UnifiedDictationLibrary(store: try libraryBackend.makeStore(root), makeArchive: libraryBackend.makeArchive,
-                    rootDirectory: root, background: AppDictationBackgroundExecution(),
-                    languages: { DictationLanguages.stored(in: CloudPreferenceStore()) },
-                    vocabulary: { [weak self] in self?.vocabularyTerms ?? [] },
-                    transcriptStyle: { TranscriptStyle.stored(in: CloudPreferenceStore()) },
-                    onAccountChange: { [weak self] session in
-                        self?.accountLease?.invalidate()
-                        self?.activatePartition(ownerID: session?.accountIdentifier)
-                    },
-                    onCapturesChanged: { [weak self] in self?.libraryReceiver?.localCapturesChanged() }
-                )
-                refreshAccount()
-            } catch { onPersistenceError?(error) }
+            refreshAccount()
         } else {
             importLegacyHistoryIfNeeded(from: directory)
             Task { try? await recoverAudioArchive() }
@@ -416,14 +406,51 @@ final class MumlaDataStore {
         return report
     }
 
+    func openedLibrary() async -> UnifiedDictationLibrary? {
+        await openingLibrary?.value
+        return library
+    }
+
+    var languageFallback: SpokenLanguagesOwner {
+        guard accountPartitioningEnabled else { return .local }
+        return .unavailable(activity.status == .libraryInUse || activity.status == .openFailed ? .unreachable : .checking)
+    }
+
+    private func openLibrary() {
+        guard library == nil, openingLibrary == nil else { return }
+        let root = rootDirectory
+        openingLibrary = Task { [weak self, libraryBackend] in
+            defer { self?.openingLibrary = nil }
+            do {
+                let store = try await libraryBackend.open(at: root)
+                guard let self else { return }
+                library = UnifiedDictationLibrary(store: store, makeArchive: libraryBackend.makeArchive,
+                    rootDirectory: root, background: AppDictationBackgroundExecution(),
+                    languages: { DictationLanguages.stored(in: CloudPreferenceStore()) },
+                    vocabulary: { [weak self] in self?.vocabularyTerms ?? [] },
+                    transcriptStyle: { TranscriptStyle.stored(in: CloudPreferenceStore()) },
+                    onAccountChange: { [weak self] session in
+                        self?.accountLease?.invalidate()
+                        self?.activatePartition(ownerID: session?.accountIdentifier)
+                    },
+                    onCapturesChanged: { [weak self] in self?.libraryReceiver?.localCapturesChanged() }
+                )
+            } catch {
+                self?.activity.openFailed(error)
+                self?.onPersistenceError?(error)
+            }
+        }
+    }
+
     func refreshAccount() {
         guard accountPartitioningEnabled else { return }
         accountTask?.cancel()
-        let library = library
         if confirmedAccountID == nil { activity.checkingAccount() }
-        accountTask = Task { [activity] in
-            await library?.refresh()
-            activity.accountSettled()
+        openLibrary()
+        accountTask = Task { [weak self, activity] in
+            guard let library = await self?.openedLibrary(), !Task.isCancelled else { return }
+            await library.refresh()
+            if !Task.isCancelled { activity.accountSettled() }
         }
     }
 
@@ -519,17 +546,12 @@ final class MumlaDataStore {
 
     private func makeLibraryReceiver(lease: AccountPartitionLease) -> DictationLibraryReceiver? {
         guard let library else { return nil }
-        do {
-            return DictationLibraryReceiver(archive: try library.archive(), store: library.store, projection: sharedHistoryProjection, lease: lease,
-                onEvent: { [weak activity] event in
-                    guard lease.isActive else { return }
-                    activity?.handle(event)
-                },
-                onFailure: { [onPersistenceError] error in Task { @MainActor in onPersistenceError?(error) } })
-        } catch {
-            onPersistenceError?(error)
-            return nil
-        }
+        return DictationLibraryReceiver(reader: library.archiveReader, store: library.store, projection: sharedHistoryProjection, lease: lease,
+            onEvent: { [weak activity] event in
+                guard lease.isActive else { return }
+                activity?.handle(event)
+            },
+            onFailure: { [onPersistenceError] error in Task { @MainActor in onPersistenceError?(error) } })
     }
 
     func receiveLibrary() async throws {

@@ -573,6 +573,16 @@
         }
       }
     },
+    "Another copy of Mumla has the library open" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En annan instans av Mumla har biblioteket öppet"
+          }
+        }
+      }
+    },
     "Audio import failed: %@" : {
       "localizations" : {
         "sv" : {
@@ -919,6 +929,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunde inte transkribera. Inspelningen är sparad, så försök igen senare."
+          }
+        }
+      }
+    },
+    "Couldn’t open the dictation library" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det gick inte att öppna dikteringsbiblioteket"
           }
         }
       }

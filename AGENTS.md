@@ -207,6 +207,8 @@ container `iCloud.emileberhard.WisprClone`.
 
 - `UnifiedDictationLibrary` owns the optional SpeechKit `DictationLibrary`
   store, shared profile, capture plans, result versions and archive reader.
+  Open the local library off the main actor once per store. Capture planning
+  waits for that open without waiting for a network refresh.
   Capture IDs are allocated before microphone input; shared captures have one
   canonical cloud writer. SwiftData rows with `unified/` sources are local read
   models. Profile writes go through its `DictationProfileWriter`: one at a

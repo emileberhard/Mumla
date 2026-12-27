@@ -72,7 +72,7 @@ final class FlowCoordinator {
     }
 
     var spokenLanguagesOwner: SpokenLanguagesOwner {
-        dataStore.library?.spokenLanguagesOwner(iCloudSignedOut: access.state.isICloudSignedOut) ?? .local
+        dataStore.library?.spokenLanguagesOwner(iCloudSignedOut: access.state.isICloudSignedOut) ?? dataStore.languageFallback
     }
 
     var spokenLanguages: [String] {
@@ -92,7 +92,7 @@ final class FlowCoordinator {
         let edit: SpokenLanguagesEdit
         do {
             edit = try dataStore.library?.editSpokenLanguages(languages, iCloudSignedOut: access.state.isICloudSignedOut)
-                ?? SpokenLanguagesOwner.local.edit(languages)
+                ?? dataStore.languageFallback.edit(languages)
         } catch {
             AppDiagnostics.error("Spoken languages edit failed", category: "dictation_library", error: error)
             return

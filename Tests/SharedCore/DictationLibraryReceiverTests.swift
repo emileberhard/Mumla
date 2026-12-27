@@ -163,7 +163,7 @@ private struct Fixture {
     func receiver(projection: SharedHistoryProjection, account: String) throws -> DictationLibraryReceiver {
         let events = events
         let archive = try DictationArchive(directory: root.appending(path: "archive"), capacityBytes: 64 * 1_024 * 1_024, cloud: cloud)
-        return DictationLibraryReceiver(archive: archive, store: local, projection: projection, lease: AccountPartitionLease(ownerID: account),
+        return DictationLibraryReceiver(reader: DictationArchiveReader { archive }, store: local, projection: projection, lease: AccountPartitionLease(ownerID: account),
             onEvent: { events.values.append($0) }, onFailure: { _ in })
     }
 
