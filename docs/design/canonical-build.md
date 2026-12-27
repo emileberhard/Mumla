@@ -66,7 +66,10 @@ identifier, notarizes only the DMG, the outermost container, and staples it.
 An always-run step deletes the keychain before the artifact upload. The
 marketing version matches every channel; Developer ID and TestFlight build
 numbers may differ. The TestFlight upload waits for both jobs to
-succeed, so a Mac failure ships no channel and "Re-run failed jobs" resumes
+succeed. Both symbol uploads wait for admission. The Developer ID job sends
+the archived Mac symbols after packaging and cleanup. The iOS job sends its
+symbols after checking service readiness, before uploading the app.
+A Mac failure ships no channel and "Re-run failed jobs" resumes
 both. GitHub release publication joins the iOS and Developer ID lanes,
 rechecks the access service and attaches the DMG as `Mumla.dmg`.
 
