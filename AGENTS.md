@@ -455,7 +455,9 @@ the access service, iOS TestFlight and the App Store, the Developer ID DMG and
 the GitHub release. The tag message lists user-visible changes, one short
 sentence per line, in English and then in a `[sv]` section
 ([format](docs/localization.md#app-store)); English becomes What to Test and
-the release notes, each section its locale's What's New. Choose the bump from the changes since the latest tag: patch fixes, minor adds,
+the release notes. Each locale's What's New includes skipped tags since the
+last App Store release. Choose the bump from the changes since the latest tag:
+patch fixes, minor adds,
 major removes or changes what installs rely on.
 
 ```bash
@@ -476,8 +478,7 @@ no channel.
 
 - Once the app has a release, the pipeline submits each version for App Review
   but never withdraws one already in review; the newer tag waits. The first
-  submission, the first with subscriptions (website-only) and the App Store
-  release stay with the maintainer.
+  submission and the App Store release stay with the maintainer.
 - Developer ID and TestFlight build numbers may differ. A published version is
   immutable: its DMG is never replaced, and the download never rolls back.
 - Retry with "Re-run failed jobs" in the tag's own run while that tag is the

@@ -214,7 +214,7 @@ class ReviewPolicyTests(unittest.TestCase):
         with patch.object(asc, "api", return_value=[{"id": "review", "attributes": {
             "appVersionState": "WAITING_FOR_REVIEW", "versionString": "0.14.3"
         }}, LIVE]) as api:
-            self.assertEqual((None, True), asc.draft_version("app", "IOS", "0.14.3"))
+            self.assertEqual((None, "0.9.0"), asc.draft_version("app", "IOS", "0.14.3"))
             self.assertEqual(["GET"], [call.args[0] for call in api.call_args_list])
 
     def test_a_newer_tag_leaves_an_earlier_version_in_review_untouched(self):
@@ -223,26 +223,9 @@ class ReviewPolicyTests(unittest.TestCase):
                 raise AssertionError(f"{method} {path}")
             if path == "apps/app/appStoreVersions":
                 return [{"id": "review", "attributes": {"appVersionState": "IN_REVIEW", "versionString": "0.10.0"}}, LIVE]
-            if path == "apps/app/subscriptionGroups":
-                return []
 
         with patch.object(asc, "api", side_effect=api):
-            self.assertEqual((None, True), asc.draft_version("app", "IOS", "0.14.3"))
-
-    def test_first_subscriptions_keep_a_prepared_version_for_website_submission(self):
-        def api(method, path, data=None, **params):
-            if method != "GET":
-                raise AssertionError(f"{method} {path}")
-            if path == "apps/app/appStoreVersions":
-                return [{"id": "draft", "attributes": {"appVersionState": "READY_FOR_REVIEW", "versionString": "1.2.0"}}, LIVE]
-            if path == "apps/app/subscriptionGroups":
-                return [{"id": "group"}]
-            if path == "subscriptionGroups/group/subscriptions":
-                return [{"attributes": {"state": state}}]
-
-        for version, state in (("1.2.0", "READY_TO_SUBMIT"), ("1.2.1", "WAITING_FOR_REVIEW")):
-            with self.subTest(version=version, state=state), patch.object(asc, "api", side_effect=api):
-                self.assertEqual((None, True), asc.draft_version("app", "IOS", version))
+            self.assertEqual((None, "0.9.0"), asc.draft_version("app", "IOS", "0.14.3"))
 
     def test_a_newer_tag_deletes_its_versions_item_from_an_unsubmitted_draft(self):
         writes = []
@@ -308,11 +291,9 @@ class ReviewPolicyTests(unittest.TestCase):
                 return [submission("resolved", "draft", "UNRESOLVED_ISSUES")]
             if path == "reviewSubmissions/resolved/items":
                 return [item("ours", "draft", "READY_FOR_REVIEW")]
-            if path == "apps/app/subscriptionGroups":
-                return []
 
         with patch.object(asc, "api", side_effect=api):
-            self.assertEqual((None, True), asc.draft_version("app", "IOS", "0.14.3"))
+            self.assertEqual((None, "0.9.0"), asc.draft_version("app", "IOS", "0.14.3"))
         self.assertEqual([("PATCH", "reviewSubmissions/resolved")], writes)
 
     def test_a_newer_tag_removes_its_version_from_an_unresolved_submission(self):
@@ -355,35 +336,32 @@ class ReviewPolicyTests(unittest.TestCase):
         self.assertEqual({"submitted": True}, writes[2][2]["attributes"])
 
 
-class FirstSubscriptionTests(unittest.TestCase):
-    def submits(self, states):
+class StoreNotesTests(unittest.TestCase):
+    def test_submission_includes_only_intervening_release_notes_in_each_language(self):
         def api(method, path, data=None, **params):
+            if path == "apps/app/appStoreVersions":
+                return [LIVE, {"attributes": {"appVersionState": "READY_FOR_DISTRIBUTION", "versionString": "1.1.0"}}]
+            if path == "appStoreVersions":
+                return {"id": "draft"}
             if path == "apps/app/assetLibrary":
                 return {"id": "library"}
-            if path == "apps/app/subscriptionGroups":
-                return [{"id": "group"}]
-            if path == "subscriptionGroups/group/subscriptions":
-                return [{"attributes": {"state": state}} for state in states]
-            return []
+            if path != "appStoreVersions/draft/relationships/build":
+                raise AssertionError(path)
+
+        def git(command, **kwargs):
+            if "--merged" in command:
+                return "tag 1.1.0\ntag 1.2.0\ncommit 1.3.0\ntag 1.10.0\ntag 1.11.0\ntag 1.12.0\n"
+            return {"1.2.0": "First.\n[sv]\nFörst.", "1.10.0": "Second.\n[sv]\nSedan."}[command[-1]]
 
         with tempfile.TemporaryDirectory() as temporary, \
-                patch.object(asc, "draft_version", return_value=("draft", True)), \
+                patch.object(asc.subprocess, "check_output", side_effect=git), \
                 patch.object(asc, "api", side_effect=api), \
                 patch.object(asc, "update_listing", return_value={}) as listing, \
                 patch.object(asc, "wait", return_value="build"), \
                 patch.object(asc, "submit_for_review") as submit:
-            asc.app_store("app", "MAC_OS", "1.2.0", "9105", temporary, write_listing(Path(temporary) / "listing"), NOTES)
-        self.assertEqual({"en-US": "Fixed a thing.", "sv": "Fixade en sak."}, listing.call_args.args[5])
-        return submit.called
-
-    def test_the_first_subscriptions_leave_the_version_for_the_website(self):
-        self.assertFalse(self.submits(["READY_TO_SUBMIT", "READY_TO_SUBMIT"]))
-
-    def test_an_app_with_an_approved_subscription_submits_the_version(self):
-        self.assertTrue(self.submits(["APPROVED", "READY_TO_SUBMIT"]))
-
-    def test_an_app_without_subscriptions_to_submit_submits_the_version(self):
-        self.assertTrue(self.submits(["MISSING_METADATA"]))
+            asc.app_store("app", "MAC_OS", "1.11.0", "9105", temporary, write_listing(Path(temporary) / "listing"), NOTES)
+        self.assertEqual({"en-US": "Fixed a thing.\nSecond.\nFirst.", "sv": "Fixade en sak.\nSedan.\nFörst."}, listing.call_args.args[5])
+        submit.assert_called_once_with("app", "MAC_OS", "draft", "1.11.0")
 
 
 class UploadCleanupTests(unittest.TestCase):
@@ -395,7 +373,7 @@ class UploadCleanupTests(unittest.TestCase):
             reservation = {"id": "reserved", "attributes": {"uploadOperations": [
                 {"url": "https://example.com/upload", "offset": 0, "length": 13, "method": "PUT", "requestHeaders": []}
             ]}}
-            with patch.object(asc, "draft_version", return_value=("version", False)), \
+            with patch.object(asc, "draft_version", return_value=("version", None)), \
                  patch.object(asc, "api", side_effect=[{"id": "library"}, reservation]), \
                  patch.object(asc, "send", side_effect=asc.RequestFailed("transfer failed")), \
                  patch.object(asc, "delete_unplaced") as cleanup:

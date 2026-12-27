@@ -78,4 +78,7 @@ Mumla finns nu på svenska.
 
 Admission rejects a message without exactly one non-empty section for each
 locale. The English lines become What to Test and the GitHub release notes,
-and each section becomes its locale's What's New.
+and each section starts its locale's What's New. The App Store job appends
+the same locale's notes from intervening annotated version tags on this
+release's history, newest first, since the latest distributed version on that
+platform. The first App Store version has no What's New.
