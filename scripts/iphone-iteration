@@ -25,7 +25,9 @@ case "$delivery" in auto|direct|mdm) ;; *) echo "Unsupported delivery: $delivery
 [[ "$build_only" = false || -z "$app_path" ]] || { echo '--build-only cannot use --app-path' >&2; exit 2; }
 devops="$HOME/configs/skills/apple-devops/scripts"
 common_root="$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)"
-if [[ -z "$app_path" ]]; then
+if [[ -n "$app_path" ]]; then
+    "$devops/ios-checkpoints" pin "$app_path"
+else
     version=0.0.0
     mkdir -p .local
     build_lock=.local/iphone-build.lock
@@ -51,8 +53,11 @@ for info in [app / 'Info.plist', *app.glob('PlugIns/*.appex/Info.plist')]:
         raise SystemExit(f'Unexpected build identity: {info}')
 receipt = json.loads(sys.argv[4]) | {'schemaVersion': 1, 'sourceCommit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(), 'sourceDirty': bool(subprocess.check_output(['git', 'status', '--porcelain']))}
 (app.parent / 'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
-print(json.dumps(receipt))
 PY
+    policy=keep
+    if [[ $build_only == true ]]; then policy=built; fi
+    "$devops/ios-checkpoints" "$policy" "$app_path" || echo 'warning: unable to enforce iPhone checkpoint budget' >&2
+    cat "$output/build.json"
 fi
 scripts/check-access-configuration "$app_path/Info.plist" "${isolated[@]}" >&2
 if [[ "$build_only" = false ]]; then
