@@ -256,6 +256,12 @@ final class MumlaDataStore {
     @discardableResult
     func handleAgentURL(_ url: URL) -> Bool { agentInbox.handle(url) }
 
+    private struct LibraryDeliveries: Encodable {
+        let accountHash: String
+        let producer: [DictationDelivery]
+        let archive: [DictationDelivery]
+    }
+
     private func executeAgentRequest(_ request: LibraryAgentRequest) async throws -> Data {
         await accountTask?.value
         guard hasPersistentHistory else { throw LibraryAgentError.unavailable }
@@ -265,13 +271,25 @@ final class MumlaDataStore {
               let sync = cloudSync else { throw LibraryAgentError.accountChanged }
         let hash = AccountPartition.directory(root: rootDirectory, ownerID: lease.ownerID).lastPathComponent
         if let expected = request.accountHash, hash != expected { throw LibraryAgentError.accountChanged }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .secondsSince1970
+        if request.operation == "deliveries" {
+            let projection = sharedHistoryProjection
+            let producer = await library.store.deliveries()
+            let archive = try await library.archive().deliveries()
+            let ids = Set(producer.map(\.id) + archive.map(\.id))
+            let visible = try await projection.visibleRecordingIDs(in: ids)
+            try Task.checkCancellation()
+            try library.store.validateAccountSession(session)
+            guard lease.isActive else { throw LibraryAgentError.accountChanged }
+            return try encoder.encode(LibraryDeliveries(accountHash: hash, producer: producer.filter { visible.contains($0.id) },
+                                                        archive: archive.filter { visible.contains($0.id) }))
+        }
         try await sync.catchUpForArchive()
         try await receiveLibrary()
         try Task.checkCancellation()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        encoder.dateEncodingStrategy = .secondsSince1970
         var output: [String: Any] = ["accountHash": hash, "metadataCaughtUpAt": Date.now.timeIntervalSince1970]
         switch request.operation {
         case "legacy-inspect", "legacy-reconcile":

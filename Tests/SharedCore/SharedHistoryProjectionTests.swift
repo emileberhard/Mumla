@@ -30,6 +30,20 @@ struct SharedHistoryProjectionTests {
         #expect(try reader.fetchCount(FetchDescriptor<AudioSyncChange>()) == 0)
     }
 
+    @Test func deliveryDiagnosticsExcludeUnknownAndHiddenRecordings() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let visible = UUID()
+        let hidden = UUID()
+        let ids: Set<UUID> = [visible, hidden, UUID()]
+        let updates = [visible, hidden].map { id in
+            Self.update(id, results: [Self.result(id, "Synthetic", role: .selected)], audio: Self.audio(confirmed: true))
+        }
+        try await fixture.projection.apply(updates, lease: lease)
+        try await fixture.projection.hide(captureIDs: [hidden], entryIDs: [], lease: lease)
+        #expect(try await fixture.projection.visibleRecordingIDs(in: ids) == [visible])
+    }
+
     @Test func equalTimestampsAndSameTextSiblingsStayDistinctRows() throws {
         let capture = UUID()
         let at = Date(timeIntervalSince1970: 2_000)

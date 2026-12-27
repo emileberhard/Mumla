@@ -18,7 +18,7 @@ nonisolated struct LibraryAgentRequest: Codable, Sendable {
 
     func validate(now: Date) throws {
         guard formatVersion == 1, abs(createdAt.timeIntervalSince(now)) < 600,
-              ["status", "list", "search", "audio", "export", "legacy-inspect", "legacy-reconcile",
+              ["status", "deliveries", "list", "search", "audio", "export", "legacy-inspect", "legacy-reconcile",
                "dictionary-list", "dictionary-add", "dictionary-remove", "dictionary-suggest", "dictionary-suggestions"].contains(operation),
               (1...200).contains(limit ?? 50), (offset ?? 0) >= 0,
               (text?.utf8.count ?? 0) <= 4_096 else { throw LibraryAgentError.invalidRequest }

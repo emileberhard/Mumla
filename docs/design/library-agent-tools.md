@@ -14,6 +14,7 @@ The CLI exposes status, bounded history list and search, original audio export, 
 
 ```sh
 mumla status
+mumla status --deliveries
 mumla export
 mumla list --limit 20
 mumla search 'an idea' --limit 20
@@ -29,6 +30,13 @@ mumla legacy reconcile --account ACCOUNT_HASH_FROM_INSPECTION
 mumla --device EXACT_HARDWARE_UDID legacy inspect
 mumla --device EXACT_HARDWARE_UDID legacy reconcile --account ACCOUNT_HASH_FROM_INSPECTION
 ```
+
+`status --deliveries` reads local delivery times without waiting for a cloud
+refresh. It reports the confirmed account hash and two lists, `producer` and
+`archive`, each limited to the journal’s last 500 entries. Times are seconds
+since 1970. Match the lists by capture ID. Only shared recordings already
+visible in this account’s local partition qualify. An absent entry does
+not prove a delivery failed.
 
 Use `--account` after `list`, `search` or `dictionary` to keep a sequence of operations on the same account. Pass the `accountHash` from the first response. The app rejects the request if the active account has changed.
 
