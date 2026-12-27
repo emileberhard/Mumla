@@ -25,8 +25,12 @@ CloudKit entitlements do not provide server-enforced per-app append-only
 access; the narrow publisher API is an application boundary.
 
 Account changes invalidate leases and isolate cached state and pending writes.
-Mumla binds each attempt to its partition, plan or active access session
-at capture time. Sign-in alone never claims an unowned attempt. Transcripts
+Mumla binds each attempt to its partition, plan or verified access session
+at capture time. Until the first account check after launch, a cached session
+can still reserve a grant. Its account is only a pending hint in the app inbox.
+A matching partition confirms it automatically. A mismatch clears the hint
+and requires explicit recovery. Older entries keep their recorded ownership.
+Sign-in alone never claims an unowned attempt. Transcripts
 offers those recordings by date. Selecting one binds it to the displayed
 account before the ordinary recovery pass runs. A change of partition
 invalidates the choice. Recovery uses Mumla's own history and iCloud sync because

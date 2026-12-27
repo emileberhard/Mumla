@@ -64,7 +64,8 @@ actor AccessClient {
     private var loaded = false
     private var refresh: Task<StoredAccessSession, any Error>?
     private var generation = 0
-    private var accountVerified = true
+    private enum Verification { case unchecked, verified, invalidated }
+    private var verification = Verification.unchecked
 
     init(
         origin: URL,
@@ -92,8 +93,14 @@ actor AccessClient {
         return response.allowance.value
     }
 
-    var sessionOwner: String? {
-        accountVerified ? (try? loadedSession())?.account : nil
+    enum SessionOwner: Sendable {
+        case cached(String)
+        case verified(String)
+    }
+
+    var sessionOwner: SessionOwner? {
+        guard verification != .invalidated, let account = try? loadedSession()?.account else { return nil }
+        return verification == .verified ? .verified(account) : .cached(account)
     }
 
     func accountToken() async throws -> UUID {
@@ -121,7 +128,7 @@ actor AccessClient {
         generation += 1
         refresh?.cancel()
         refresh = nil
-        accountVerified = false
+        verification = .invalidated
     }
 
     func endSession() async {
@@ -152,14 +159,14 @@ actor AccessClient {
         } else {
             let stored: StoredAccessSession?
             do { stored = try loadedSession() } catch { stored = nil; try? store.delete() }
-            if let stored, !verifyingAccount, accountVerified, stored.expiresAt > .now { return stored }
+            if let stored, !verifyingAccount, verification != .invalidated, stored.expiresAt > .now { return stored }
             running = Task { try await self.refreshedSession(stored, generation: generation, renewing: verifyingAccount) }
             refresh = running
         }
         defer { if self.generation == generation { refresh = nil } }
         let session = try await running.value
         guard self.generation == generation else { throw CancellationError() }
-        accountVerified = true
+        verification = .verified
         return session
     }
 

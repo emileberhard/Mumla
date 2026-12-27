@@ -321,6 +321,27 @@ struct UnfinishedDictationsTests {
         #expect(bench.finishes == 0)
     }
 
+    @Test func anOfflineLaunchWithAStaleSessionOffersRecoveryWithoutChoosingAnAccount() async throws {
+        let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false)
+        let live = try await bench.record()
+        #expect(await bench.unfinished.finish(live, duration: .seconds(2))?.disposition == .complete)
+        await bench.clock.untilSleeping(1)
+        bench.relaunch()
+        await bench.cloud.setAccount("another-account")
+        await bench.cloud.setReachable(true)
+        await bench.store.library?.refresh()
+        await bench.unfinished.retries.retryAndWait()
+
+        let recording = try #require(bench.unfinished.offlineDictations.first)
+        #expect(recording.id == live.id)
+        #expect(bench.history.isEmpty)
+        #expect(bench.inbox.entry(live.id)?.owner == nil)
+        try bench.unfinished.recover(recording)
+        #expect(await bench.settled())
+        #expect(bench.history == ["Synthetic text. "])
+        #expect(bench.finishes == 1)
+    }
+
     @Test func anUnownedDictationStaysSeparateWhenAnAccountAppears() async throws {
         let bench = try await RecoveryBench(archive: .library, answers: [.text], accountReachable: false)
         let id = try await bench.leave(.answered, in: bench.inbox)

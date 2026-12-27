@@ -102,7 +102,7 @@ final class MumlaAccess {
         }
     }
 
-    var sessionOwner: String? { get async { await client?.sessionOwner } }
+    var sessionOwner: AccessClient.SessionOwner? { get async { await client?.sessionOwner } }
 
     func accountToken() async throws -> UUID {
         guard let client else { throw AccessFailure.serviceUnavailable }

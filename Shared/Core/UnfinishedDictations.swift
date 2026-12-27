@@ -166,11 +166,18 @@ final class UnfinishedDictations {
         let settings = settings()
         let request = planned.map { DictationRequest(plan: $0.plan, fallbackStyle: settings.style) } ?? settings
         let plan = try planned?.plan ?? .local(languages: settings.languages, dictionary: settings.vocabulary, style: settings.style)
-        let entry = DictationEntry(
+        var entry = DictationEntry(
             id: id, startedAt: .now, archive: planned?.plan.archiveEnabled == true ? .library : .local,
-            owner: dataStore.partitionOwner ?? planned?.account.map(AccountPartition.name(ownerID:)) ?? sessionOwner,
+            owner: dataStore.partitionOwner ?? planned?.account.map(AccountPartition.name(ownerID:)),
             state: .writing, lease: .current(launch: launch)
         )
+        if entry.owner == nil {
+            switch sessionOwner {
+            case .verified(let account): entry.owner = account
+            case .cached(let account): entry.pendingOwner = account
+            case nil: break
+            }
+        }
         try app.inbox.save(entry)
         let original: OriginalAudioWriter
         do {
@@ -236,7 +243,7 @@ final class UnfinishedDictations {
 
     func recover(_ recording: OfflineDictation) throws {
         guard recording.partition == dataStore.partitionID, let owner = dataStore.partitionOwner,
-              var entry = app.inbox.entry(recording.id), entry.owner == nil,
+              var entry = app.inbox.entry(recording.id), entry.owner == nil, entry.pendingOwner == nil,
               DictationInbox.isAdoptable(entry, launch: launch, after: app.abandonedAfter) else {
             throw DictationLibraryError.accountChanged
         }
@@ -311,11 +318,29 @@ final class UnfinishedDictations {
         passing.begin()
         defer { passing.end() }
         let owner = dataStore.partitionOwner
-        let waiting = sources.flatMap { source in source.inbox.entries().map { (source: source, entry: $0) } }
+        var waiting = sources.flatMap { source in source.inbox.entries().map { (source: source, entry: $0) } }
             .filter { $0.entry.lease.launch != launch || $0.entry.state == .ready }
             .sorted { $0.entry.startedAt > $1.entry.startedAt }
+        var stillWaiting = false
+        if let owner {
+            for index in waiting.indices {
+                let (source, entry) = waiting[index]
+                guard source.inbox.root == app.inbox.root, entry.owner == nil, let pending = entry.pendingOwner,
+                      !busy.contains(entry.id), DictationInbox.isAdoptable(entry, launch: launch, after: source.abandonedAfter) else { continue }
+                var resolved = entry
+                resolved.pendingOwner = nil
+                if pending == owner { resolved.owner = owner }
+                do {
+                    try app.inbox.save(resolved)
+                    waiting[index].entry = resolved
+                } catch {
+                    report("Could not resolve the offline recording account", error: error, entry: entry)
+                    stillWaiting = true
+                }
+            }
+        }
         offlineDictations = waiting.compactMap { source, entry in
-            guard owner != nil, source.inbox.root == app.inbox.root, entry.owner == nil,
+            guard owner != nil, source.inbox.root == app.inbox.root, entry.owner == nil, entry.pendingOwner == nil,
                   DictationInbox.isAdoptable(entry, launch: launch, after: source.abandonedAfter) else { return nil }
             return OfflineDictation(id: entry.id, startedAt: entry.startedAt, partition: dataStore.partitionID)
         }
@@ -323,7 +348,6 @@ final class UnfinishedDictations {
             if !waiting.isEmpty { dataStore.refreshAccount() }
             return !waiting.isEmpty
         }
-        var stillWaiting = false
         for (source, found) in waiting where found.owner == owner {
             guard busy.insert(found.id).inserted else { continue }
             defer { busy.remove(found.id) }

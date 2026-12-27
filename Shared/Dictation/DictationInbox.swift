@@ -22,6 +22,7 @@ nonisolated struct DictationEntry: Codable, Equatable, Sendable {
     let startedAt: Date
     var archive: Archive
     var owner: String?
+    var pendingOwner: String?
     var state: State
     var lease: CaptureLease
     var durationMilliseconds: Int?
