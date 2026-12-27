@@ -227,6 +227,21 @@ class ReviewPolicyTests(unittest.TestCase):
         with patch.object(asc, "api", side_effect=api):
             self.assertEqual((None, "0.9.0"), asc.draft_version("app", "IOS", "0.14.3"))
 
+    def test_a_prepared_first_version_stays_manual(self):
+        def api(method, path, data=None, **params):
+            if method != "GET":
+                raise AssertionError(f"{method} {path}")
+            if path == "apps/app/appStoreVersions":
+                return [{"id": "draft", "attributes": {"appVersionState": "READY_FOR_REVIEW", "versionString": "1.2.0"}}]
+            if path == "apps/app/subscriptionGroups":
+                return [{"id": "group"}]
+            if path == "subscriptionGroups/group/subscriptions":
+                return [{"attributes": {"state": state}}]
+
+        for version, state in (("1.2.0", "READY_TO_SUBMIT"), ("1.2.1", "WAITING_FOR_REVIEW")):
+            with self.subTest(version=version, state=state), patch.object(asc, "api", side_effect=api):
+                self.assertEqual((None, None), asc.draft_version("app", "IOS", version))
+
     def test_a_newer_tag_deletes_its_versions_item_from_an_unsubmitted_draft(self):
         writes = []
 
@@ -334,6 +349,39 @@ class ReviewPolicyTests(unittest.TestCase):
         self.assertEqual({"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": "new"}},
                           "appStoreVersion": {"data": {"type": "appStoreVersions", "id": "version"}}}, writes[1][2]["relationships"])
         self.assertEqual({"submitted": True}, writes[2][2]["attributes"])
+
+
+class FirstSubscriptionTests(unittest.TestCase):
+    def submits(self, states, released):
+        def api(method, path, data=None, **params):
+            if path == "apps/app/assetLibrary":
+                return {"id": "library"}
+            if path == "apps/app/subscriptionGroups":
+                return [{"id": "group"}]
+            if path == "subscriptionGroups/group/subscriptions":
+                return [{"attributes": {"state": state}} for state in states]
+            return []
+
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(asc, "draft_version", return_value=("draft", released)), \
+                patch.object(asc.subprocess, "check_output", return_value=""), \
+                patch.object(asc, "api", side_effect=api), \
+                patch.object(asc, "update_listing", return_value={}) as listing, \
+                patch.object(asc, "wait", return_value="build"), \
+                patch.object(asc, "submit_for_review") as submit:
+            asc.app_store("app", "MAC_OS", "1.2.0", "9105", temporary, write_listing(Path(temporary) / "listing"), NOTES)
+        expected = {"en-US": "Fixed a thing.", "sv": "Fixade en sak."} if released else None
+        self.assertEqual(expected, listing.call_args.args[5])
+        return submit.called
+
+    def test_first_version_with_subscriptions_stays_manual(self):
+        self.assertFalse(self.submits(["READY_TO_SUBMIT", "READY_TO_SUBMIT"], released=None))
+
+    def test_an_app_with_an_approved_subscription_submits_the_version(self):
+        self.assertTrue(self.submits(["APPROVED", "READY_TO_SUBMIT"], released="1.1.0"))
+
+    def test_an_app_without_subscriptions_to_submit_submits_the_version(self):
+        self.assertTrue(self.submits(["MISSING_METADATA"], released="1.1.0"))
 
 
 class StoreNotesTests(unittest.TestCase):
