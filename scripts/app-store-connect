@@ -19,9 +19,6 @@ EDITABLE = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADAT
 IN_REVIEW = {"WAITING_FOR_REVIEW", "IN_REVIEW"}
 OPEN_SUBMISSIONS = "READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES,CANCELING"
 RELEASED = {"READY_FOR_DISTRIBUTION", "PROCESSING_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_VERSION"}
-SUBSCRIPTIONS_PENDING = {"READY_TO_SUBMIT", "DEVELOPER_ACTION_NEEDED", "REJECTED",
-                         "WAITING_FOR_REVIEW", "IN_REVIEW", "PENDING_BINARY_APPROVAL"}
-SUBSCRIPTIONS_APPROVED = {"APPROVED", "DEVELOPER_REMOVED_FROM_SALE", "REMOVED_FROM_SALE"}
 IN_BETA = {"WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"}
 EDITABLE_INFO = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED"}
 LISTING_LIMITS = {"name": 30, "subtitle": 30, "keywords": 100, "description": 4000}
@@ -98,7 +95,8 @@ def parse(version):
 def draft_version(app, platform, version):
     versions = api("GET", f"apps/{app}/appStoreVersions", **{"filter[platform]": platform, "limit": 200})
     unreleased = [v for v in versions if v["attributes"]["appVersionState"] not in RELEASED]
-    released = len(unreleased) < len(versions)
+    released = max((v["attributes"]["versionString"] for v in versions if v["attributes"]["appVersionState"] in RELEASED),
+                   key=parse, default=None)
     if not unreleased:
         return api("POST", "appStoreVersions", {"type": "appStoreVersions",
                    "attributes": {"platform": platform, "versionString": version, "releaseType": "MANUAL"},
@@ -109,9 +107,6 @@ def draft_version(app, platform, version):
         sys.exit(f"App Store version {name} is newer than {version}.")
     if state in IN_REVIEW and name == version:
         print(f"::notice::App Store version {version} is already {state}.", file=sys.stderr)
-        return None, released
-    if released and state in IN_REVIEW | {"READY_FOR_REVIEW"} and awaits_first_subscriptions(app):
-        print(f"::notice::App Store version {name} is {state} while the app's first subscriptions await review; they go to App Review with a version only on the website, so {version} waits.", file=sys.stderr)
         return None, released
     if released and state == "READY_FOR_REVIEW" and name == version:
         submit_for_review(app, platform, draft["id"], version)
@@ -155,12 +150,6 @@ def withdraw(app, platform, version_id, name):
         sys.exit(f"App Store version {name} is in review, but its review submission is {state or 'missing'}; inspect App Review.")
     wait(f"Removing {name} from review", lambda: api("GET", f"appStoreVersions/{version_id}")["attributes"]["appVersionState"] in EDITABLE or None)
     print(f"Removed App Store version {name} from review.", file=sys.stderr)
-
-
-def awaits_first_subscriptions(app):
-    states = {subscription["attributes"]["state"] for group in api("GET", f"apps/{app}/subscriptionGroups", limit=200)
-              for subscription in api("GET", f"subscriptionGroups/{group['id']}/subscriptions", limit=200)}
-    return bool(states & SUBSCRIPTIONS_PENDING) and not states & SUBSCRIPTIONS_APPROVED
 
 
 def submit_for_review(app, platform, version_id, version):
@@ -219,6 +208,20 @@ def notes_by_locale(text, primary, locales):
         wanted = ", ".join(f"[{locale}]" for locale in sorted(expected - {None}))
         sys.exit(f"The release notes need {primary} lines first, then one non-empty section for each other App Store language: {wanted}.")
     return {primary if locale is None else locale: value for locale, value in notes.items()}
+
+
+def store_notes(version, released, localized, primary, locales):
+    tags = subprocess.check_output(
+        ["git", "tag", "--merged", f"refs/tags/{version}", "--format=%(objecttype) %(refname:strip=2)"], text=True
+    )
+    skipped = [tag for kind, tag in (line.split(" ", 1) for line in tags.splitlines())
+               if kind == "tag" and re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag)
+               and parse(released) < parse(tag) < parse(version)]
+    sections = [localized]
+    for tag in sorted(skipped, key=parse, reverse=True):
+        message = subprocess.check_output(["git", "tag", "-l", "--format=%(contents)", tag], text=True)
+        sections.append(notes_by_locale(message, primary, locales))
+    return {locale: "\n".join(section[locale] for section in sections) for locale in locales}
 
 
 def update_listing(app, version_id, primary, urls, locales, notes):
@@ -416,6 +419,8 @@ def app_store(app, platform, version, number, screenshots, listing, notes):
     version_id, released = draft_version(app, platform, version)
     if version_id is None:
         return
+    if released:
+        localized = store_notes(version, released, localized, primary, locales)
     library = api("GET", f"apps/{app}/assetLibrary")["id"]
     images = {}
     created = queue.SimpleQueue()
@@ -448,8 +453,6 @@ def app_store(app, platform, version, number, screenshots, listing, notes):
     wait("The screenshots", lambda: processed_screenshots(placements))
     if not released:
         print(f"::notice::App Store version {version} for {platform} is ready for the app's first App Review submission, which stays manual.", file=sys.stderr)
-    elif awaits_first_subscriptions(app):
-        print(f"::notice::App Store version {version} for {platform} is ready to submit with the app's first subscriptions, which App Store Connect accepts only on its website.", file=sys.stderr)
     else:
         submit_for_review(app, platform, version_id, version)
 
