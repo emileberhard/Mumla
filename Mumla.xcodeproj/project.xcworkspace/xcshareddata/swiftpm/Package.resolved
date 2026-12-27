@@ -1,13 +1,13 @@
 {
-  "originHash" : "ee2b2ac2349cbaa6126dcaa477b1c20516fad81a9277bdd91eee2909653521bb",
+  "originHash" : "3b795b5e79e21fd70eabe2aff88c84452638caf2247d12d4677e6ba33aed3fcd",
   "pins" : [
     {
       "identity" : "speechkit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/emileberhard/SpeechKit.git",
       "state" : {
-        "revision" : "6adeb263ce23aaea29b6610afe63372c72daf659",
-        "version" : "0.17.1"
+        "revision" : "18960e3d903eb7c8a3e308b3c941fc36b5e5613a",
+        "version" : "0.18.0"
       }
     }
   ],
