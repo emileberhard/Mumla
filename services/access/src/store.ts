@@ -203,10 +203,9 @@ export class AccessStore {
       this.db.exec(subscriptionSchema);
       this.db.exec(activitySchema);
       validateDatabase(this.db, "required");
-      const recovery = this.db
-        .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM grants")
-        .get()?.count;
-      if (recovery === undefined) throw new Error("Missing recovery count");
+      const recovery = this.requiredRow<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM grants",
+      ).count;
       this.recoveredReservations = recovery;
       while (
         this.db
@@ -226,18 +225,22 @@ export class AccessStore {
     this.checkCapacity();
   }
 
+  private requiredRow<T>(sql: string, ...values: (string | number)[]): T {
+    const row = this.db.query<T, (string | number)[]>(sql).get(...values);
+    if (row === null) throw new Error("Missing required row");
+    return row;
+  }
+
   private storage() {
-    const pages = this.db
-      .query<{ page_count: number }, []>("PRAGMA page_count")
-      .get()?.page_count;
-    const free = this.db
-      .query<{ freelist_count: number }, []>("PRAGMA freelist_count")
-      .get()?.freelist_count;
-    const limit = this.db
-      .query<{ max_page_count: number }, []>("PRAGMA max_page_count")
-      .get()?.max_page_count;
-    if (pages === undefined || free === undefined || limit === undefined)
-      throw new Error("Missing storage capacity");
+    const pages = this.requiredRow<{ page_count: number }>(
+      "PRAGMA page_count",
+    ).page_count;
+    const free = this.requiredRow<{ freelist_count: number }>(
+      "PRAGMA freelist_count",
+    ).freelist_count;
+    const limit = this.requiredRow<{ max_page_count: number }>(
+      "PRAGMA max_page_count",
+    ).max_page_count;
     return { used: pages - free, limit };
   }
 
@@ -359,12 +362,11 @@ export class AccessStore {
             .query("INSERT INTO subject_starts VALUES (?, ?, NULL)")
             .run(subject, utcDay(now));
         }
-        const count = this.db
-          .query<{ count: number }, [string, number]>(
-            "SELECT COUNT(*) AS count FROM sessions WHERE subject = ? AND expires > ?",
-          )
-          .get(subject, now)?.count;
-        if (count === undefined) throw new Error("Missing session count");
+        const count = this.requiredRow<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM sessions WHERE subject = ? AND expires > ?",
+          subject,
+          now,
+        ).count;
         if (count >= 32) {
           const oldest = this.db
             .query<{ id: string }, [string, number]>(
@@ -448,18 +450,16 @@ export class AccessStore {
           "SELECT used_samples FROM usage WHERE subject = ? AND period = ?",
         )
         .get(subject, start)?.used_samples ?? 0;
-    const inFlight = this.db
-      .query<{ samples: number }, [string, string]>(
-        "SELECT COALESCE(SUM(limit_samples), 0) AS samples FROM grants WHERE subject = ? AND period = ?",
-      )
-      .get(subject, start)?.samples;
-    if (inFlight === undefined) throw new Error("Missing in-flight total");
-    const entitlement = this.db
-      .query<{ production: number | null }, [string, number]>(
-        "SELECT MAX(environment = 'Production') AS production FROM subscriptions WHERE owner = ? AND expires > ? AND revoked IS NULL",
-      )
-      .get(subject, now)?.production;
-    if (entitlement === undefined) throw new Error("Missing plan");
+    const inFlight = this.requiredRow<{ samples: number }>(
+      "SELECT COALESCE(SUM(limit_samples), 0) AS samples FROM grants WHERE subject = ? AND period = ?",
+      subject,
+      start,
+    ).samples;
+    const entitlement = this.requiredRow<{ production: number | null }>(
+      "SELECT MAX(environment = 'Production') AS production FROM subscriptions WHERE owner = ? AND expires > ? AND revoked IS NULL",
+      subject,
+      now,
+    ).production;
     const base =
       this.policy.subjectOverrides[subject] ?? this.policy.freeMonthlySeconds;
     const pro =
@@ -499,12 +499,10 @@ export class AccessStore {
           allowance.limit_seconds - allowance.used_seconds,
         );
         if (remaining < 1) throw new AccessError(402, "allowance_exhausted");
-        const active = this.db
-          .query<{ count: number }, [string]>(
-            "SELECT COUNT(*) AS count FROM grants WHERE subject = ?",
-          )
-          .get(session.subject)?.count;
-        if (active === undefined) throw new Error("Missing grant count");
+        const active = this.requiredRow<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM grants WHERE subject = ?",
+          session.subject,
+        ).count;
         if (active >= 2) throw new AccessError(409, "allowance_busy");
         const samples = Math.min(maximumSeconds, remaining) * sampleRate;
         const { token: grant, hash } = credential();
