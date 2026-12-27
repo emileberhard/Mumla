@@ -69,9 +69,7 @@ echo "==> Deleting installations"
 for path in \
     "/Applications/Mumla.app" \
     "/Applications/Mumla Dev.app" \
-    "$HOME/Desktop/Mumla-backups" \
-    "/tmp/wcmac-dd" \
-    "/tmp/wcmac-devid-dd"; do
+    "/tmp/wcmac-dd"; do
     if [ -e "$path" ]; then
         rm -rf "$path"
         echo "removed $path"
