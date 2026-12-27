@@ -10,7 +10,9 @@ nonisolated struct HistoryCloudRecord: Sendable {
     let providerDisplayName: String
     let deviceName: String
     let audioRecordingID: UUID?
+}
 
+nonisolated extension HistoryCloudRecord {
     init(entry: HistoryEntry) {
         self.init(
             id: entry.id,
@@ -20,22 +22,6 @@ nonisolated struct HistoryCloudRecord: Sendable {
             deviceName: entry.deviceName,
             audioRecordingID: entry.audioRecordingID
         )
-    }
-
-    init(
-        id: UUID,
-        text: String,
-        createdAt: Date,
-        providerDisplayName: String,
-        deviceName: String,
-        audioRecordingID: UUID? = nil
-    ) {
-        self.id = id
-        self.text = text
-        self.createdAt = createdAt
-        self.providerDisplayName = providerDisplayName
-        self.deviceName = deviceName
-        self.audioRecordingID = audioRecordingID
     }
 }
 
@@ -92,25 +78,9 @@ nonisolated struct VocabularyCloudRecord: Sendable, Equatable {
     let modifiedAt: Date
     let isDeleted: Bool
     let systemFields: Data?
+}
 
-    init(
-        id: String,
-        text: String,
-        normalizedText: String,
-        createdAt: Date,
-        modifiedAt: Date,
-        isDeleted: Bool,
-        systemFields: Data?
-    ) {
-        self.id = id
-        self.text = text
-        self.normalizedText = normalizedText
-        self.createdAt = createdAt
-        self.modifiedAt = modifiedAt
-        self.isDeleted = isDeleted
-        self.systemFields = systemFields
-    }
-
+nonisolated extension VocabularyCloudRecord {
     init(entry: VocabularyEntry) {
         self.init(
             id: entry.id,

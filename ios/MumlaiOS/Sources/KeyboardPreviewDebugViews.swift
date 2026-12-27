@@ -105,55 +105,15 @@ enum KeyboardPreviewScenario: String, CaseIterable, Identifiable {
     var snapshot: KeyboardPreviewSnapshot {
         switch self {
         case .start:
-            KeyboardPreviewSnapshot(
-                phase: .idle,
-                appIsAlive: false,
-                sessionActive: false,
-                audioLevel: 0,
-                errorMessage: "",
-                hasFullAccess: true,
-                needsInputModeSwitchKey: false
-            )
+            KeyboardPreviewSnapshot(appIsAlive: false, sessionActive: false)
         case .idle:
-            KeyboardPreviewSnapshot(
-                phase: .idle,
-                appIsAlive: true,
-                sessionActive: true,
-                audioLevel: 0,
-                errorMessage: "",
-                hasFullAccess: true,
-                needsInputModeSwitchKey: false
-            )
+            KeyboardPreviewSnapshot()
         case .recording:
-            KeyboardPreviewSnapshot(
-                phase: .recording,
-                appIsAlive: true,
-                sessionActive: true,
-                audioLevel: 0.72,
-                errorMessage: "",
-                hasFullAccess: true,
-                needsInputModeSwitchKey: false
-            )
+            KeyboardPreviewSnapshot(phase: .recording, audioLevel: 0.72)
         case .processing:
-            KeyboardPreviewSnapshot(
-                phase: .processing,
-                appIsAlive: true,
-                sessionActive: true,
-                audioLevel: 0,
-                errorMessage: "",
-                hasFullAccess: true,
-                needsInputModeSwitchKey: false
-            )
+            KeyboardPreviewSnapshot(phase: .processing)
         case .error:
-            KeyboardPreviewSnapshot(
-                phase: .error,
-                appIsAlive: true,
-                sessionActive: true,
-                audioLevel: 0,
-                errorMessage: "Something went wrong",
-                hasFullAccess: true,
-                needsInputModeSwitchKey: false
-            )
+            KeyboardPreviewSnapshot(phase: .error, errorMessage: "Something went wrong")
         }
     }
 }

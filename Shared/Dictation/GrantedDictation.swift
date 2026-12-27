@@ -163,7 +163,7 @@ nonisolated final class GrantedDictation: Sendable {
 
     @concurrent static func transcribe(original url: URL, request: DictationRequest, grants: any DictationGrants,
                                        voice: OnlyMyVoice?, unclaimed: AccessGrant? = nil) async -> DictationOutcome {
-        let model = TranscriptionProviderType.dictation.batchResultModelID
+        let model = TranscriptionProviderType.dictationBatchResultModelID
         let samples: Int
         do {
             let recorded = try OriginalAudioReader(url: url).sampleCount

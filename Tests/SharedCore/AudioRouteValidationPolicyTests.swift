@@ -2,43 +2,13 @@ import Testing
 
 @Suite("Audio route validation policy")
 struct AudioRouteValidationPolicyTests {
-    @Test func defersWhileTheBuiltInMicrophoneRouteIsStillBeingApplied() {
-        let route = AudioInputRouteState(
-            builtInMicrophoneAvailable: true,
-            routeHasInputs: false,
-            routesBuiltInMicrophone: false
-        )
-
-        #expect(AudioRouteValidationPolicy.shouldDeferBuiltInMicrophoneValidation(route: route, interruptionActive: false))
-    }
-
-    @Test func validatesImmediatelyWhenTheBuiltInMicrophoneIsUnavailable() {
-        let route = AudioInputRouteState(
-            builtInMicrophoneAvailable: false,
-            routeHasInputs: false,
-            routesBuiltInMicrophone: false
-        )
-
-        #expect(!AudioRouteValidationPolicy.shouldDeferBuiltInMicrophoneValidation(route: route, interruptionActive: false))
-    }
-
-    @Test func validatesImmediatelyWhenAnotherInputIsRouted() {
-        let route = AudioInputRouteState(
-            builtInMicrophoneAvailable: true,
-            routeHasInputs: true,
-            routesBuiltInMicrophone: false
-        )
-
-        #expect(!AudioRouteValidationPolicy.shouldDeferBuiltInMicrophoneValidation(route: route, interruptionActive: false))
-    }
-
-    @Test func defersDuringAnInterruption() {
-        let route = AudioInputRouteState(
-            builtInMicrophoneAvailable: false,
-            routeHasInputs: false,
-            routesBuiltInMicrophone: false
-        )
-
-        #expect(AudioRouteValidationPolicy.shouldDeferBuiltInMicrophoneValidation(route: route, interruptionActive: true))
+    @Test(arguments: [
+        (AudioInputRouteState(builtInMicrophoneAvailable: true, routeHasInputs: false, routesBuiltInMicrophone: false), false, true),
+        (AudioInputRouteState(builtInMicrophoneAvailable: false, routeHasInputs: false, routesBuiltInMicrophone: false), false, false),
+        (AudioInputRouteState(builtInMicrophoneAvailable: true, routeHasInputs: true, routesBuiltInMicrophone: false), false, false),
+        (AudioInputRouteState(builtInMicrophoneAvailable: false, routeHasInputs: false, routesBuiltInMicrophone: false), true, true),
+    ])
+    func defersOnlyWhileTheRouteIsBeingAppliedOrInterrupted(route: AudioInputRouteState, interruptionActive: Bool, defers: Bool) {
+        #expect(AudioRouteValidationPolicy.shouldDeferBuiltInMicrophoneValidation(route: route, interruptionActive: interruptionActive) == defers)
     }
 }

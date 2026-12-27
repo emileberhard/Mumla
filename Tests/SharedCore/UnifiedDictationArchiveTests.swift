@@ -29,7 +29,7 @@ struct UnifiedDictationArchiveTests {
         #expect(try await host.localOriginals().isEmpty)
         let text = "Synthetic transcript."
         let raw = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: Date(timeIntervalSince1970: 1_000), kind: .providerOutput,
-            text: text, model: TranscriptionProviderType.dictation.batchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
+            text: text, model: TranscriptionProviderType.dictationBatchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
         try await library.addResult(raw)
         let local = try #require(try await library.entry(for: capture.id))
         #expect(local.capture.account?.accountIdentifier == "synthetic-account")
@@ -38,7 +38,7 @@ struct UnifiedDictationArchiveTests {
         #expect(try await host.localOriginals().map(\.url) == [original])
 
         let retranscribed = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: raw.createdAt + 1, kind: .providerOutput,
-            text: text, model: TranscriptionProviderType.dictation.batchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
+            text: text, model: TranscriptionProviderType.dictationBatchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
         let merged = try DictationLibraryReceiver.merge(
             local: local,
             remote: DictationArchiveEntry(capture: local.capture, results: [retranscribed], originalURL: nil, published: true)

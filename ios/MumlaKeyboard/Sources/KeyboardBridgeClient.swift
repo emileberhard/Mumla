@@ -407,6 +407,6 @@ nonisolated struct KeyboardPreviewSnapshot: Equatable, Sendable {
     var errorMessage = ""
     var access: KeyboardAccessState = .available
     var hasFullAccess = true
-    var needsInputModeSwitchKey = true
+    var needsInputModeSwitchKey = false
 }
 #endif

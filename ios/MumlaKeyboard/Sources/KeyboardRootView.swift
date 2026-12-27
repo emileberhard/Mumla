@@ -55,12 +55,6 @@ private enum KeyboardPalette {
             : Color(red: 0.67, green: 0.70, blue: 0.75)
     }
 
-    static func specialKeyUIColor(for colorScheme: ColorScheme) -> UIColor {
-        colorScheme == .dark
-            ? UIColor(red: 66.0 / 255.0, green: 66.0 / 255.0, blue: 66.0 / 255.0, alpha: 1)
-            : UIColor(red: 0.67, green: 0.70, blue: 0.75, alpha: 1)
-    }
-
     static func pressedKey(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
             ? Color(red: 0.38, green: 0.38, blue: 0.40)

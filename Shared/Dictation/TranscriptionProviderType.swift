@@ -23,7 +23,7 @@ nonisolated enum TranscriptionProviderType: String, CaseIterable, Sendable {
 
     static func displayName(libraryModelID model: String) -> String {
         switch model {
-        case dictation.libraryModelID, dictation.batchResultModelID: dictationDisplayName
+        case dictation.libraryModelID, dictationBatchResultModelID: dictationDisplayName
         case azureMAITranscribe2.libraryModelID: "Microsoft MAI-Transcribe-2 (Clean)"
         default: model
         }
@@ -64,15 +64,7 @@ nonisolated enum TranscriptionProviderType: String, CaseIterable, Sendable {
         }
     }
 
-    var batchResultModelID: String {
-        switch self {
-        case .openAIRealtimeWhisper: Self.openAIGpt4oMiniTranscribe.libraryModelID
-        case .elevenLabsScribeV2Realtime: Self.elevenLabsScribeV2.libraryModelID
-        case .gemini35TranscribeLive: Self.gemini35Transcribe.libraryModelID
-        default: libraryModelID.replacingOccurrences(of: "/realtime", with: "/batch")
-            .replacingOccurrences(of: "/progressive", with: "/batch")
-        }
-    }
+    static let dictationBatchResultModelID = dictation.libraryModelID.replacingOccurrences(of: "/progressive", with: "/batch")
 
     init?(libraryModelID: String) {
         guard let value = Self.allCases.first(where: { $0.libraryModelID == libraryModelID }) else { return nil }

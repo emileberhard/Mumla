@@ -19,16 +19,6 @@ struct AllowanceView: View {
     }
 }
 
-extension MumlaAccess.State {
-    var isWorthNoticing: Bool {
-        switch self {
-        case .iCloudUnavailable: true
-        case .available(let allowance): allowance.isRunningLow
-        case .checking, .serviceUnavailable: false
-        }
-    }
-}
-
 extension MumlaAccess.Allowance {
     var isRunningLow: Bool {
         remaining <= .seconds(600)

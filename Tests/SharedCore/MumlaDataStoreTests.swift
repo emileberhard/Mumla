@@ -244,7 +244,8 @@ final class MumlaDataStoreTests {
             text: "hello från Lund",
             createdAt: Date(timeIntervalSince1970: 1_788_000_000),
             providerDisplayName: "Provider",
-            deviceName: "Device"
+            deviceName: "Device",
+            audioRecordingID: nil
         )
 
         let record = HistoryCloudSchema.makeRecord(from: value)

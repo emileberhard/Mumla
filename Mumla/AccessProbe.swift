@@ -26,12 +26,10 @@ enum AccessProbe {
         var concurrentGrants: Concurrency?
         var boundedCompletion: Transcription?
         var pacedCancellation: Cancellation?
-        var proofLifetime: ProofLifetime?
         var failure: String?
         var passed = false
 
         var allPassed: Bool {
-            if let proofLifetime { return health?.ready == true && proofLifetime.expired?.rejectedAsIdentity == true }
             return health?.ready == true && enrolledNatively && freshProof?.status == 201
                 && replayedProof != nil && forgedProof?.rejectedAsIdentity == true
                 && transcribeAgain?.passed == true && grantedRealtime?.passed == true
@@ -46,7 +44,6 @@ enum AccessProbe {
     private struct Health: Codable { let version: String; let commit: String; let ready: Bool }
     private struct Rejection: Encodable { let status: Int; let code: String?; var rejectedAsIdentity: Bool { status == 401 && code == "invalid_identity" } }
     private struct Transcription: Encodable { let audioSeconds: Double; let streamedSeconds: Double; let finishToFinalMilliseconds: Int; let characters: Int; let anchors: Int; var reachedBound = false; var passed: Bool { anchors >= 2 } }
-    private struct ProofLifetime: Encodable { var acceptedAtMinutes: [Int] = []; var expiredAtMinutes: Int?; var expired: Rejection? }
     private struct Concurrency: Encodable {
         let expectedSeconds: Int; let secondSeconds: Int; let thirdRefusedAsBusy: Bool; let inFlight: InFlight
         var passed: Bool {
@@ -108,12 +105,6 @@ enum AccessProbe {
         let transport = AccessWire.makeTransport()
         let (healthData, _) = try await transport.data(from: configuration.origin.appending(path: "healthz"))
         receipt.health = try JSONDecoder().decode(Health.self, from: healthData)
-        if let minutes = ProcessInfo.processInfo.environment["MUMLA_ACCESS_PROBE_PROOF_LIFETIME_MINUTES"].flatMap(Int.init) {
-            receipt.stage = "proof-lifetime"
-            receipt.proofLifetime = try await proofLifetime(configuration, transport: transport, maximumMinutes: minutes)
-            return
-        }
-
         let store = ProbeSessionStore()
         guard let client = AccessClient.live(store: store) else { throw AccessFailure.serviceUnavailable }
         do {
@@ -359,26 +350,6 @@ enum AccessProbe {
             let allowance = try await client.allowance()
             if allowance.used > before.used || ContinuousClock.now > deadline { return allowance }
             try await Task.sleep(for: .seconds(1))
-        }
-    }
-
-    private static func proofLifetime(_ configuration: AccessConfiguration, transport: URLSession, maximumMinutes: Int) async throws -> ProofLifetime {
-        let proof = try await CloudKitAccessIdentity(configuration).webAuthToken()
-        let started = ContinuousClock.now
-        var lifetime = ProofLifetime()
-        while true {
-            let minutes = Int(started.duration(to: .now) / .seconds(60))
-            let enrollment = try await enroll(proof, origin: configuration.origin, transport: transport)
-            if let token = enrollment.token {
-                await revoke(token, origin: configuration.origin, transport: transport)
-                lifetime.acceptedAtMinutes.append(minutes)
-            } else {
-                lifetime.expiredAtMinutes = minutes
-                lifetime.expired = enrollment.rejection
-                return lifetime
-            }
-            guard minutes + 10 <= maximumMinutes else { return lifetime }
-            try await Task.sleep(for: .seconds(600))
         }
     }
 

@@ -421,15 +421,13 @@ final class UnifiedDictationLibrary {
         }
         let task = Task { [self] in
             defer { publicationTask = nil; publicationRequested = false; work.end() }
-            do {
-                var status: DictationPublicationStatus
-                repeat {
-                    try Task.checkCancellation()
-                    publicationRequested = false
-                    status = try await performPublication()
-                } while publicationRequested
-                return status
-            }
+            var status: DictationPublicationStatus
+            repeat {
+                try Task.checkCancellation()
+                publicationRequested = false
+                status = try await store.publishPending()
+            } while publicationRequested
+            return status
         }
         publicationTask = task
         return task
@@ -438,10 +436,6 @@ final class UnifiedDictationLibrary {
     @discardableResult
     func publish() async throws -> DictationPublicationStatus {
         try await requestPublication().value
-    }
-
-    private func performPublication() async throws -> DictationPublicationStatus {
-        try await store.publishPending()
     }
 
     private func logPublication(_ outcome: DictationPublicationOutcome, previous: DictationPublicationStatus?) {

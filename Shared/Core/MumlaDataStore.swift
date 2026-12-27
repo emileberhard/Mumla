@@ -304,8 +304,6 @@ final class MumlaDataStore {
         case "status":
             output["historyCount"] = try context.fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden }))
             output["recordingCount"] = try context.fetchCount(FetchDescriptor<AudioRecording>())
-            output["pendingHistoryChanges"] = try context.fetchCount(FetchDescriptor<HistorySyncChange>())
-            output["pendingAudioChunks"] = try context.fetchCount(FetchDescriptor<AudioSyncChange>())
             output["legacy"] = try JSONSerialization.jsonObject(with: encoder.encode(inspectLegacyData(lease: lease)))
         case "dictionary-list":
             output["terms"] = try activeVocabularyEntries().map(\.text)

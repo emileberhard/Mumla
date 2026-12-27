@@ -125,13 +125,6 @@ nonisolated enum DictationBridge {
         defaults.set([boot, String(uptime), foreground ? "foreground" : "background"], forKey: DefaultsKey.liveness)
     }
 
-    static func clearLiveness() {
-        guard let defaults = sharedDefaults else { return }
-        defaults.removeObject(forKey: DefaultsKey.liveness)
-        defaults.synchronize()
-        DarwinNotifications.post(Event.stateChanged)
-    }
-
     static func appIsLive(defaults: UserDefaults, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         liveLease(defaults: defaults, uptime: uptime) != nil
     }

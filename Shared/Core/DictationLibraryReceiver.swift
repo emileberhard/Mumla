@@ -59,10 +59,6 @@ actor DictationLibraryReceiver {
         Task { _ = await request(.full) }
     }
 
-    nonisolated func scheduleLocal() {
-        Task { _ = await request(.local) }
-    }
-
     nonisolated func localCapturesChanged() {
         Task {
             await markLocalChanges()
