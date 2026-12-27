@@ -17,7 +17,7 @@ from pathlib import Path
 
 BUNDLE = "emileberhard.WisprClone.ios"
 RELATIVE_ROOT = "Library/Application Support/WisprClone/AgentCommands"
-REPEATABLE_READS = {"status", "list", "search", "audio"}
+REPEATABLE_READS = {"status", "list", "search", "audio", "dictionary-list", "dictionary-suggestions"}
 
 
 class Failure(Exception):
@@ -250,8 +250,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 0 < args.timeout <= 600:
         raise Failure("arguments", "Timeout must be between 0 and 600 seconds.")
+    if args.operation in ("list", "search"):
+        if not 1 <= args.limit <= 200:
+            raise Failure("arguments", "--limit must be between 1 and 200.")
+        if args.offset < 0:
+            raise Failure("arguments", "--offset must be nonnegative.")
     if args.operation == "audio" and args.output.expanduser().exists():
         raise Failure("output", "The output already exists. Choose a new path.")
+    suboperation = getattr(args, f"{args.operation}_operation", None)
+    operation = "-".join(filter(None, (args.operation, suboperation)))
     with tempfile.TemporaryDirectory(prefix="mumla-command-") as name:
         temporary = Path(name)
         if args.operation == "result":
@@ -259,8 +266,6 @@ def main(argv=None):
             result = read_response(args, identifier, temporary)
         else:
             identifier = str(uuid.uuid4()).upper()
-            suboperation = getattr(args, f"{args.operation}_operation", None)
-            operation = "-".join(filter(None, (args.operation, suboperation)))
             request = {
                 "formatVersion": 1,
                 "createdAt": time.time(),
@@ -319,7 +324,7 @@ def main(argv=None):
         if args.operation == "audio" and result["ok"]:
             export_audio(args, result, temporary)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True), flush=True)
-        if args.operation in REPEATABLE_READS and not args.device:
+        if operation in REPEATABLE_READS and not args.device:
             shutil.rmtree(Path.home() / RELATIVE_ROOT / identifier)
         return 0 if result["ok"] else 1
 
