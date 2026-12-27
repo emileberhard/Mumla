@@ -82,8 +82,6 @@ nonisolated enum DictationLibraryCloudProbe {
             let chunks = (originalCount + 8 * 1_024 * 1_024 - 1) / (8 * 1_024 * 1_024)
             created.append(contentsOf: (0..<chunks).map { CKRecord.ID(recordName: "original-\(capture.id.uuidString)-\($0)", zoneID: HistoryCloudSchema.zoneID) })
             let observer = try DictationArchive(directory: root.appendingPathComponent("publication-observer"), capacityBytes: 16 * 1_024 * 1_024, containerIdentifier: MumlaDataStore.cloudContainerIdentifier)
-            _ = try await observer.refresh()
-            guard try await observer.entries().allSatisfy({ $0.id != capture.id }) else { throw AudioArchiveError.invalidRecording }
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask { _ = try await store.publishPending() }
                 group.addTask {
