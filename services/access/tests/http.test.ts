@@ -153,17 +153,19 @@ test("one account cannot hold the data pool and its grant bodies time out prompt
   }
 });
 
+function enrollment(
+  body: string | ReadableStream = '{"web_auth_token":"apple-proof"}',
+) {
+  return new Request("http://localhost/v1/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+}
+
 test("rate limit counts each origin alone, with no shared budget, and limits IPv6 per /64 and /48", async () => {
   const { service } = await startService(async () => new Response());
-  const enroll = (ip: string | null) =>
-    service.handle(
-      new Request("http://localhost/v1/sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: '{"web_auth_token":"apple-proof"}',
-      }),
-      ip,
-    );
+  const enroll = (ip: string | null) => service.handle(enrollment(), ip);
   for (let count = 0; count < 9; count++)
     expect((await enroll("192.0.2.1")).status).toBe(201);
   for (let count = 0; count < 3; count++) {
@@ -191,15 +193,7 @@ test("rate limit counts each origin alone, with no shared budget, and limits IPv
 
 test("a full origin table forgets its oldest origin instead of refusing new ones", async () => {
   const { service } = await startService(async () => new Response());
-  const junk = (ip: string) =>
-    service.handle(
-      new Request("http://localhost/v1/sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      }),
-      ip,
-    );
+  const junk = (ip: string) => service.handle(enrollment("{}"), ip);
   const exhaust = async (ip: string) => {
     for (let count = 0; count < 10; count++)
       expect((await junk(ip)).status).toBe(400);
@@ -212,14 +206,7 @@ test("a full origin table forgets its oldest origin instead of refusing new ones
         .status,
     ).toBe(400);
   await exhaust("198.51.100.2");
-  const response = await service.handle(
-    new Request("http://localhost/v1/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: '{"web_auth_token":"apple-proof"}',
-    }),
-    "198.51.100.7",
-  );
+  const response = await service.handle(enrollment(), "198.51.100.7");
   expect(response.status).toBe(201);
   expect((await junk("198.51.100.1")).status).toBe(400);
   expect((await junk("198.51.100.2")).status).toBe(429);
@@ -236,14 +223,7 @@ test("missing or invalid enrollment IP refuses only that request and rate-limits
   const log = spyOn(console, "error").mockImplementation(() => {});
   try {
     for (const ip of [null, "invalid", "::1%lo0"]) {
-      const response = await service.handle(
-        new Request("http://localhost/v1/sessions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: '{"web_auth_token":"apple-proof"}',
-        }),
-        ip,
-      );
+      const response = await service.handle(enrollment(), ip);
       expect(response.status).toBe(503);
       expect(await response.json()).toEqual({
         error: { code: "service_unavailable" },
@@ -314,11 +294,7 @@ test("stalled enrollments have separate bounded slots and cannot starve data or 
       (await call("/internal/reopen", "POST", config.operatorToken)).status,
     ).toBe(200);
     const expired = await service.handle(
-      new Request("http://localhost/v1/sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: new ReadableStream(),
-      }),
+      enrollment(new ReadableStream()),
       "192.0.2.100",
     );
     expect(expired.status).toBe(408);
