@@ -196,7 +196,7 @@ def main(argv=None):
     parser.add_argument("--timeout", type=float, default=120)
     operations = parser.add_subparsers(dest="operation", required=True)
     status = operations.add_parser("status")
-    status.add_argument("--deliveries", action="store_true", help="Show local send and receive times without refreshing iCloud")
+    status.add_argument("--deliveries", action="store_true", help="Show local send and receive times for the verified account")
     operations.add_parser(
         "export", help="Seal a complete account export on the archival Mac"
     )

@@ -31,9 +31,10 @@ mumla --device EXACT_HARDWARE_UDID legacy inspect
 mumla --device EXACT_HARDWARE_UDID legacy reconcile --account ACCOUNT_HASH_FROM_INSPECTION
 ```
 
-`status --deliveries` reads local delivery times without waiting for a cloud
-refresh. It reports the confirmed account hash and two lists, `producer` and
-`archive`, each limited to the journal’s last 500 entries. Times are seconds
+`status --deliveries` waits for account verification, then reads local
+delivery times without a metadata refresh. It reports the confirmed
+account hash and two lists, `producer` and
+`archive`, each limited to the journal’s 500 retained entries. Times are seconds
 since 1970. Match the lists by capture ID. Only shared recordings already
 visible in this account’s local partition qualify. An absent entry does
 not prove a delivery failed.
