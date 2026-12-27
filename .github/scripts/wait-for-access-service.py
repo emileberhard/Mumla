@@ -14,7 +14,8 @@ command = [
     "--write-out", "\n%{http_code}",
     "--url", origin.rstrip("/") + "/healthz",
 ]
-deadline = time.monotonic() + 1800
+wait_minutes = 45
+deadline = time.monotonic() + wait_minutes * 60
 print(f"Waiting for ready access service {version} at {commit} on {origin}", flush=True)
 while time.monotonic() < deadline:
     try:
@@ -29,4 +30,4 @@ while time.monotonic() < deadline:
         pass
     time.sleep(min(10, max(0, deadline - time.monotonic())))
 else:
-    raise TimeoutError("Access service did not report the ready release within 30 minutes; inspect deployment before retrying")
+    raise TimeoutError(f"Access service did not report the ready release within {wait_minutes} minutes; inspect deployment before retrying")

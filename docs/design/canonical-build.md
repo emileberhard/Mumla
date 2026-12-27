@@ -137,7 +137,7 @@ The access service shares the annotated tag's version and exact commit. Its
 private VPS poller detects new tags anonymously with `git ls-remote`, then
 spends public API reads only on a new tag to confirm the release workflow's
 `admit` job passed for that exact tag and commit; a rejected tag never deploys.
-It prepares while admission stays open, waits up to 900 seconds for idle, atomically
+It prepares while admission stays open, waits up to 35 minutes for idle, atomically
 fences only when idle, then switches and checks the new executable. A failed
 readiness check restores the compatible prior executable without restoring an
 old usage snapshot. Operator configuration, polling and deployment stay in the
@@ -146,9 +146,9 @@ private deployment repository; public Actions gain no server authority.
 App archives, signing checks and Developer ID notarization proceed in
 parallel with deployment. Before TestFlight upload, review/distribution, App
 Store preparation or DMG publication, the shared health helper waits at most
-30 minutes for HTTP 200 with the exact version and commit at the HTTPS
+45 minutes for HTTP 200 with the exact version and commit at the HTTPS
 `MumlaAccessOrigin` in the source's iOS Info.plist, the origin the apps ship
-with. That bound exceeds the 900-second idle wait.
+with. This leaves ten minutes beyond the idle wait for polling, preparation and readiness.
 Every service starts fenced and reports 503 until ready and reopened, so merely
 starting the candidate cannot release apps before deployment succeeds. Health
 queries are read-only, TLS-verified, do not follow redirects, and have bounded
