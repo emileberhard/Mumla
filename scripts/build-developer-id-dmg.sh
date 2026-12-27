@@ -89,7 +89,11 @@ package)
     mkdir -p "$staging"
     ditto "$app_path" "$staging/Mumla.app"
     ln -s /Applications "$staging/Applications"
-    hdiutil create -volname "Mumla" -srcfolder "$staging" -ov -format UDZO -quiet "$dmg_path"
+    for attempt in 1 2 3; do
+        hdiutil create -volname "Mumla" -srcfolder "$staging" -ov -format UDZO "$dmg_path" && break
+        if [ "$attempt" -eq 3 ]; then exit 1; fi
+        sleep "$attempt"
+    done
     codesign --sign "$identity" --timestamp --identifier "$APP_BUNDLE_ID.disk-image" "$dmg_path"
 
     echo "==> Notarizing $(basename "$dmg_path")"
