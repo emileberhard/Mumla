@@ -17,7 +17,7 @@ from pathlib import Path
 
 BUNDLE = "emileberhard.WisprClone.ios"
 RELATIVE_ROOT = "Library/Application Support/WisprClone/AgentCommands"
-REPEATABLE_READS = {"status", "list", "search", "audio", "dictionary-list", "dictionary-suggestions"}
+REPEATABLE_READS = {"status", "list", "search", "audio", "legacy-inspect", "dictionary-list", "dictionary-suggestions"}
 
 
 class Failure(Exception):

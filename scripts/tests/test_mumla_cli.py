@@ -78,6 +78,7 @@ def test_answered_reads_leave_no_command_behind(cli, monkeypatch, tmp_path, caps
 
     monkeypatch.setattr(cli, "wake", wake)
     assert cli.main(["list", "--offset", "200"]) == 0
+    assert cli.main(["legacy", "inspect"]) == 0
     assert cli.main(["dictionary", "list"]) == 0
     assert cli.main(["dictionary", "suggestions"]) == 0
     ok = False

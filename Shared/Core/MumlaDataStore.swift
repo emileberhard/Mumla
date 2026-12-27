@@ -183,6 +183,7 @@ final class MumlaDataStore {
         guard let self else { throw LibraryAgentError.unavailable }
         return try await self.executeAgentRequest(request)
     }
+    @ObservationIgnored private var historyReader = LibraryHistoryReader()
     private var accountTask: Task<Void, Never>?
     private let libraryBackend: DictationLibraryBackend
     @ObservationIgnored private var openingLibrary: Task<Void, Never>?
@@ -317,7 +318,7 @@ final class MumlaDataStore {
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let catalog = try await library.fullCatalog()
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
-            let page = try await Self.historyPage(in: container, catalog: catalog, request: request)
+            let page = try await historyReader.page(in: container, catalog: catalog, request: request)
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let offset = request.offset ?? 0
             output["totalCount"] = page.total
@@ -364,33 +365,6 @@ final class MumlaDataStore {
         output["pendingHistoryChanges"] = try context.fetchCount(FetchDescriptor<HistorySyncChange>())
         output["pendingAudioChunks"] = try context.fetchCount(FetchDescriptor<AudioSyncChange>())
         return try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
-    }
-
-    @concurrent
-    static func historyPage(in container: ModelContainer,
-                            catalog: (entries: [DictationArchiveEntry], unpaired: [DictationResultVersion]),
-                            request: LibraryAgentRequest) async throws -> (total: Int, rows: [LibraryAgentHistory]) {
-        let context = ModelContext(container)
-        let history = try context.fetch(FetchDescriptor<HistoryEntry>())
-        let visible = history.filter { !$0.isHidden && !$0.isShared }
-        let linkedIDs = Set(visible.compactMap(\.audioRecordingID))
-        var sharedIDs = Set<UUID>()
-        var hiddenCaptures = Set<UUID>()
-        for recording in try context.fetch(FetchDescriptor<AudioRecording>()) {
-            guard recording.isHidden || linkedIDs.contains(recording.id), recording.isUnified else { continue }
-            sharedIDs.insert(recording.id)
-            if recording.isHidden { hiddenCaptures.insert(recording.id) }
-        }
-        try Task.checkCancellation()
-        var entries = visible.filter { !isShared($0, unifiedRecordingIDs: sharedIDs) }.map(LibraryAgentHistory.init)
-        entries += LibraryAgentHistory.shared(entries: catalog.entries, unpaired: catalog.unpaired,
-                                              hiddenResultIDs: Set(history.filter(\.isHidden).map(\.id)), hiddenCaptureIDs: hiddenCaptures)
-        if let text = request.text {
-            entries = entries.filter { $0.text.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        }
-        entries.sort { $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt }
-        try Task.checkCancellation()
-        return (entries.count, Array(entries.dropFirst(request.offset ?? 0).prefix(request.limit ?? 50)))
     }
 
     private func inspectLegacyData(lease: AccountPartitionLease) throws -> LegacyLibraryReport {
@@ -479,6 +453,7 @@ final class MumlaDataStore {
             do { try SharedHistoryProjection.mergeDuplicateRecordingsIfNeeded(in: opened) }
             catch { onPersistenceError?(error) }
         }
+        historyReader = LibraryHistoryReader()
         container = opened
         container.mainContext.autosaveEnabled = false
         audioArchive = AudioArchive(

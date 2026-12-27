@@ -66,9 +66,19 @@ struct HistoryPagingTests {
         try context.save()
         let request = LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: "search", accountHash: nil,
                                           text: "text", limit: 1, offset: 1, id: nil, terms: nil)
-        let page = try await MumlaDataStore.historyPage(in: container, catalog: ([], []), request: request)
+        let reader = LibraryHistoryReader()
+        let page = try await reader.page(in: container, catalog: ([], []), request: request)
         #expect(page.total == 2)
         #expect(page.rows.map(\.text) == ["text only"])
+        let info = try #require(oldest.info)
+        let legacy = AudioRecordingInfo(id: info.id, createdAt: info.createdAt, providerRawValue: info.providerRawValue,
+            providerDisplayName: info.providerDisplayName, deviceName: info.deviceName, source: "local", durationMilliseconds: nil,
+            byteCount: info.byteCount, sha256: info.sha256, fileType: .caf)
+        oldest.metadata = try JSONEncoder().encode(legacy)
+        try context.save()
+        let changed = try await reader.page(in: container, catalog: ([], []), request: request)
+        #expect(changed.total == 3)
+        #expect(changed.rows.map(\.text) == ["Téxt later"])
     }
 
     @Test func aFullPageShowsOnlyTheUntranscribedRecordingsWithinItsDates() throws {

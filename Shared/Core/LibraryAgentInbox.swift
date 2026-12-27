@@ -1,5 +1,6 @@
-import Foundation
 import DictationLibrary
+import Foundation
+import SwiftData
 #if os(iOS)
 import UIKit
 #endif
@@ -238,5 +239,55 @@ nonisolated struct LibraryAgentHistory: Encodable, Sendable {
                 return LibraryAgentHistory(source: source ?? "", result: result)
             }
         }
+    }
+}
+
+actor LibraryHistoryReader {
+    private var unified: [Data: Bool] = [:]
+    private var cachedBytes = 0
+
+    private func isUnified(_ recording: AudioRecording) -> Bool {
+        let metadata = recording.metadata
+        if let result = unified[metadata] { return result }
+        let result = recording.isUnified
+        if unified.count < 32_768, cachedBytes + metadata.count <= 16 * 1_024 * 1_024 {
+            unified[metadata] = result
+            cachedBytes += metadata.count
+        }
+        return result
+    }
+
+    func page(in container: ModelContainer,
+              catalog: (entries: [DictationArchiveEntry], unpaired: [DictationResultVersion]),
+              request: LibraryAgentRequest) throws -> (total: Int, rows: [LibraryAgentHistory]) {
+        try Task.checkCancellation()
+        let context = ModelContext(container)
+        let history = FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isShared || $0.isHidden })
+        var hiddenResults = Set<UUID>()
+        var sharedIDs = Set<UUID>()
+        var hiddenCaptures = Set<UUID>()
+        for recording in try context.fetch(FetchDescriptor<AudioRecording>()) where isUnified(recording) {
+            sharedIDs.insert(recording.id)
+            if recording.isHidden { hiddenCaptures.insert(recording.id) }
+        }
+        try Task.checkCancellation()
+        var entries = [LibraryAgentHistory]()
+        func matches(_ text: String) -> Bool {
+            guard let query = request.text else { return true }
+            return text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        for entry in try context.fetch(history) {
+            if entry.isHidden {
+                hiddenResults.insert(entry.id)
+            } else if entry.audioRecordingID.map(sharedIDs.contains) != true, matches(entry.text) {
+                entries.append(LibraryAgentHistory(entry))
+            }
+        }
+        try Task.checkCancellation()
+        entries += LibraryAgentHistory.shared(entries: catalog.entries, unpaired: catalog.unpaired,
+                                             hiddenResultIDs: hiddenResults, hiddenCaptureIDs: hiddenCaptures).filter { matches($0.text) }
+        entries.sort { $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt }
+        try Task.checkCancellation()
+        return (entries.count, Array(entries.dropFirst(request.offset ?? 0).prefix(request.limit ?? 50)))
     }
 }
