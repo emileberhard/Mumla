@@ -1,5 +1,3 @@
-import CryptoKit
-import Darwin
 import Foundation
 
 nonisolated enum CombinedArchiveExporter {
@@ -83,17 +81,7 @@ nonisolated enum CombinedArchiveExporter {
                 let target = staging.appendingPathComponent(relative)
                 try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try FileManager.default.linkItem(at: source, to: target)
-                let handle = try FileHandle(forReadingFrom: target)
-                var hash = SHA256()
-                var bytes: Int64 = 0
-                do {
-                    while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty {
-                        hash.update(data: data)
-                        bytes += Int64(data.count)
-                    }
-                    try handle.close()
-                } catch { try? handle.close(); throw error }
-                let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+                let (bytes, digest) = try AudioArchive.digest(file: target)
                 let sectionPath = String(source.path.dropFirst(section.path.count + 1))
                 if sectionPath != "manifest.json" {
                     guard let expected = remaining.removeValue(forKey: sectionPath),
@@ -123,15 +111,15 @@ nonisolated enum CombinedArchiveExporter {
                 guard let url = value as? URL else { return nil }
                 return try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true ? url : nil
             }.sorted { $0.path.count > $1.path.count }
-            for directory in values { try synchronize(directory) }
+            for directory in values { try AudioArchive.syncDirectory(directory) }
         }
-        try synchronize(staging)
+        try AudioArchive.syncDirectory(staging)
         guard lease.isActive else { throw CancellationError() }
         let name = snapshotName(createdAt: now, id: UUID())
         let destination = accountDirectory.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.moveItem(at: staging, to: destination)
         published = true
-        try synchronize(accountDirectory)
+        try AudioArchive.syncDirectory(accountDirectory)
         try retainLatestTwoSynchronously(in: accountDirectory, preserving: destination)
         return destination
     }
@@ -161,12 +149,5 @@ nonisolated enum CombinedArchiveExporter {
                 return a == b ? $0.lastPathComponent > $1.lastPathComponent : (a ?? .distantPast) > (b ?? .distantPast)
             }
         for old in directories.dropFirst(1) { try FileManager.default.removeItem(at: old) }
-    }
-
-    private static func synchronize(_ directory: URL) throws {
-        let descriptor = open(directory.path, O_RDONLY)
-        guard descriptor >= 0 else { throw POSIXError(.EIO) }
-        defer { close(descriptor) }
-        guard fsync(descriptor) == 0 else { throw POSIXError(.EIO) }
     }
 }

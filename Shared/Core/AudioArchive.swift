@@ -2,6 +2,7 @@ import SpeakerRecognition
 import SpeechKit
 import CloudKit
 import CryptoKit
+import Darwin
 import Foundation
 import SwiftData
 
@@ -136,6 +137,31 @@ nonisolated struct AudioArchive: Sendable {
     private func metadataURL(_ id: UUID) -> URL { directory.appendingPathComponent("\(id.uuidString).json") }
     private func chunkURL(_ id: UUID, _ index: Int) -> URL {
         directory.appendingPathComponent("\(id.uuidString)-\(index).part")
+    }
+
+    static func digest(file: URL) throws -> (byteCount: Int64, sha256: String) {
+        let handle = try FileHandle(forReadingFrom: file)
+        var hash = SHA256()
+        var byteCount: Int64 = 0
+        do {
+            while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty {
+                try Task.checkCancellation()
+                hash.update(data: data)
+                byteCount += Int64(data.count)
+            }
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        try handle.close()
+        return (byteCount, hash.finalize().map { String(format: "%02x", $0) }.joined())
+    }
+
+    static func syncDirectory(_ url: URL) throws {
+        let descriptor = open(url.path, O_RDONLY)
+        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(descriptor) }
+        guard fsync(descriptor) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
     }
 
     static func digest(_ data: Data) -> String {

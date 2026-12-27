@@ -1,5 +1,3 @@
-import CryptoKit
-import Darwin
 import Foundation
 import SwiftData
 
@@ -116,7 +114,7 @@ enum LegacyArchiveExporter {
             guard !expectedAccount.isEmpty, currentAccount() == expectedAccount else { throw LegacyArchiveExportError.accountChanged }
         }
         try checkAccount()
-        let accountHash = SHA256.hash(data: Data(expectedAccount.utf8)).map { String(format: "%02x", $0) }.joined()
+        let accountHash = AudioArchive.digest(Data(expectedAccount.utf8))
         let accountDirectory = parent.appendingPathComponent(accountHash, isDirectory: true)
         try FileManager.default.createDirectory(at: accountDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let identifier = UUID()
@@ -158,12 +156,12 @@ enum LegacyArchiveExporter {
             try checkAccount()
             _ = try await writeJSON(manifest, path: "manifest.json", directory: staging)
             try checkAccount()
-            try syncDirectory(audioDirectory)
-            try syncDirectory(staging)
+            try AudioArchive.syncDirectory(audioDirectory)
+            try AudioArchive.syncDirectory(staging)
             try checkAccount()
             let destination = accountDirectory.appendingPathComponent(CombinedArchiveExporter.snapshotName(createdAt: manifest.createdAt, id: identifier), isDirectory: true)
             try FileManager.default.moveItem(at: staging, to: destination)
-            try syncDirectory(accountDirectory)
+            try AudioArchive.syncDirectory(accountDirectory)
             return destination
         } catch {
             if FileManager.default.fileExists(atPath: staging.path) {
@@ -182,7 +180,7 @@ enum LegacyArchiveExporter {
         let url = directory.appendingPathComponent(path)
         try bytes.write(to: url, options: .atomic)
         try synchronizeFile(url)
-        return LegacyArchiveExportManifest.File(path: path, byteCount: Int64(bytes.count), sha256: digest(bytes))
+        return LegacyArchiveExportManifest.File(path: path, byteCount: Int64(bytes.count), sha256: AudioArchive.digest(bytes))
     }
 
     @concurrent nonisolated private static func copyOriginal(_ source: URL, info: AudioRecordingInfo, directory: URL) async throws -> LegacyArchiveExportManifest.File {
@@ -190,34 +188,14 @@ enum LegacyArchiveExporter {
         let destination = directory.appendingPathComponent(path)
         try FileManager.default.copyItem(at: source, to: destination)
         try synchronizeFile(destination)
-        let handle = try FileHandle(forReadingFrom: destination)
-        defer { try? handle.close() }
-        var hash = SHA256()
-        var byteCount: Int64 = 0
-        while let bytes = try handle.read(upToCount: 1_048_576), !bytes.isEmpty {
-            try Task.checkCancellation()
-            hash.update(data: bytes)
-            byteCount += Int64(bytes.count)
-        }
-        let checksum = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        let (byteCount, checksum) = try AudioArchive.digest(file: destination)
         guard byteCount == Int64(info.byteCount), checksum == info.sha256 else { throw LegacyArchiveExportError.corruptOriginal(info.id) }
         return LegacyArchiveExportManifest.File(path: path, byteCount: byteCount, sha256: checksum)
-    }
-
-    nonisolated private static func digest(_ bytes: Data) -> String {
-        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
     nonisolated private static func synchronizeFile(_ url: URL) throws {
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try handle.synchronize()
-    }
-
-    private static func syncDirectory(_ url: URL) throws {
-        let descriptor = open(url.path, O_RDONLY)
-        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-        defer { close(descriptor) }
-        guard fsync(descriptor) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
     }
 }
