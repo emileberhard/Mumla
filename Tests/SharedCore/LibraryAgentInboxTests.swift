@@ -70,6 +70,24 @@ struct LibraryAgentInboxTests {
         #expect(try await response(to: reconcile, in: directory)["ok"] as? Bool == true)
     }
 
+    @Test func fullInboxReportsCapacityAndKeepsReceipts() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let inbox = LibraryAgentInbox(directory: directory) { _ in Data("{}".utf8) }
+        let ids = (0..<32).map { _ in UUID() }
+        for id in ids {
+            try write("status", id: id, in: directory)
+            #expect(try inbox.handle(url(for: id)))
+            #expect(try await response(to: id, in: directory)["ok"] as? Bool == true)
+        }
+        let extra = UUID()
+        try write("status", id: extra, in: directory)
+        #expect(try inbox.handle(url(for: extra)))
+        let refusal = try #require(try await response(to: extra, in: directory)["error"] as? [String: Any])
+        #expect(refusal["code"] as? String == "capacity")
+        #expect(try await response(to: ids[0], in: directory)["ok"] as? Bool == true)
+    }
+
     private func url(for id: UUID) throws -> URL { try #require(URL(string: "mumla://agent/" + id.uuidString)) }
 
     private func responseURL(_ id: UUID, in directory: URL) -> URL {

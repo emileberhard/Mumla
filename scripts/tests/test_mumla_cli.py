@@ -65,6 +65,13 @@ def requests(cli, monkeypatch, tmp_path):
     return requests
 
 
+@pytest.mark.parametrize("args", [["list", "--limit", "201"], ["search", "text", "--limit", "0"], ["list", "--offset", "-1"]])
+def test_bad_page_arguments_never_dispatch(cli, requests, args):
+    with pytest.raises(cli.Failure, match=args[-2]):
+        cli.main(args)
+    assert not requests
+
+
 def test_answered_reads_leave_no_command_behind(cli, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     ok = True
@@ -77,6 +84,8 @@ def test_answered_reads_leave_no_command_behind(cli, monkeypatch, tmp_path, caps
 
     monkeypatch.setattr(cli, "wake", wake)
     assert cli.main(["list", "--offset", "200"]) == 0
+    assert cli.main(["dictionary", "list"]) == 0
+    assert cli.main(["dictionary", "suggestions"]) == 0
     ok = False
     assert cli.main(["search", "an idea"]) == 1
     assert not list((tmp_path / cli.RELATIVE_ROOT).iterdir())

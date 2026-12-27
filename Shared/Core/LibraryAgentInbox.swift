@@ -38,11 +38,12 @@ nonisolated struct LibraryAgentRequest: Codable, Sendable {
 }
 
 nonisolated enum LibraryAgentError: String, LocalizedError {
-    case invalidRequest, busy, accountChanged, unavailable, responseTooLarge, timedOut
+    case invalidRequest, busy, accountChanged, unavailable, responseTooLarge, timedOut, capacity
     var errorDescription: String? {
         switch self {
         case .invalidRequest: "The request is invalid or expired. Create a new request."
-        case .busy: "A reconciliation must run alone, or too many commands are kept. Inspect its result before retrying."
+        case .busy: "A reconciliation must run alone. Wait for active commands to finish."
+        case .capacity: "All 32 command slots are occupied. Completed requests expire after one hour."
         case .accountChanged: "The verified iCloud account changed. Inspect the library again."
         case .unavailable: "The library is unavailable. Open Mumla and check Settings."
         case .responseTooLarge: "The result exceeds the command budget. Request a smaller page."
@@ -172,7 +173,7 @@ final class LibraryAgentInbox {
             if date < Date.now.addingTimeInterval(-3_600) { try FileManager.default.removeItem(at: folder) }
         }
         let remaining = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        guard remaining.count <= 32 else { throw LibraryAgentError.busy }
+        guard remaining.count <= 32 else { throw LibraryAgentError.capacity }
     }
 
     private func isRegularDirectory(_ url: URL) -> Bool {
