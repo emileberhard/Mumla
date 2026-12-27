@@ -194,6 +194,21 @@ export function wavHeader(dataBytes = 0xffff_ffff) {
   return header;
 }
 
+export function multipart(definition: string, header: Buffer) {
+  const boundary = randomUUID();
+  const prefix = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="definition"\r\n\r\n${definition}\r\n--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="recording.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
+    ),
+    header,
+  ]);
+  return {
+    prefix,
+    suffix: Buffer.from(`\r\n--${boundary}--\r\n`),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
 export class StreamUpload {
   private readonly abort = new AbortController();
   private readonly stopped: AbortSignal;
@@ -479,13 +494,11 @@ export class StreamUpload {
   }
 
   private request(onDispatch: () => void, onEnd: () => void): ProviderRequest {
-    const boundary = randomUUID();
-    const prefix = Buffer.concat([
-      Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="definition"\r\n\r\n${this.definition}\r\n--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="recording.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
-      ),
+    if (!this.definition) throw new AccessError(400, "invalid_audio");
+    const { prefix, suffix, contentType } = multipart(
+      this.definition,
       wavHeader(),
-    ]);
+    );
     const self = this;
     async function* body() {
       if (!self.handedOff) onDispatch();
@@ -513,12 +526,12 @@ export class StreamUpload {
         await self.waitForClient(() => self.queue.length > 0 || self.finished);
       }
       request.isComplete = true;
-      yield Buffer.from(`\r\n--${boundary}--\r\n`);
+      yield suffix;
       onEnd();
     }
     const outgoing = body();
     const request: ProviderRequest = {
-      contentType: `multipart/form-data; boundary=${boundary}`,
+      contentType,
       isComplete: false,
       body: new ReadableStream<Uint8Array>(
         {

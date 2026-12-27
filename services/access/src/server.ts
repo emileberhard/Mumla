@@ -27,6 +27,7 @@ import type { AccessStore, Grant, Session } from "./store";
 import {
   KeptAudioBudget,
   keptAudioBudgetBytes,
+  multipart,
   type ProviderRequest,
   StreamUpload,
   type VoicePhrase,
@@ -576,22 +577,18 @@ export class AccessService {
       if (!audio?.length || !definition) throw new Error("voices_unavailable");
       if (!this.admissionOpen || !this.healthy)
         throw new Error("service_unavailable");
-      const boundary = randomUUID();
-      const parts = [
-        Buffer.from(
-          `--${boundary}\r\nContent-Disposition: form-data; name="definition"\r\n\r\n${definition}\r\n--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="recording.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
-        ),
+      const { prefix, suffix, contentType } = multipart(
+        definition,
         wavHeader(bytes),
-        ...audio,
-        Buffer.from(`\r\n--${boundary}--\r\n`),
-      ];
+      );
+      const parts = [prefix, ...audio, suffix];
       const response = await fetch(
         `${this.config.routerOrigin}${routerTranscriptionPath}`,
         {
           method: "POST",
           headers: {
             Authorization: `Bearer ${this.config.routerKey}`,
-            "Content-Type": `multipart/form-data; boundary=${boundary}`,
+            "Content-Type": contentType,
           },
           body: new ReadableStream<Uint8Array>({
             pull(controller) {
