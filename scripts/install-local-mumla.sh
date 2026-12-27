@@ -3,7 +3,7 @@
 set -euo pipefail
 
 APP_NAME="Mumla Dev.app"
-APP_SRC="/tmp/wcmac-dd/Build/Products/Debug/$APP_NAME"
+APP_SRC="$1/Build/Products/Debug/$APP_NAME"
 APP_DST="/Applications/$APP_NAME"
 
 if [ ! -d "$APP_SRC" ]; then

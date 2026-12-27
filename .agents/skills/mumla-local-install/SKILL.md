@@ -20,7 +20,7 @@ just install-mac
 ```
 
 The recipe checks out GrantKit, installs the "Mumla Mac Development"
-provisioning profile, builds a signed Debug `MumlaMac` into `/tmp/wcmac-dd`
+provisioning profile, builds a signed Debug `MumlaMac` into `.local/derived/install`
 stamped with the latest version tag, and runs
 `scripts/install-local-mumla.sh`. That script quits the running dev app,
 replaces `/Applications/Mumla Dev.app` with the new build, installs the
