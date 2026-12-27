@@ -25,8 +25,6 @@ import wave
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
 from evaluation_support import (
     GOOGLE_ORIGIN,
     GOOGLE_VIA_ROUTER,

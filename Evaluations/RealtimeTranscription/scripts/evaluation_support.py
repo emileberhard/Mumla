@@ -52,14 +52,9 @@ def load_fixtures(manifest_path: Path) -> list[Fixture]:
 
     fixtures: list[Fixture] = []
     field_names = set(Fixture.__dataclass_fields__)
-    for index, raw_entry in enumerate(raw):
-        if not isinstance(raw_entry, dict) or not all(
-            isinstance(key, str) for key in raw_entry
-        ):
+    for index, entry in enumerate(raw):
+        if not isinstance(entry, dict):
             raise ValueError(f"fixture {index} must be an object")
-        entry: dict[str, object] = {
-            key: value for key, value in raw_entry.items() if isinstance(key, str)
-        }
         if set(entry) != field_names:
             missing = field_names - entry.keys()
             extra = entry.keys() - field_names
@@ -73,17 +68,7 @@ def load_fixtures(manifest_path: Path) -> list[Fixture]:
             )
         if not all(isinstance(value, str) for value in entry.values()):
             raise ValueError(f"fixture {index} fields must all be strings")
-        fixture = Fixture(
-            id=str(entry["id"]),
-            file=str(entry["file"]),
-            language=str(entry["language"]),
-            voice=str(entry["voice"]),
-            target=str(entry["target"]),
-            profile=str(entry["profile"]),
-            scene=str(entry["scene"]),
-            style=str(entry["style"]),
-            transcript=str(entry["transcript"]),
-        )
+        fixture = Fixture(**entry)
         if not fixture.id or not fixture.reference:
             raise ValueError(f"fixture {index} must have a non-empty id and transcript")
         if fixture.language not in {"en", "sv"}:
