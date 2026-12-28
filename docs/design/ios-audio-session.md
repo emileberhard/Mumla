@@ -20,8 +20,8 @@ session and microphone routing.
   restarts the engine once and ends the session if that fails.
 - `currentRoute.inputs` can be briefly empty while the built-in mic is still
   available, as right after `setPreferredInput`. Defer and retry validation
-  while the route has no inputs, but fail closed if the built-in route cannot
-  be restored.
+  while the route has no inputs, then end the session and transcribe the captured audio
+  if the built-in route cannot be restored.
 - `SessionAudioEngine` creates a fresh `AVAudioEngine` on every start and drops
   it after a media-services reset; a recording in flight is finalized with the
   PCM captured so far. An idle session whose restart fails after an

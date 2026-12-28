@@ -175,8 +175,7 @@ final class MumlaDataStore {
     private(set) var voiceProfileFile: URL?
     private var legacyImportStore: MumlaDataStore?
     private var archiveMaintenanceTask: Task<Void, Never>?
-    private var exportTask: Task<URL, any Error>?
-    private var exportTaskID: UUID?
+    private let export = SingleFlight<URL>()
     @ObservationIgnored private lazy var agentInbox = LibraryAgentInbox(
         directory: rootDirectory.appendingPathComponent("AgentCommands", isDirectory: true)
     ) { [weak self] request in
@@ -240,7 +239,7 @@ final class MumlaDataStore {
             refreshAccount()
         } else {
             importLegacyHistoryIfNeeded(from: directory)
-            Task { try? await recoverAudioArchive() }
+            recoverAudioArchiveInBackground()
         }
     }
 
@@ -433,9 +432,7 @@ final class MumlaDataStore {
         let previousOwner = confirmedAccountID
         archiveMaintenanceTask?.cancel()
         archiveMaintenanceTask = nil
-        exportTask?.cancel()
-        exportTask = nil
-        exportTaskID = nil
+        export.cancel()
         accountLease?.invalidate()
         if previousOwner != nil {
             NotificationCenter.default.post(name: .mumlaAccountInvalidated, object: nil)
@@ -484,7 +481,7 @@ final class MumlaDataStore {
             }
             #endif
             receiver?.scheduleReceive()
-            guard syncsHistory else { return recoverUnindexedRecordings() }
+            guard syncsHistory else { return recoverAudioArchiveInBackground() }
             let sync = AppCloudSyncCoordinator(
                 container: container, directoryURL: directory, audioPersistence: audioPersistence,
                 accountLease: lease,
@@ -508,13 +505,13 @@ final class MumlaDataStore {
                 #endif
             }
         }
-        recoverUnindexedRecordings()
+        recoverAudioArchiveInBackground()
     }
 
-    private func recoverUnindexedRecordings() {
+    private func recoverAudioArchiveInBackground() {
         let persistence = audioPersistence
         Task {
-            do { try await persistence.recoverUnindexedRecordings() }
+            do { try await persistence.recover() }
             catch { onPersistenceError?(error) }
         }
     }
@@ -534,54 +531,48 @@ final class MumlaDataStore {
     }
 
     func exportCombinedArchive() async throws -> URL {
-        if let exportTask { return try await exportTask.value }
         guard let lease = accountLease, lease.isActive, let sync = cloudSync, let library else { throw AudioArchiveError.audioUnavailable }
         let receiver = libraryReceiver
         let persistence = audioPersistence
         let archive = audioArchive
         let target = container
         let root = rootDirectory
-        let task = Task { @MainActor in
-            try await sync.resumeRetainedLibraryRestoration()
-            try await sync.catchUpForArchive()
-            try await receiver?.receive()
-            guard lease.isActive else { throw CancellationError() }
-            let recordings = try await Self.legacyRecordingInfos(in: target)
-            try await CombinedArchiveExporter.reclaimInterrupted(in: root, ownerID: lease.ownerID)
-            var bytes = try await CombinedArchiveExporter.allocatedBytes(at: root)
-            for info in recordings {
+        return try await export.value {
+            Task { @MainActor in
+                try await sync.resumeRetainedLibraryRestoration()
+                try await sync.catchUpForArchive()
+                try await receiver?.receive()
                 guard lease.isActive else { throw CancellationError() }
-                if !archive.isRetained(info) {
-                    let required = Int64(info.byteCount) * (archive.localAudioURL(info) == nil ? 2 : 1)
-                    guard bytes + required <= CombinedArchiveExporter.capacityBytes else {
-                        throw DictationLibraryError.capacityExceeded(limit: CombinedArchiveExporter.capacityBytes, used: bytes)
+                let recordings = try await Self.legacyRecordingInfos(in: target)
+                try await CombinedArchiveExporter.reclaimInterrupted(in: root, ownerID: lease.ownerID)
+                var bytes = try await CombinedArchiveExporter.allocatedBytes(at: root)
+                for info in recordings {
+                    guard lease.isActive else { throw CancellationError() }
+                    if !archive.isRetained(info) {
+                        let required = Int64(info.byteCount) * (archive.localAudioURL(info) == nil ? 2 : 1)
+                        guard bytes + required <= CombinedArchiveExporter.capacityBytes else {
+                            throw DictationLibraryError.capacityExceeded(limit: CombinedArchiveExporter.capacityBytes, used: bytes)
+                        }
+                        if archive.localAudioURL(info) == nil { try await sync.downloadAudio(info) }
+                        try await persistence.retainOriginal(info)
+                        bytes += required
                     }
-                    if archive.localAudioURL(info) == nil { try await sync.downloadAudio(info) }
-                    try await persistence.retainOriginal(info)
-                    bytes += required
                 }
+                let unified = try await library.exportUnifiedArchive()
+                guard lease.isActive else { throw CancellationError() }
+                let currentBytes = try await CombinedArchiveExporter.allocatedBytes(at: root)
+                let snapshotBytes = recordings.reduce(Int64(0)) { $0 + Int64($1.byteCount) }
+                guard currentBytes + snapshotBytes <= CombinedArchiveExporter.capacityBytes else {
+                    throw DictationLibraryError.capacityExceeded(limit: CombinedArchiveExporter.capacityBytes, used: currentBytes)
+                }
+                let legacyRoot = root.appendingPathComponent("LegacyDictationExports", isDirectory: true)
+                let legacy = try await LegacyArchiveExporter.export(dataStore: self, to: legacyRoot, expectedAccount: lease.ownerID)
+                let accountHash = AccountPartition.directory(root: root, ownerID: lease.ownerID).lastPathComponent
+                try await CombinedArchiveExporter.retainLatestTwo(in: legacyRoot.appendingPathComponent(accountHash, isDirectory: true), preserving: legacy)
+                return try await CombinedArchiveExporter.seal(sections: ["unified": unified, "legacy": legacy],
+                    parent: root.appendingPathComponent("CombinedDictationExports", isDirectory: true), lease: lease)
             }
-            let unified = try await library.exportUnifiedArchive()
-            guard lease.isActive else { throw CancellationError() }
-            let currentBytes = try await CombinedArchiveExporter.allocatedBytes(at: root)
-            let snapshotBytes = recordings.reduce(Int64(0)) { $0 + Int64($1.byteCount) }
-            guard currentBytes + snapshotBytes <= CombinedArchiveExporter.capacityBytes else {
-                throw DictationLibraryError.capacityExceeded(limit: CombinedArchiveExporter.capacityBytes, used: currentBytes)
-            }
-            let legacyRoot = root.appendingPathComponent("LegacyDictationExports", isDirectory: true)
-            let legacy = try await LegacyArchiveExporter.export(dataStore: self, to: legacyRoot, expectedAccount: lease.ownerID)
-            let accountHash = AccountPartition.directory(root: root, ownerID: lease.ownerID).lastPathComponent
-            try await CombinedArchiveExporter.retainLatestTwo(in: legacyRoot.appendingPathComponent(accountHash, isDirectory: true), preserving: legacy)
-            return try await CombinedArchiveExporter.seal(sections: ["unified": unified, "legacy": legacy],
-                parent: root.appendingPathComponent("CombinedDictationExports", isDirectory: true), lease: lease)
         }
-        let taskID = UUID()
-        exportTask = task
-        exportTaskID = taskID
-        defer {
-            if exportTaskID == taskID { exportTask = nil; exportTaskID = nil }
-        }
-        return try await task.value
     }
 
     private func startArchivalMaintenance() {
@@ -640,32 +631,32 @@ final class MumlaDataStore {
             let keys = plan.keys
             try ownership.assign(keys, to: lease.ownerID, directory: directory)
             let archive = AudioArchive(directory: directory, offloadDirectory: cache)
-            for entry in history {
-                destination.insert(HistoryEntry(
-                    id: entry.id, text: entry.text, createdAt: entry.createdAt,
-                    providerDisplayName: entry.providerDisplayName, deviceName: entry.deviceName,
-                    audioRecordingID: entry.audioRecordingID
-                ))
-                try enqueueSyncChange(for: entry.id, kind: .save)
-            }
-            for entry in vocabulary {
-                if let current = try vocabularyEntry(with: entry.id) {
-                    guard entry.modifiedAt > current.modifiedAt else { continue }
-                    current.text = entry.text
-                    current.normalizedText = entry.normalizedText
-                    current.modifiedAt = entry.modifiedAt
-                    current.isTombstone = entry.isTombstone
-                } else {
-                    destination.insert(VocabularyEntry(
-                        id: entry.id, text: entry.text, normalizedText: entry.normalizedText,
-                        createdAt: entry.createdAt, modifiedAt: entry.modifiedAt,
-                        isTombstone: entry.isTombstone
+            try transaction {
+                for entry in history {
+                    destination.insert(HistoryEntry(
+                        id: entry.id, text: entry.text, createdAt: entry.createdAt,
+                        providerDisplayName: entry.providerDisplayName, deviceName: entry.deviceName,
+                        audioRecordingID: entry.audioRecordingID
                     ))
+                    try enqueueSyncChange(for: entry.id, kind: .save)
                 }
-                try enqueueVocabularySyncChange(for: entry.id)
+                for entry in vocabulary {
+                    if let current = try vocabularyEntry(with: entry.id) {
+                        guard entry.modifiedAt > current.modifiedAt else { continue }
+                        current.text = entry.text
+                        current.normalizedText = entry.normalizedText
+                        current.modifiedAt = entry.modifiedAt
+                        current.isTombstone = entry.isTombstone
+                    } else {
+                        destination.insert(VocabularyEntry(
+                            id: entry.id, text: entry.text, normalizedText: entry.normalizedText,
+                            createdAt: entry.createdAt, modifiedAt: entry.modifiedAt,
+                            isTombstone: entry.isTombstone
+                        ))
+                    }
+                    try enqueueVocabularySyncChange(for: entry.id)
+                }
             }
-            do { try destination.save() }
-            catch { destination.rollback(); throw error }
             for info in recordings {
                 try Task.checkCancellation()
                 guard lease.isActive else { throw CancellationError() }
@@ -717,7 +708,7 @@ final class MumlaDataStore {
             guard try recordingInfo(for: id).isUnified else {
                 let transcript = try await transcribe(audioFile(for: id), request)
                 guard partitionID == partition else { throw DictationLibraryError.accountChanged }
-                record(text: transcript.text, audioRecordingID: id, unfilteredText: transcript.unfilteredText)
+                try record(text: transcript.text, audioRecordingID: id, unfilteredText: transcript.unfilteredText)
                 return
             }
             guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
@@ -737,7 +728,7 @@ final class MumlaDataStore {
         audioRecordingID: UUID? = nil,
         unfilteredText: String? = nil,
         createdAt: Date = .now
-    ) -> UUID? {
+    ) throws -> UUID? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let entry = HistoryEntry(
@@ -749,18 +740,18 @@ final class MumlaDataStore {
         )
         entry.unfilteredText = unfilteredText
         do {
-            if try !Self.isUnifiedRecording(audioRecordingID, in: context) {
-                try enqueueSyncChange(for: entry.id, kind: .save)
+            try transaction {
+                if try !Self.isUnifiedRecording(audioRecordingID, in: context) {
+                    try enqueueSyncChange(for: entry.id, kind: .save)
+                }
+                context.insert(entry)
             }
-            context.insert(entry)
-            try saveAndSync()
-            logger.info("Queued history change kind=save id=\(entry.id.uuidString, privacy: .public)")
-            return entry.id
         } catch {
-            context.rollback()
             onPersistenceError?(error)
-            return nil
+            throw AudioArchiveError.transcriptNotSaved
         }
+        logger.info("Queued history change kind=save id=\(entry.id.uuidString, privacy: .public)")
+        return entry.id
     }
 
     func saveAudio(
@@ -791,9 +782,7 @@ final class MumlaDataStore {
     }
 
     func recoverAudioArchive() async throws {
-        try await audioPersistence.recoverUnindexedRecordings()
-        try await audioPersistence.relabelOpusReceivedByOlderClients()
-        try await audioPersistence.offloadUploadedRecordings()
+        try await audioPersistence.recover()
     }
 
     func audioFile(for id: UUID) async throws -> URL {
@@ -841,11 +830,10 @@ final class MumlaDataStore {
                 hideShared(captureIDs: [], entryIDs: [entry.id])
                 return
             }
-            try removeLegacy(entry)
-            try saveAndSync()
-            logger.info("Queued history change kind=delete id=\(entry.id.uuidString, privacy: .public)")
+            let id = entry.id
+            try transaction { try removeLegacy(entry) }
+            logger.info("Queued history change kind=delete id=\(id.uuidString, privacy: .public)")
         } catch {
-            context.rollback()
             onPersistenceError?(error)
         }
     }
@@ -862,13 +850,11 @@ final class MumlaDataStore {
                 return
             }
             let versions = try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.audioRecordingID == recordingID }))
-            for version in versions {
-                try removeLegacy(version)
+            try transaction {
+                for version in versions { try removeLegacy(version) }
             }
-            try saveAndSync()
             logger.info("Queued history change kind=delete versions=\(versions.count, privacy: .public)")
         } catch {
-            context.rollback()
             onPersistenceError?(error)
         }
     }
@@ -919,9 +905,7 @@ final class MumlaDataStore {
     func recordTranscript(_ transcript: DictationEntry.Result, for entry: DictationEntry) async throws {
         guard try needsTranscript(entry.id) else { return }
         guard entry.archive == .library else {
-            guard record(text: transcript.text, audioRecordingID: entry.id, unfilteredText: transcript.unfilteredText, createdAt: entry.startedAt) != nil else {
-                throw AudioArchiveError.transcriptNotSaved
-            }
+            try record(text: transcript.text, audioRecordingID: entry.id, unfilteredText: transcript.unfilteredText, createdAt: entry.startedAt)
             return
         }
         guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
@@ -948,46 +932,45 @@ final class MumlaDataStore {
                 hideShared(captureIDs: [id], entryIDs: [])
                 return
             }
-            recording.isHidden = true
-            try context.save()
+            try transaction { recording.isHidden = true }
         } catch {
-            context.rollback()
             onPersistenceError?(error)
         }
     }
 
     func clear() {
-        var hasShared = false
+        let hasShared: Bool
         do {
-            let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
-            let unifiedRecordingIDs = Set(recordings.filter(\.isUnified).map(\.id))
-            hasShared = !unifiedRecordingIDs.isEmpty
-            let pending = try context.fetch(FetchDescriptor<HistorySyncChange>())
-            var pendingByID = Dictionary(
-                pending.map { ($0.entryID, $0) },
-                uniquingKeysWith: { _, last in last }
-            )
-            for recording in recordings where !recording.isUnified {
-                recording.isHidden = true
-            }
-            for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) {
-                guard !Self.isShared(entry, unifiedRecordingIDs: unifiedRecordingIDs) else {
-                    hasShared = true
-                    if let change = pendingByID.removeValue(forKey: entry.id) { context.delete(change) }
-                    continue
+            hasShared = try transaction {
+                let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
+                let unifiedRecordingIDs = Set(recordings.filter(\.isUnified).map(\.id))
+                var foundShared = !unifiedRecordingIDs.isEmpty
+                let pending = try context.fetch(FetchDescriptor<HistorySyncChange>())
+                var pendingByID = Dictionary(
+                    pending.map { ($0.entryID, $0) },
+                    uniquingKeysWith: { _, last in last }
+                )
+                for recording in recordings where !recording.isUnified {
+                    recording.isHidden = true
                 }
-                if let change = pendingByID[entry.id] {
-                    change.kind = .delete
-                } else {
-                    let change = HistorySyncChange(entryID: entry.id, kind: .delete)
-                    context.insert(change)
-                    pendingByID[entry.id] = change
+                for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) {
+                    guard !Self.isShared(entry, unifiedRecordingIDs: unifiedRecordingIDs) else {
+                        foundShared = true
+                        if let change = pendingByID.removeValue(forKey: entry.id) { context.delete(change) }
+                        continue
+                    }
+                    if let change = pendingByID[entry.id] {
+                        change.kind = .delete
+                    } else {
+                        let change = HistorySyncChange(entryID: entry.id, kind: .delete)
+                        context.insert(change)
+                        pendingByID[entry.id] = change
+                    }
+                    context.delete(entry)
                 }
-                context.delete(entry)
+                return foundShared
             }
-            try saveAndSync()
         } catch {
-            context.rollback()
             onPersistenceError?(error)
             return
         }
@@ -1120,11 +1103,8 @@ final class MumlaDataStore {
     @discardableResult
     private func saveVocabulary<Value>(_ change: () throws -> Value) -> Value? {
         do {
-            let value = try change()
-            if context.hasChanges { try saveAndSync() }
-            return value
+            return try transaction(change)
         } catch {
-            context.rollback()
             onPersistenceError?(error)
             return nil
         }
@@ -1315,10 +1295,18 @@ final class MumlaDataStore {
         return rawTerms.compactMap(CanonicalVocabularyTerm.init).filter { seen.insert($0.id).inserted }
     }
 
-    private func saveAndSync() throws {
-        try context.save()
-        guard let cloudSync else { return }
-        Task { await cloudSync.uploadPendingChanges() }
+    private func transaction<Value>(_ change: () throws -> Value) throws -> Value {
+        let value: Value
+        do {
+            value = try change()
+            guard context.hasChanges else { return value }
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+        if let cloudSync { Task { await cloudSync.uploadPendingChanges() } }
+        return value
     }
 
     // MARK: - Container
@@ -1373,17 +1361,18 @@ final class MumlaDataStore {
             var idsOnly = FetchDescriptor<HistoryEntry>()
             idsOnly.propertiesToFetch = [\.id]
             let existingIDs = Set(try context.fetch(idsOnly).map(\.id))
-            for entry in legacy where !existingIDs.contains(entry.id) {
-                try enqueueSyncChange(for: entry.id, kind: .save)
-                context.insert(HistoryEntry(
-                    id: entry.id,
-                    text: entry.text,
-                    createdAt: entry.createdAt,
-                    providerDisplayName: entry.providerDisplayName,
-                    deviceName: Self.deviceName
-                ))
+            try transaction {
+                for entry in legacy where !existingIDs.contains(entry.id) {
+                    try enqueueSyncChange(for: entry.id, kind: .save)
+                    context.insert(HistoryEntry(
+                        id: entry.id,
+                        text: entry.text,
+                        createdAt: entry.createdAt,
+                        providerDisplayName: entry.providerDisplayName,
+                        deviceName: Self.deviceName
+                    ))
+                }
             }
-            try saveAndSync()
             FileManager.default.createFile(atPath: markerURL.path, contents: nil)
         } catch {
             // No marker written: the import retries on next launch rather

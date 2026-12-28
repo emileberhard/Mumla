@@ -222,6 +222,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     private let onPersistenceError: (@MainActor @Sendable (Error) -> Void)?
 
     private var syncEngine: CKSyncEngine?
+    private let starting = SingleFlight<Void>()
     private var isSending = false
     private var shouldSendAgain = false
     private var isFetching = false
@@ -269,6 +270,10 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     func start() async {
+        try? await starting.value { Task { await self.startEngine() } }
+    }
+
+    private func startEngine() async {
         guard syncEngine == nil, isCurrent else { return }
         if FileManager.default.fileExists(atPath: deletionMarkerURL.path) {
             stopped = true

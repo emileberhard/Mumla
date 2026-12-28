@@ -145,8 +145,8 @@ struct AudioArchiveTests {
             .data(Data([1, 2, 3])), providerRawValue: "test", providerDisplayName: "Test",
             source: "batch", durationMilliseconds: 1_000, fileType: .wav
         )
-        store.record(text: "Original transcript", audioRecordingID: id)
-        store.record(text: "Improved transcript", audioRecordingID: id)
+        try store.record(text: "Original transcript", audioRecordingID: id)
+        try store.record(text: "Improved transcript", audioRecordingID: id)
         let entries = try store.container.mainContext.fetch(FetchDescriptor<HistoryEntry>())
         #expect(entries.count == 2)
         for entry in entries {
@@ -173,8 +173,8 @@ struct AudioArchiveTests {
         let purged = try await save([7, 8, 9], milliseconds: 1_000)
         let noise = try await save([10], milliseconds: 4_000)
         _ = try await save([11], milliseconds: 4_000)
-        for id in [spoken, undated, purged] { store.record(text: "Hej", audioRecordingID: id) }
-        store.record(text: "[music] ...", audioRecordingID: noise)
+        for id in [spoken, undated, purged] { try store.record(text: "Hej", audioRecordingID: id) }
+        try store.record(text: "[music] ...", audioRecordingID: noise)
         try FileManager.default.removeItem(at: await store.audioFile(for: purged))
 
         let originals = try await store.localOriginals()

@@ -26,9 +26,15 @@ final class KeyboardRuntime {
     private static let beatInterval: Duration = .seconds(5)
     private static let streamFormat = OriginalAudio.pcm16Format(sampleRate: AccessGrant.sampleRate)!
 
-    private(set) var phase: Phase = .idle { didSet { if phase != oldValue { onChange?() } } }
-    private(set) var attemptID: UUID?
-    private(set) var recordingStartDate: Date?
+    var phase: Phase { lifecycle.phase }
+    var attemptID: UUID? {
+        if case .opening(let opening) = lifecycle { return opening.id }
+        return current?.id
+    }
+    var recordingStartDate: Date? {
+        guard case .recording(let attempt) = lifecycle else { return nil }
+        return attempt.recordingStartDate
+    }
     private(set) var level: Double = 0
     var onChange: (() -> Void)?
     weak var visibleController: UIViewController? {
@@ -38,8 +44,13 @@ final class KeyboardRuntime {
     private let launch = UUID()
     private let microphone = PageMicrophone()
     private let hold = KeyboardMediaHold()
-    private var early: [Chunk]?
-    private var current: Attempt?
+    private var lifecycle = Lifecycle.idle { didSet { if lifecycle.phase != oldValue.phase { onChange?() } } }
+    private var current: Attempt? {
+        switch lifecycle {
+        case .recording(let attempt), .finishing(let attempt): attempt
+        case .idle, .opening: nil
+        }
+    }
     private var hiddenStop: Task<Void, Never>?
     private var rejectedSession: String?
 
@@ -47,6 +58,30 @@ final class KeyboardRuntime {
         let generation: Int
         let sequence: Int
         let pcm: Data
+    }
+
+    private struct Opening {
+        enum Ending { case stopped, canceled }
+
+        let id: UUID
+        var chunks: [Chunk] = []
+        var ending: Ending?
+    }
+
+    private enum Lifecycle {
+        case idle
+        case opening(Opening)
+        case recording(Attempt)
+        case finishing(Attempt)
+
+        var phase: Phase {
+            switch self {
+            case .idle: .idle
+            case .opening(let opening): opening.ending == nil ? .opening : .finishing
+            case .recording: .recording
+            case .finishing: .finishing
+            }
+        }
     }
 
     private final class Attempt {
@@ -61,6 +96,7 @@ final class KeyboardRuntime {
         let session: String
         let converter = StreamingAudioConverter(outputFormat: KeyboardRuntime.streamFormat)
         let started = ContinuousClock.now
+        let recordingStartDate = Date.now
         var nextSequence = 0
         var lastAudio = ContinuousClock.now
         var accepting = true
@@ -107,12 +143,10 @@ final class KeyboardRuntime {
     }
 
     func start(in host: UIView, attempt id: UUID, documentIdentifier: UUID?) async throws(StartFailure) {
-        guard phase == .idle else { return }
+        guard case .idle = lifecycle else { return }
         let requirements: KeyboardRequirements
         do { requirements = try self.requirements() } catch { throw .blocked }
-        early = []
-        attemptID = id
-        phase = .opening
+        lifecycle = .opening(Opening(id: id))
         let snapshot = requirements.snapshot
         let voice = snapshot.voices == .onlyMine ? Task { await Self.voice(attempt: id) } : nil
         do {
@@ -123,7 +157,7 @@ final class KeyboardRuntime {
                                                             folder: requirements.inbox.captureFolder(id), capacityBytes: DictationInbox.capacityBytes)
             guard let builtIn = try hold.hold() else { throw PageMicrophone.Failure.noBuiltInMicrophone }
             let opened = try await microphone.open(in: host, builtIn: builtIn)
-            guard let early else { throw CancellationError() }
+            guard case .opening(let opening) = lifecycle, opening.ending != .canceled else { throw CancellationError() }
             guard let format = OriginalAudio.pcm16Format(sampleRate: Int(opened.sampleRate)) else { throw PageMicrophone.Failure.pageUnavailable }
             try writer.configure(format: format)
             let dictation = GrantedDictation.live(request: snapshot.request, grants: requirements.grants,
@@ -132,11 +166,9 @@ final class KeyboardRuntime {
             }
             let attempt = Attempt(id: id, generation: opened.generation, documentIdentifier: documentIdentifier,
                                   record: record, writer: writer, dictation: dictation, format: format, session: requirements.grants.session.token)
-            self.early = nil
-            current = attempt
             attempt.beat = Task { await beat(attempt) }
-            for chunk in early where chunk.generation == opened.generation { append(chunk, to: attempt) }
-            if phase == .finishing || attempt.budget.isSpent {
+            for chunk in opening.chunks where chunk.generation == opened.generation { append(chunk, to: attempt) }
+            if opening.ending == .stopped || attempt.budget.isSpent {
                 finish(attempt, reason: "early_stop")
                 return
             }
@@ -144,8 +176,7 @@ final class KeyboardRuntime {
                 Task { [weak self] in await self?.watch(attempt) },
                 Task { [weak self] in await self?.watchGrant(attempt) },
             ]
-            recordingStartDate = .now
-            phase = .recording
+            lifecycle = .recording(attempt)
             scheduleHiddenStopIfNeeded()
             CrashReporting.breadcrumb("Keyboard capture began", category: "keyboard_capture",
                                       metadata: ["attempt": id.uuidString, "sample_rate": String(Int(opened.sampleRate)), "voices": snapshot.voices.rawValue])
@@ -156,43 +187,42 @@ final class KeyboardRuntime {
             _ = await voice?.value
             Self.removeVoice(id)
             try? requirements.inbox.remove(id)
-            let canceled = early == nil
-            early = nil
-            attemptID = nil
-            phase = .idle
-            guard !canceled else { return }
+            guard case .opening(let opening) = lifecycle else { return }
+            lifecycle = .idle
+            guard opening.ending != .canceled else { return }
             CrashReporting.capture(message: "Keyboard capture could not begin", context: "keyboard_capture", error: error,
                                    metadata: ["attempt": id.uuidString])
+            guard opening.ending == nil else { return }
             throw .microphone
         }
     }
 
     func stop(reason: StaticString = "user") {
-        switch phase {
-        case .opening:
-            phase = .finishing
-        case .recording:
-            guard let current else { return }
-            finish(current, reason: reason)
+        switch lifecycle {
+        case .opening(var opening):
+            guard opening.ending == nil else { return }
+            opening.ending = .stopped
+            lifecycle = .opening(opening)
+        case .recording(let attempt):
+            finish(attempt, reason: reason)
         case .idle, .finishing:
             break
         }
     }
 
     func cancel() {
-        switch phase {
+        switch lifecycle {
         case .idle:
             break
-        case .opening, .finishing:
-            early = nil
-            phase = .finishing
-            guard let current else { return }
-            current.delivers = false
-            current.record.cancel()
-            Task { await current.dictation.cancel() }
-        case .recording:
-            guard let current else { return }
-            discard(current)
+        case .opening(var opening):
+            opening.ending = .canceled
+            lifecycle = .opening(opening)
+        case .finishing(let attempt):
+            attempt.delivers = false
+            attempt.record.cancel()
+            Task { await attempt.dictation.cancel() }
+        case .recording(let attempt):
+            discard(attempt)
         }
     }
 
@@ -242,9 +272,8 @@ final class KeyboardRuntime {
     }
 
     private func leaveRecording(_ attempt: Attempt) {
-        phase = .finishing
-        recordingStartDate = nil
         level = 0
+        lifecycle = .finishing(attempt)
         hiddenStop?.cancel()
         hiddenStop = nil
         attempt.monitors.forEach { $0.cancel() }
@@ -285,14 +314,13 @@ final class KeyboardRuntime {
 
     private func release(_ attempt: Attempt) {
         guard current === attempt else { return }
-        current = nil
-        attemptID = nil
-        phase = .idle
+        lifecycle = .idle
     }
 
     private func receive(_ chunk: Chunk) {
-        if early != nil {
-            early?.append(chunk)
+        if case .opening(var opening) = lifecycle {
+            opening.chunks.append(chunk)
+            lifecycle = .opening(opening)
             return
         }
         guard let attempt = current, attempt.accepting, chunk.generation == attempt.generation else { return }

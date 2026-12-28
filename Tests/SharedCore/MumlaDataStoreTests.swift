@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import SQLite3
 import SwiftData
 import Testing
 
@@ -43,7 +44,7 @@ final class MumlaDataStoreTests {
     @Test func keepsUnlimitedHistory() throws {
         let store = makeStore()
         for index in 1...105 {
-            store.record(text: "entry \(index)")
+            try store.record(text: "entry \(index)")
         }
 
         #expect(try entries(in: store).count == 105)
@@ -52,7 +53,7 @@ final class MumlaDataStoreTests {
     @Test func returnsLimitedRecentHistoryTexts() throws {
         let store = makeStore()
         for index in [4, 7, 1, 2, 6, 3, 5] {
-            store.record(text: "entry \(index)", createdAt: Date(timeIntervalSince1970: TimeInterval(index)))
+            try store.record(text: "entry \(index)", createdAt: Date(timeIntervalSince1970: TimeInterval(index)))
         }
         try insertHiddenEntry(in: store)
 
@@ -64,8 +65,8 @@ final class MumlaDataStoreTests {
 
     @Test func skipsEmptyAndWhitespaceOnlyText() throws {
         let store = makeStore()
-        store.record(text: "")
-        store.record(text: "  \n\t ")
+        try store.record(text: "")
+        try store.record(text: "  \n\t ")
 
         #expect(try entries(in: store).isEmpty)
     }
@@ -117,8 +118,8 @@ final class MumlaDataStoreTests {
 
     @Test func deleteRemovesOnlyThatEntry() throws {
         let store = makeStore()
-        let kept = try #require(store.record(text: "keep me"))
-        let deleted = try #require(store.record(text: "delete me"))
+        let kept = try #require(try store.record(text: "keep me"))
+        let deleted = try #require(try store.record(text: "delete me"))
 
         let target = try #require(try entries(in: store).first { $0.text == "delete me" })
         store.delete(target)
@@ -134,9 +135,9 @@ final class MumlaDataStoreTests {
     @Test func deleteAllVersionsRemovesEveryTranscriptOfThatRecording() throws {
         let store = makeStore()
         let recording = UUID()
-        store.record(text: "keep me", audioRecordingID: UUID())
-        store.record(text: "first version", audioRecordingID: recording)
-        store.record(text: "second version", audioRecordingID: recording)
+        try store.record(text: "keep me", audioRecordingID: UUID())
+        try store.record(text: "first version", audioRecordingID: recording)
+        try store.record(text: "second version", audioRecordingID: recording)
 
         let newest = try #require(try entries(in: store).first { $0.text == "second version" })
         store.deleteAllVersions(of: newest)
@@ -165,7 +166,7 @@ final class MumlaDataStoreTests {
         _ = try insertRecording(in: store, source: "unified/Test")
         let hidden = try insertRecording(in: store)
         let cleared = try insertRecording(in: store)
-        store.record(text: "delete me", audioRecordingID: deleted)
+        try store.record(text: "delete me", audioRecordingID: deleted)
         store.deleteAllVersions(of: try #require(try entries(in: store).first))
         #expect(try hiddenRecordingIDs(in: store) == [deleted])
 
@@ -186,8 +187,8 @@ final class MumlaDataStoreTests {
 
     @Test func searchMatchesIgnoringCaseAndDiacriticsAndSkipsHiddenEntries() throws {
         let store = makeStore()
-        store.record(text: "Smörgåsbord at the Café")
-        store.record(text: "Something else")
+        try store.record(text: "Smörgåsbord at the Café")
+        try store.record(text: "Something else")
         try insertHiddenEntry(in: store)
 
         let matches = try ModelContext(store.container).fetch(FetchDescriptor(predicate: HistoryEntry.visible(matching: "SMORGASBORD at the cafe")))
@@ -197,8 +198,8 @@ final class MumlaDataStoreTests {
 
     @Test func historyStatsCountVisibleTranscriptsOffTheMainActor() async throws {
         let store = makeStore()
-        store.record(text: "one two three")
-        store.record(text: "four five")
+        try store.record(text: "one two three")
+        try store.record(text: "four five")
         try insertHiddenEntry(in: store)
 
         let stats = try #require(await store.historyStats())
@@ -208,7 +209,7 @@ final class MumlaDataStoreTests {
     }
 
     @Test func transcriptAndPendingSavePersistTogether() throws {
-        let id = try #require(makeStore().record(text: "Välkommen"))
+        let id = try #require(try makeStore().record(text: "Välkommen"))
         let reopened = makeStore()
         let persisted = try entries(in: reopened)
         #expect(persisted.count == 1)
@@ -226,8 +227,8 @@ final class MumlaDataStoreTests {
 
     @Test func clearEmptiesHistoryAndPersists() throws {
         let store = makeStore()
-        store.record(text: "something")
-        store.record(text: "something else")
+        try store.record(text: "something")
+        try store.record(text: "something else")
         store.clear()
 
         #expect(try entries(in: store).isEmpty)
@@ -347,6 +348,58 @@ final class MumlaDataStoreTests {
         #expect(store.vocabularyTerms == ["second", "third"])
         let first = try #require(try vocabularyEntries(in: store, includingDeleted: true).first { $0.text == "first" })
         #expect(first.isTombstone)
+    }
+
+    nonisolated enum VocabularyEdit: CaseIterable {
+        case add, addSeveral, rename, remove, replace, importLegacy, refuse
+    }
+
+    @Test(arguments: VocabularyEdit.allCases)
+    func aDictionaryEditThatCannotBeQueuedForSyncLeavesNothingForTheNextSave(edit: VocabularyEdit) throws {
+        let store = makeStore()
+        let kept = try #require(store.addVocabularyTerm("kept"))
+
+        try withoutTable("ZVOCABULARYSYNCCHANGE") {
+            switch edit {
+            case .add: store.addVocabularyTerm("half done")
+            case .addSeveral: _ = try? store.addVocabularyTerms(["half done"])
+            case .rename: store.updateVocabularyTerm(kept, to: "half done")
+            case .remove: store.removeVocabularyTerm(kept)
+            case .replace: store.replaceVocabulary(with: ["half done"])
+            case .importLegacy: store.importLegacyVocabulary(["half done"])
+            case .refuse: store.refuseVocabularyTerm("half done")
+            }
+        }
+        try store.record(text: "a later save")
+
+        let saved = try vocabularyEntries(in: makeStore(), includingDeleted: true)
+        #expect(saved.map(\.text) == ["kept"])
+        #expect(saved.map(\.isTombstone) == [false])
+    }
+
+    @Test func aTranscriptTheDatabaseRefusesIsAnErrorAndLeavesNothingForTheNextSave() throws {
+        let store = makeStore()
+
+        try withoutTable("ZHISTORYENTRY") {
+            #expect(throws: AudioArchiveError.transcriptNotSaved) { try store.record(text: "refused") }
+        }
+        try store.record(text: "a later save")
+
+        #expect(try entries(in: makeStore()).map(\.text) == ["a later save"])
+        #expect(try pendingChanges(in: store).count == 1)
+    }
+
+    private func withoutTable(_ table: String, _ body: () throws -> Void) throws {
+        try execute("ALTER TABLE \(table) RENAME TO \(table)_MISSING")
+        try body()
+        try execute("ALTER TABLE \(table)_MISSING RENAME TO \(table)")
+    }
+
+    private func execute(_ statement: String) throws {
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        try #require(sqlite3_open(directory.appendingPathComponent("TranscriptionHistory.store").path, &database) == SQLITE_OK)
+        try #require(sqlite3_exec(database, statement, nil, nil, nil) == SQLITE_OK)
     }
 
     @Test func vocabularyCloudRecordRoundTripsEncryptedFields() throws {

@@ -61,7 +61,7 @@ actor AccessClient {
     private let sleep: @Sendable (Duration) async throws -> Void
     private var cached: StoredAccessSession?
     private var loaded = false
-    private var refresh: Task<StoredAccessSession, any Error>?
+    private let refresh = SingleFlight<StoredAccessSession>()
     private var generation = 0
     private enum Verification { case unchecked, verified, invalidated }
     private var verification = Verification.unchecked
@@ -125,8 +125,7 @@ actor AccessClient {
 
     func accountMayHaveChanged() {
         generation += 1
-        refresh?.cancel()
-        refresh = nil
+        refresh.cancel()
         verification = .invalidated
     }
 
@@ -152,18 +151,12 @@ actor AccessClient {
 
     private func currentSession(verifyingAccount: Bool) async throws -> StoredAccessSession {
         let generation = generation
-        let running: Task<StoredAccessSession, any Error>
-        if let refresh {
-            running = refresh
-        } else {
-            let stored: StoredAccessSession?
-            do { stored = try loadedSession() } catch { stored = nil; try? store.delete() }
-            if let stored, !verifyingAccount, verification != .invalidated, stored.expiresAt > .now { return stored }
-            running = Task { try await self.refreshedSession(stored, generation: generation, renewing: verifyingAccount) }
-            refresh = running
+        let stored: StoredAccessSession?
+        do { stored = try loadedSession() } catch { stored = nil; try? store.delete() }
+        if !refresh.isRunning, let stored, !verifyingAccount, verification != .invalidated, stored.expiresAt > .now { return stored }
+        let session = try await refresh.value {
+            Task { try await self.refreshedSession(stored, generation: generation, renewing: verifyingAccount) }
         }
-        defer { if self.generation == generation { refresh = nil } }
-        let session = try await running.value
         guard self.generation == generation else { throw CancellationError() }
         verification = .verified
         return session

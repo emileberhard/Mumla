@@ -41,9 +41,7 @@ struct LegacyRecordingImport {
                     predicate: #Predicate { $0.audioRecordingID == id }
                 ))
                 if linked.isEmpty {
-                    guard target.record(
-                        text: text, audioRecordingID: id, createdAt: recording.createdAt
-                    ) != nil else { throw AudioArchiveError.transcriptNotSaved }
+                    try target.record(text: text, audioRecordingID: id, createdAt: recording.createdAt)
                 }
             }
         }
