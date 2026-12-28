@@ -82,7 +82,18 @@ enum LegacyArchiveExporter {
 
     static func export(dataStore: MumlaDataStore, to parent: URL, expectedAccount: String) async throws -> URL {
         guard dataStore.confirmedAccountID == expectedAccount else { throw LegacyArchiveExportError.accountChanged }
-        let context = dataStore.container.mainContext
+        let directory = try await export(
+            snapshot: snapshot(of: dataStore.container),
+            to: parent, expectedAccount: expectedAccount,
+            currentAccount: { dataStore.confirmedAccountID },
+            original: { try await dataStore.audioFile(for: $0) }
+        )
+        guard dataStore.confirmedAccountID == expectedAccount else { throw LegacyArchiveExportError.accountChanged }
+        return directory
+    }
+
+    @concurrent nonisolated private static func snapshot(of container: ModelContainer) async throws -> Snapshot {
+        let context = ModelContext(container)
         let history = try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isShared })).map {
             History(id: $0.id, text: $0.text, createdAt: $0.createdAt, providerDisplayName: $0.providerDisplayName, deviceName: $0.deviceName, audioRecordingID: $0.audioRecordingID)
         }
@@ -93,14 +104,7 @@ enum LegacyArchiveExporter {
             guard let info = recording.info else { throw LegacyArchiveExportError.invalidRecording(recording.id) }
             return info
         }
-        let directory = try await export(
-            snapshot: Snapshot(history: history, vocabulary: vocabulary, recordings: recordings),
-            to: parent, expectedAccount: expectedAccount,
-            currentAccount: { dataStore.confirmedAccountID },
-            original: { try await dataStore.audioFile(for: $0) }
-        )
-        guard dataStore.confirmedAccountID == expectedAccount else { throw LegacyArchiveExportError.accountChanged }
-        return directory
+        return Snapshot(history: history, vocabulary: vocabulary, recordings: recordings)
     }
 
     static func export(

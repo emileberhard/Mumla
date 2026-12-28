@@ -225,10 +225,12 @@ nonisolated struct AudioArchive: Sendable {
         return try handle.read(upToCount: 4) == Data("caff".utf8)
     }
 
-    func recordings() throws -> [AudioRecordingInfo] {
+    func recordings(excluding indexed: Set<UUID> = []) throws -> [AudioRecordingInfo] {
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }
+            .filter { url in
+                url.pathExtension == "json" && UUID(uuidString: url.deletingPathExtension().lastPathComponent).map(indexed.contains) != true
+            }
             .map { try JSONDecoder().decode(AudioRecordingInfo.self, from: Data(contentsOf: $0)) }
     }
 
@@ -388,7 +390,10 @@ actor AudioRecordingPersistence {
     }
 
     private func recoverUnindexedRecordings() throws {
-        for info in try archive.recordings() { try index(info) }
+        var query = FetchDescriptor<AudioRecording>()
+        query.propertiesToFetch = [\.id]
+        let indexed = Set(try context.fetch(query).map(\.id))
+        for info in try archive.recordings(excluding: indexed) { try index(info) }
     }
 
     private func relabelOpusReceivedByOlderClients() throws {

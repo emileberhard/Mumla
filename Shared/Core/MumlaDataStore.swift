@@ -276,25 +276,32 @@ final class MumlaDataStore {
             return try encoder.encode(LibraryDeliveries(accountHash: hash, producer: producer.filter { visible.contains($0.id) },
                                                         archive: archive.filter { visible.contains($0.id) }))
         }
-        try await sync.catchUpForArchive()
-        try await receiveLibrary()
+        if request.readsLibrary {
+            async let received: Void = receiveLibrary()
+            try await sync.catchUpForArchive()
+            try await received
+        } else {
+            try await sync.catchUpForArchive()
+        }
         try Task.checkCancellation()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
         var output: [String: Any] = ["accountHash": hash, "metadataCaughtUpAt": Date.now.timeIntervalSince1970]
         switch request.operation {
         case .legacyInspect, .legacyReconcile:
-            let before = try inspectLegacyData(lease: lease)
+            let before = try await Self.inspectLegacyData(in: legacySourceDirectories.map(\.0), against: container, lease: lease)
             output["before"] = try JSONSerialization.jsonObject(with: encoder.encode(before))
             if request.operation == .legacyReconcile {
                 guard before.conflictingIDs.isEmpty else { throw AudioArchiveError.conflictingRecording }
                 try await reconcileLegacyData(expectedOwnerID: lease.ownerID)
                 guard lease.isActive else { throw LibraryAgentError.accountChanged }
-                output["after"] = try JSONSerialization.jsonObject(with: encoder.encode(inspectLegacyData(lease: lease)))
+                let after = try await Self.inspectLegacyData(in: legacySourceDirectories.map(\.0), against: container, lease: lease)
+                output["after"] = try JSONSerialization.jsonObject(with: encoder.encode(after))
             }
         case .status:
             output["historyCount"] = try context.fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden }))
             output["recordingCount"] = try context.fetchCount(FetchDescriptor<AudioRecording>())
-            output["legacy"] = try JSONSerialization.jsonObject(with: encoder.encode(inspectLegacyData(lease: lease)))
+            let legacy = try await Self.inspectLegacyData(in: legacySourceDirectories.map(\.0), against: container, lease: lease)
+            output["legacy"] = try JSONSerialization.jsonObject(with: encoder.encode(legacy))
         case .dictionaryList:
             output["terms"] = try activeVocabularyEntries().map(\.text)
         case .dictionaryAdd, .dictionaryRemove:
@@ -315,9 +322,7 @@ final class MumlaDataStore {
             output["refused"] = try refusedVocabularyTerms()
         case .list, .search:
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
-            let catalog = try await library.fullCatalog()
-            guard lease.isActive else { throw LibraryAgentError.accountChanged }
-            let page = try await historyReader.page(in: container, catalog: catalog, request: request)
+            let page = try await historyReader.page(in: container, request: request) { try await library.entry(for: $0) }
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let offset = request.offset ?? 0
             output["totalCount"] = page.total
@@ -366,13 +371,15 @@ final class MumlaDataStore {
         return try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
     }
 
-    private func inspectLegacyData(lease: AccountPartitionLease) throws -> LegacyLibraryReport {
-        guard lease.isActive else { throw LibraryAgentError.accountChanged }
+    @concurrent
+    private static func inspectLegacyData(in directories: [URL], against container: ModelContainer,
+                                          lease: AccountPartitionLease) async throws -> LegacyLibraryReport {
         var report = LegacyLibraryReport()
-        for (directory, _) in legacySourceDirectories {
+        for directory in directories {
+            guard lease.isActive else { throw LibraryAgentError.accountChanged }
             guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("TranscriptionHistory.store").path) else { continue }
-            let source = try Self.persistentContainer(directory: directory)
-            let plan = try LegacyLibraryReconciliation(source: ModelContext(source), destination: context,
+            let source = try persistentContainer(directory: directory)
+            let plan = try LegacyLibraryReconciliation(source: ModelContext(source), destination: ModelContext(container),
                 ownership: LegacyDataOwnership.load(directory: directory), ownerID: lease.ownerID)
             report.append(plan.report)
         }
@@ -546,17 +553,15 @@ final class MumlaDataStore {
                 let recordings = try await Self.legacyRecordingInfos(in: target)
                 try await CombinedArchiveExporter.reclaimInterrupted(in: root, ownerID: lease.ownerID)
                 var bytes = try await CombinedArchiveExporter.allocatedBytes(at: root)
-                for info in recordings {
+                for info in await Self.unretained(recordings, in: archive) {
                     guard lease.isActive else { throw CancellationError() }
-                    if !archive.isRetained(info) {
-                        let required = Int64(info.byteCount) * (archive.localAudioURL(info) == nil ? 2 : 1)
-                        guard bytes + required <= CombinedArchiveExporter.capacityBytes else {
-                            throw DictationLibraryError.capacityExceeded(limit: CombinedArchiveExporter.capacityBytes, used: bytes)
-                        }
-                        if archive.localAudioURL(info) == nil { try await sync.downloadAudio(info) }
-                        try await persistence.retainOriginal(info)
-                        bytes += required
+                    let required = Int64(info.byteCount) * (archive.localAudioURL(info) == nil ? 2 : 1)
+                    guard bytes + required <= CombinedArchiveExporter.capacityBytes else {
+                        throw DictationLibraryError.capacityExceeded(limit: CombinedArchiveExporter.capacityBytes, used: bytes)
                     }
+                    if archive.localAudioURL(info) == nil { try await sync.downloadAudio(info) }
+                    try await persistence.retainOriginal(info)
+                    bytes += required
                 }
                 let unified = try await library.exportUnifiedArchive()
                 guard lease.isActive else { throw CancellationError() }
@@ -1262,6 +1267,11 @@ final class MumlaDataStore {
             .filter { !$0.isUnified }
     }
 
+    @concurrent
+    private static func unretained(_ recordings: [AudioRecordingInfo], in archive: AudioArchive) async -> [AudioRecordingInfo] {
+        recordings.filter { !archive.isRetained($0) }
+    }
+
     private static func recording(_ id: UUID?, in context: ModelContext) throws -> AudioRecording? {
         guard let id else { return nil }
         var query = FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == id })
@@ -1330,7 +1340,7 @@ final class MumlaDataStore {
         }
     }
 
-    private static func persistentContainer(directory: URL) throws -> ModelContainer {
+    nonisolated private static func persistentContainer(directory: URL) throws -> ModelContainer {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try ModelContainer(
             for: schema,

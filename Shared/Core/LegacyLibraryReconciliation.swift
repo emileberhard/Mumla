@@ -25,8 +25,7 @@ nonisolated struct LegacyLibraryReport: Codable, Sendable {
     }
 }
 
-@MainActor
-struct LegacyLibraryReconciliation {
+nonisolated struct LegacyLibraryReconciliation {
     let history: [HistoryEntry]
     let vocabulary: [VocabularyEntry]
     let recordings: [AudioRecordingInfo]
