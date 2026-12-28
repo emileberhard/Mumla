@@ -954,8 +954,8 @@ final class DictationCoordinator {
             category: "audio_capture",
             metadata: diagnosticMetadata(extra: [
                 "attempt": dictation.id.uuidString,
-                "capture_tail_ms": String(Int(captureTailStartedAt.duration(to: .now) / .milliseconds(1))),
-                "recording_duration_ms": String(Int(duration / .milliseconds(1))),
+                "capture_tail_ms": String(captureTailStartedAt.duration(to: .now).wholeMilliseconds),
+                "recording_duration_ms": String(duration.wholeMilliseconds),
                 "pcm_bytes": String(capturedBytes),
             ])
         )

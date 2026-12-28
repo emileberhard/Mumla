@@ -151,7 +151,7 @@ enum AccessProbe {
         let text = again.text ?? ""
         receipt.transcribeAgain = Transcription(
             audioSeconds: Double(speech.count) / Double(2 * AccessGrant.sampleRate), streamedSeconds: 0,
-            finishToFinalMilliseconds: milliseconds(started.duration(to: .now)), characters: text.count, anchors: anchors(in: text)
+            finishToFinalMilliseconds: started.duration(to: .now).wholeMilliseconds, characters: text.count, anchors: anchors(in: text)
         )
 
         receipt.stage = "granted-dictation"
@@ -267,7 +267,7 @@ enum AccessProbe {
         guard outcome.disposition == .complete else { throw outcome.failure ?? AccessFailure.serviceUnavailable }
         let text = outcome.text ?? ""
         let streamed = Double(speech.count) / Double(bytesPerSecond)
-        return Transcription(audioSeconds: streamed, streamedSeconds: streamed, finishToFinalMilliseconds: milliseconds(stopped.duration(to: .now)),
+        return Transcription(audioSeconds: streamed, streamedSeconds: streamed, finishToFinalMilliseconds: stopped.duration(to: .now).wholeMilliseconds,
                              characters: text.count, anchors: anchors(in: text))
     }
 
@@ -310,7 +310,7 @@ enum AccessProbe {
         let completion = await RealtimeDictationCompletion.finish(dictation)
         if let error = completion.error { throw error }
         let text = completion.text ?? ""
-        return (Transcription(audioSeconds: streamed, streamedSeconds: streamed, finishToFinalMilliseconds: milliseconds(stopped.duration(to: .now)),
+        return (Transcription(audioSeconds: streamed, streamedSeconds: streamed, finishToFinalMilliseconds: stopped.duration(to: .now).wholeMilliseconds,
                               characters: text.count, anchors: anchors(in: text), reachedBound: limitReached.withLock { $0 }), streamed)
     }
 
@@ -397,10 +397,6 @@ enum AccessProbe {
     private static func anchors(in text: String) -> Int {
         let normalized = text.lowercased()
         return ["merge", "main", "build"].filter { normalized.contains($0) }.count
-    }
-
-    private static func milliseconds(_ duration: Duration) -> Int {
-        Int(duration.components.seconds * 1_000 + duration.components.attoseconds / 1_000_000_000_000_000)
     }
 }
 

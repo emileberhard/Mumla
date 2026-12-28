@@ -86,7 +86,7 @@ nonisolated enum VocabularyTerm {
 
     static func identifier(forNormalizedText normalizedText: String) -> String {
         let digest = SHA256.hash(data: Data(normalizedText.utf8))
-        return "vocabulary-" + digest.map { String(format: "%02x", $0) }.joined()
+        return "vocabulary-" + digest.hex
     }
 
     static func identifier(for text: String) -> String? {
@@ -477,7 +477,7 @@ final class MumlaDataStore {
                 recentFeed = RecentDictationFeed(store: library.store, projection: sharedHistoryProjection, lease: lease,
                     onProjected: { inserted, duration in
                         CrashReporting.breadcrumb("Recent dictations projected", category: "dictation_library", metadata: [
-                            "row_count": String(inserted), "duration_ms": String(duration.components.seconds * 1_000 + duration.components.attoseconds / 1_000_000_000_000_000),
+                            "row_count": String(inserted), "duration_ms": String(duration.wholeMilliseconds),
                         ])
                     },
                     onFailure: { [onPersistenceError] error in onPersistenceError?(error) })
@@ -714,7 +714,7 @@ final class MumlaDataStore {
     func retranscribe(_ id: UUID, request: DictationRequest, transcribe: @MainActor (URL, DictationRequest) async throws -> DictationEntry.Result) async throws {
         let partition = partitionID
         do {
-            guard try recordingInfo(for: id).source.hasPrefix("unified/") else {
+            guard try recordingInfo(for: id).isUnified else {
                 let transcript = try await transcribe(audioFile(for: id), request)
                 guard partitionID == partition else { throw DictationLibraryError.accountChanged }
                 record(text: transcript.text, audioRecordingID: id, unfilteredText: transcript.unfilteredText)
@@ -798,7 +798,7 @@ final class MumlaDataStore {
 
     func audioFile(for id: UUID) async throws -> URL {
         let info = try recordingInfo(for: id)
-        if info.source.hasPrefix("unified/"), let library { return try await library.original(for: id) }
+        if info.isUnified, let library { return try await library.original(for: id) }
         if let url = audioArchive.localAudioURL(info) { return url }
         guard let cloudSync else { throw AudioArchiveError.audioUnavailable }
         try await cloudSync.downloadAudio(info)
@@ -1093,7 +1093,8 @@ final class MumlaDataStore {
         let terms = canonicalVocabularyTerms(values.flatMap { $0.components(separatedBy: .newlines) })
         let now = Date()
         saveVocabulary {
-            for (index, term) in terms.enumerated() where try vocabularyEntry(with: term.id) == nil {
+            for (index, term) in terms.enumerated() {
+                guard try vocabularyEntry(with: term.id) == nil else { continue }
                 try writeVocabularyEntry(term, createdAt: Self.creationDate(at: index, from: now), now: now)
             }
         }
@@ -1278,7 +1279,7 @@ final class MumlaDataStore {
     @concurrent
     private static func legacyRecordingInfos(in container: ModelContainer) async throws -> [AudioRecordingInfo] {
         try ModelContext(container).fetch(FetchDescriptor<AudioRecording>()).compactMap(\.info)
-            .filter { !$0.source.hasPrefix("unified/") }
+            .filter { !$0.isUnified }
     }
 
     private static func recording(_ id: UUID?, in context: ModelContext) throws -> AudioRecording? {

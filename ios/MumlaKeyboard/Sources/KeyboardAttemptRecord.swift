@@ -29,7 +29,7 @@ final class KeyboardAttemptRecord {
     }
 
     func complete(with outcome: DictationOutcome, duration: Duration, sealing: Task<Void, any Error>, deliver: (String) -> Void) async {
-        attempt.durationMilliseconds = Int(duration / .milliseconds(1))
+        attempt.durationMilliseconds = duration.wholeMilliseconds
         guard attempt.disposition != .canceled else {
             await settle(sealing: sealing)
             return

@@ -203,7 +203,7 @@ final class UnfinishedDictations {
 
     func stop(_ dictation: LiveDictation, duration: Duration) -> @MainActor () async -> DictationOutcome? {
         guard !dictation.isClosed else { return { nil } }
-        dictation.entry.durationMilliseconds = Int(duration / .milliseconds(1))
+        dictation.entry.durationMilliseconds = duration.wholeMilliseconds
         do { try dictation.entry.reserveSend(after: 0, in: app.inbox) } catch {
             report("Live send could not be counted", error: error, entry: dictation.entry)
         }

@@ -76,7 +76,7 @@ nonisolated struct VoiceHistoryOutcome: Sendable {
 
     var measurements: [String: Int] {
         ["voice_history_checked": checked, "voice_history_learned": learned, "voice_history_unreadable": unreadable,
-         "voice_history_trusted": isTrusted ? 1 : 0, "voice_history_ms": Int(elapsed / .milliseconds(1))]
+         "voice_history_trusted": isTrusted ? 1 : 0, "voice_history_ms": elapsed.wholeMilliseconds]
     }
 }
 

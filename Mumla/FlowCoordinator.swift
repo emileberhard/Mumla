@@ -606,7 +606,7 @@ final class FlowCoordinator {
         let target = pasteTarget()
         let duration = Duration.seconds(recordingStartTime.map { Date().timeIntervalSince($0) } ?? 0)
         AppDiagnostics.info("Stopping realtime recording", category: "realtime",
-                            metadata: ["recording_id": dictation.id.uuidString, "duration_ms": String(Int(duration / .milliseconds(1)))])
+                            metadata: ["recording_id": dictation.id.uuidString, "duration_ms": String(duration.wholeMilliseconds)])
         recordingStartTime = nil
         let finalize = unfinished.stop(dictation, duration: duration)
         finishing = dictation
