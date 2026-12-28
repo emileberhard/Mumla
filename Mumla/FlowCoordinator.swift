@@ -217,7 +217,6 @@ final class FlowCoordinator {
 
         migrateLegacyVocabulary()
         KeychainStore.deleteRetiredAPIKeys()
-        AppDiagnostics.setTag("provider", value: TranscriptionProviderType.dictation.rawValue)
 
         observers = [
             NotificationCenter.default.addObserver(forName: .mumlaAccountInvalidated, object: nil, queue: .main) { [weak self] _ in

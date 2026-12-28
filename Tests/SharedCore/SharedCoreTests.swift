@@ -7,7 +7,7 @@ import SpeechKit
 struct TranscriptionProviderContractTests {
     @Test func everyProfileDictatesWithMAITranscribe2WithoutCleanup() throws {
         var profile = DictationProfile(languages: ["sv"], dictionary: ["Mumla"])
-        profile.preferredModel = TranscriptionProviderType.elevenLabsScribeV2.libraryModelID
+        profile.preferredModel = "elevenlabs/scribe_v2/batch"
         profile.cleanupEnabled = true
         let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: .clean))
         #expect(plan.effectiveModel == "azure/MAI-Transcribe-2/progressive")
@@ -24,7 +24,7 @@ struct TranscriptionProviderContractTests {
     }
 
     @Test func historicalModelIDsStayReadable() {
-        #expect(TranscriptionProviderType(libraryModelID: "elevenlabs/scribe_v2/batch") == .elevenLabsScribeV2)
+        #expect(TranscriptionProviderType.displayName(libraryModelID: "elevenlabs/scribe_v2/batch") == "elevenlabs/scribe_v2/batch")
         #expect(TranscriptionProviderType.displayName(libraryModelID: TranscriptionProviderType.sharedProfileModel.libraryModelID) == "Microsoft MAI-Transcribe-2 (Clean)")
     }
 }

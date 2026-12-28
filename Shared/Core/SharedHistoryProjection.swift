@@ -165,7 +165,7 @@ actor SharedHistoryProjection {
                 if audio.confirmed, !recording.uploaded { recording.uploaded = true }
             } else {
                 let info = AudioRecordingInfo(id: captureID, createdAt: capture.startedAt,
-                    providerRawValue: TranscriptionProviderType(libraryModelID: capture.model)?.rawValue ?? capture.model,
+                    providerRawValue: capture.model,
                     providerDisplayName: TranscriptionProviderType.displayName(libraryModelID: capture.model),
                     deviceName: capture.source, source: "unified/" + capture.source, durationMilliseconds: nil,
                     byteCount: Int(audio.byteCount), sha256: audio.sha256, fileType: .caf)
