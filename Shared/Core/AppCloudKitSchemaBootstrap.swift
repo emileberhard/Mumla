@@ -57,7 +57,7 @@ nonisolated enum AppCloudKitSchemaBootstrap {
         do {
             try requireDevelopmentSignature()
             try FileManager.default.createDirectory(at: assetDirectory, withIntermediateDirectories: true)
-            let audio = try RealtimePCM16WAVFile.data(pcmData: Data(repeating: 0, count: 320), sampleRate: 16_000)
+            let audio = Data(repeating: 0, count: 320)
             try audio.write(to: audioURL, options: .atomic)
             let info = AudioRecordingInfo(
                 id: bootstrapID, createdAt: .now, providerRawValue: "bootstrap",

@@ -477,7 +477,7 @@ final class MumlaDataStore {
                 recentFeed = RecentDictationFeed(store: library.store, projection: sharedHistoryProjection, lease: lease,
                     onProjected: { inserted, duration in
                         CrashReporting.breadcrumb("Recent dictations projected", category: "dictation_library", metadata: [
-                            "row_count": String(inserted), "duration_ms": String(duration.components.seconds * 1_000 + duration.components.attoseconds / 1_000_000_000_000_000),
+                            "row_count": String(inserted), "duration_ms": String(Int(duration / .milliseconds(1))),
                         ])
                     },
                     onFailure: { [onPersistenceError] error in onPersistenceError?(error) })
