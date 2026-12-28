@@ -239,7 +239,7 @@ final class MumlaDataStore {
             refreshAccount()
         } else {
             importLegacyHistoryIfNeeded(from: directory)
-            Task { try? await recoverAudioArchive() }
+            recoverAudioArchiveInBackground()
         }
     }
 
@@ -481,7 +481,7 @@ final class MumlaDataStore {
             }
             #endif
             receiver?.scheduleReceive()
-            guard syncsHistory else { return recoverUnindexedRecordings() }
+            guard syncsHistory else { return recoverAudioArchiveInBackground() }
             let sync = AppCloudSyncCoordinator(
                 container: container, directoryURL: directory, audioPersistence: audioPersistence,
                 accountLease: lease,
@@ -505,13 +505,13 @@ final class MumlaDataStore {
                 #endif
             }
         }
-        recoverUnindexedRecordings()
+        recoverAudioArchiveInBackground()
     }
 
-    private func recoverUnindexedRecordings() {
+    private func recoverAudioArchiveInBackground() {
         let persistence = audioPersistence
         Task {
-            do { try await persistence.recoverUnindexedRecordings() }
+            do { try await persistence.recover() }
             catch { onPersistenceError?(error) }
         }
     }
@@ -782,9 +782,7 @@ final class MumlaDataStore {
     }
 
     func recoverAudioArchive() async throws {
-        try await audioPersistence.recoverUnindexedRecordings()
-        try await audioPersistence.relabelOpusReceivedByOlderClients()
-        try await audioPersistence.offloadUploadedRecordings()
+        try await audioPersistence.recover()
     }
 
     func audioFile(for id: UUID) async throws -> URL {

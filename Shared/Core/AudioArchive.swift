@@ -374,11 +374,17 @@ actor AudioRecordingPersistence {
         return id
     }
 
-    func recoverUnindexedRecordings() throws {
+    func recover() throws {
+        try recoverUnindexedRecordings()
+        try relabelOpusReceivedByOlderClients()
+        try offloadUploadedRecordings()
+    }
+
+    private func recoverUnindexedRecordings() throws {
         for info in try archive.recordings() { try index(info) }
     }
 
-    func relabelOpusReceivedByOlderClients() throws {
+    private func relabelOpusReceivedByOlderClients() throws {
         let marker = archive.directory.appendingPathComponent("opus-received-as-wav-relabeled")
         guard !FileManager.default.fileExists(atPath: marker.path) else { return }
         do {
@@ -392,7 +398,7 @@ actor AudioRecordingPersistence {
         try Data().write(to: marker, options: .atomic)
     }
 
-    func offloadUploadedRecordings() throws {
+    private func offloadUploadedRecordings() throws {
         let uploaded = try context.fetch(FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.uploaded == true }))
         var firstFailure: (any Error)?
         for recording in uploaded {

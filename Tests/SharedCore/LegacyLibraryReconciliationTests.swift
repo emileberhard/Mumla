@@ -53,6 +53,36 @@ struct LegacyLibraryReconciliationTests {
         #expect(rows.first?.info?.durationMilliseconds == 500)
     }
 
+    @Test func aSignedInAccountsUploadedAudioLeavesDurableStorageAtLaunch() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = "synthetic"
+        let bytes = Data([1, 2, 3])
+        let info = AudioRecordingInfo(id: UUID(), createdAt: .now, providerRawValue: "synthetic", providerDisplayName: "Synthetic",
+            deviceName: "Device", source: "batch", durationMilliseconds: 500, byteCount: bytes.count, sha256: AudioArchive.digest(bytes), fileType: .wav)
+        let directory = AccountPartition.directory(root: root, ownerID: owner)
+        do {
+            let account = MumlaDataStore(directoryURL: directory, cloudSyncEnabled: false)
+            try await account.recoverAudioArchive()
+            try await account.recoverAudioArchive()
+            account.container.mainContext.insert(try AudioRecording(info: info, uploaded: true))
+            try account.container.mainContext.save()
+        }
+        try AudioArchive(directory: directory, offloadDirectory: root.appending(path: "Unused")).save(bytes, info: info)
+
+        let cloud = SyntheticLibraryCloud(account: owner, profile: SyntheticCapture.profile())
+        let store = MumlaDataStore(directoryURL: root, libraryBackend: DictationLibraryBackend(
+            makeStore: { try DictationLibraryStore(directory: $0.appending(path: "library"), source: "synthetic", capacityBytes: 64 * 1_024 * 1_024, cloud: cloud) },
+            makeArchive: { try DictationArchive(directory: $0.appending(path: "archive"), capacityBytes: 64 * 1_024 * 1_024, cloud: cloud) }
+        ))
+        await store.openedLibrary()?.refresh()
+        try #require(store.partitionOwner == AccountPartition.name(ownerID: owner))
+        for _ in 0..<500 where store.audioArchive.hasDurableAudio(info) { try await Task.sleep(for: .milliseconds(10)) }
+
+        #expect(!store.audioArchive.hasDurableAudio(info))
+        #expect(try await Data(contentsOf: store.audioFile(for: info.id)) == bytes)
+    }
+
     @Test func conflictingRecordingRowsSurviveRepairAndBlockReconciliation() throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
