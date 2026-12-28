@@ -449,6 +449,16 @@
         }
       }
     },
+    "Replace Dictionary" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ersätt ordlistan"
+          }
+        }
+      }
+    },
     "This recording conflicts with one that is already saved." : {
       "localizations" : {
         "sv" : {
@@ -603,16 +613,6 @@
         }
       }
     },
-    "Allowed" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tillåtet"
-          }
-        }
-      }
-    },
     "An original recording does not match its saved checksum. The export is incomplete." : {
       "localizations" : {
         "sv" : {
@@ -653,12 +653,12 @@
         }
       }
     },
-    "Auto-send" : {
+    "Press Return After Pasting" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skicka automatiskt"
+            "value" : "Tryck på retur efter inklistring"
           }
         }
       }
@@ -773,7 +773,7 @@
         }
       }
     },
-    "Choose where to save your vocabulary" : {
+    "Choose where to save your dictionary" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -823,12 +823,12 @@
         }
       }
     },
-    "Click to record" : {
+    "Click to dictate" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Klicka för att spela in"
+            "value" : "Klicka för att diktera"
           }
         }
       }
@@ -1209,16 +1209,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Skaffa Mumla Pro på iPhone eller iPad"
-          }
-        }
-      }
-    },
-    "Grant Access…" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ge åtkomst…"
           }
         }
       }
@@ -1954,12 +1944,12 @@
         }
       }
     },
-    "Push-to-talk" : {
+    "Hold to Talk" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Håll ned för att tala"
+            "value" : "Håll ned och tala"
           }
         }
       }
@@ -2050,16 +2040,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Inspelningen är sparad. Texten finns i Transkriptioner när Mumla går att nå."
-          }
-        }
-      }
-    },
-    "Recording: %@" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Spelar in: %@"
           }
         }
       }
@@ -2384,12 +2364,12 @@
         }
       }
     },
-    "Select a vocabulary JSON file to import" : {
+    "The words in the file replace your whole dictionary." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Välj en JSON-fil med ordlista att importera"
+            "value" : "Orden i filen ersätter hela din ordlista."
           }
         }
       }
@@ -2894,12 +2874,12 @@
         }
       }
     },
-    "Toggle only" : {
+    "Press to Talk" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Endast start och stopp"
+            "value" : "Tryck och tala"
           }
         }
       }

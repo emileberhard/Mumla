@@ -109,7 +109,7 @@ struct MenuBarContent: View {
     var body: some View {
         AllowanceMenuItem(access: coordinator.access)
 
-        Toggle("Auto-send", isOn: $coordinator.autoSend)
+        Toggle("Press Return After Pasting", isOn: $coordinator.autoSend)
 
         Picker("Shortcut Mode", selection: $coordinator.keyboardShortcutMode) {
             ForEach(KeyboardShortcutMode.allCases) { mode in
@@ -224,6 +224,8 @@ struct GeneralSettingsTab: View {
                 ProStatusRow(access: coordinator.access)
             }
 
+            MissingPermissionsSection(coordinator: coordinator)
+
             ShortcutSettingsSection(coordinator: coordinator)
 
             SpokenLanguagesSection(coordinator: coordinator)
@@ -232,21 +234,7 @@ struct GeneralSettingsTab: View {
 
             Section {
                 Toggle("Transcribe Word for Word", isOn: Binding(get: { coordinator.transcriptStyle == .verbatim }, set: { coordinator.transcriptStyle = $0 ? .verbatim : .clean }))
-            }
-
-            Section("Permissions") {
-                PermissionStatusRow(
-                    title: "Dictation Shortcut",
-                    isGranted: coordinator.inputMonitoringPermissionGranted
-                ) {
-                    await coordinator.guideInputMonitoringAccess()
-                }
-                PermissionStatusRow(
-                    title: "Auto-Paste",
-                    isGranted: coordinator.accessibilityPermissionGranted
-                ) {
-                    await coordinator.guideAccessibilityAccess()
-                }
+                Toggle("Launch at Login", isOn: $coordinator.launchAtLogin)
             }
 
             Section {
@@ -271,7 +259,6 @@ struct GeneralSettingsTab: View {
             HistoryStatisticsSections(stats: stats)
 
             Section {
-                Toggle("Launch at Login", isOn: $coordinator.launchAtLogin)
                 Button("Third-party Notices", systemImage: "doc.text") { showThirdPartyNotices = true }
             }
         }
@@ -413,22 +400,34 @@ private struct SpokenLanguagesSection: View {
     }
 }
 
-private struct PermissionStatusRow: View {
-    let title: LocalizedStringKey
-    let isGranted: Bool
-    let grant: () async -> Void
+private struct MissingPermissionsSection: View {
+    let coordinator: FlowCoordinator
 
     var body: some View {
-        LabeledContent(title) {
-            if isGranted {
-                Label("Allowed", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-            } else {
-                Button("Grant Access…") {
-                    Task { await grant() }
+        if coordinator.shortcutStatus != .running || !coordinator.inputMonitoringPermissionGranted || !coordinator.accessibilityPermissionGranted {
+            Section("Permissions") {
+                if !coordinator.inputMonitoringPermissionGranted {
+                    LabeledContent("Dictation Shortcut") {
+                        Button("Allow") { Task { await coordinator.guideInputMonitoringAccess() } }
+                            .accessibilityLabel("Allow \(String(localized: "Dictation Shortcut"))")
+                    }
                 }
-                .buttonStyle(.borderedProminent)
+                if coordinator.shortcutStatus == .needsRestart {
+                    LabeledContent("Dictation Shortcut") {
+                        Button("Restart Mumla") { OnboardingController.relaunchApp() }
+                    }
+                }
+                if coordinator.shortcutStatus == .unavailable {
+                    WarningLabel(text: Text("Mumla couldn't turn on the fn shortcut."))
+                }
+                if !coordinator.accessibilityPermissionGranted {
+                    LabeledContent("Auto-Paste") {
+                        Button("Allow") { Task { await coordinator.guideAccessibilityAccess() } }
+                            .accessibilityLabel("Allow \(String(localized: "Auto-Paste"))")
+                    }
+                }
             }
+            .buttonStyle(.borderedProminent)
         }
     }
 }
@@ -564,7 +563,8 @@ struct DictionarySettingsTab: View {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.message = String(localized: "Select a vocabulary JSON file to import")
+        panel.message = String(localized: "The words in the file replace your whole dictionary.")
+        panel.prompt = String(localized: "Replace Dictionary")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
@@ -581,7 +581,7 @@ struct DictionarySettingsTab: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "vocabulary.json"
-        panel.message = String(localized: "Choose where to save your vocabulary")
+        panel.message = String(localized: "Choose where to save your dictionary")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
 

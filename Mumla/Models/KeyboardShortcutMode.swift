@@ -9,9 +9,9 @@ enum KeyboardShortcutMode: String, CaseIterable, Identifiable, Sendable {
     var displayName: LocalizedStringResource {
         switch self {
         case .holdToTalk:
-            "Push-to-talk"
+            "Hold to Talk"
         case .toggleOnly:
-            "Toggle only"
+            "Press to Talk"
         }
     }
 }

@@ -112,7 +112,11 @@ private struct TranscriptList: View {
         .overlay {
             if items.isEmpty {
                 if query.isEmpty {
-                    ContentUnavailableView("No Transcripts", systemImage: "waveform")
+                    ContentUnavailableView {
+                        Label("No Transcripts", systemImage: "waveform")
+                    } description: {
+                        DictateInstruction(mode: coordinator.keyboardShortcutMode)
+                    }
                 } else {
                     ContentUnavailableView.search(text: query)
                 }
