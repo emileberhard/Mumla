@@ -144,7 +144,9 @@ final class FlowCoordinator {
                     try SMAppService.mainApp.unregister()
                 }
             } catch {
-                print("Failed to \(newValue ? "enable" : "disable") launch at login: \(DiagnosticError(error).metadata)")
+                AppDiagnostics.error("Launch at login could not be changed", category: "app",
+                                     metadata: ["enabled": newValue.description], error: error)
+                NSAlert(error: error).runModal()
             }
         }
     }

@@ -573,7 +573,7 @@ struct DictionarySettingsTab: View {
             let decoded = try JSONDecoder().decode(VocabularyFile.self, from: data)
             coordinator.replaceVocabulary(with: decoded.words)
         } catch {
-            print("Import failed: \(DiagnosticError(error).metadata)")
+            NSAlert(error: error).runModal()
         }
     }
 
@@ -590,7 +590,7 @@ struct DictionarySettingsTab: View {
             let data = try JSONEncoder().encode(file)
             try data.write(to: url)
         } catch {
-            print("Export failed: \(DiagnosticError(error).metadata)")
+            NSAlert(error: error).runModal()
         }
     }
 }
