@@ -30,6 +30,29 @@ struct SharedHistoryProjectionTests {
         #expect(try reader.fetchCount(FetchDescriptor<AudioSyncChange>()) == 0)
     }
 
+    @Test func interruptedRecordingKeepsItsLocalStartWhenTheArchiveArrivesFirst() async throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let id = UUID()
+        let bytes = Data([1, 2, 3])
+        let original = fixture.root.appending(path: "original.caf")
+        try bytes.write(to: original)
+        let audio = SharedAudio(byteCount: Int64(bytes.count), sha256: AudioArchive.digest(bytes), confirmed: true)
+        let update = Self.update(id, source: "Mumla", results: [], audio: audio)
+        try await fixture.projection.apply([update], lease: lease)
+        let entry = DictationEntry(id: id, startedAt: Date(timeIntervalSince1970: 1_000.006), archive: .library,
+                                   owner: lease.ownerID, state: .ready, lease: .current(launch: UUID()))
+        try await fixture.projection.insertLocal(entry, original: original, deviceName: "Test", source: "keyboard", lease: lease)
+        try await fixture.projection.apply([update], lease: lease)
+
+        let rows = try ModelContext(fixture.store.container).fetch(FetchDescriptor<AudioRecording>())
+        #expect(rows.map(\.id) == [id])
+        let recording = try #require(rows.first)
+        #expect(recording.createdAt == entry.startedAt)
+        #expect(recording.info?.createdAt == entry.startedAt)
+        #expect(recording.uploaded)
+    }
+
     @Test func deliveryDiagnosticsExcludeUnknownAndHiddenRecordings() async throws {
         let fixture = Fixture()
         defer { fixture.remove() }

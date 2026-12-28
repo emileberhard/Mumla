@@ -39,7 +39,7 @@ actor SharedHistoryProjection {
         var originals: [UUID: AudioRecording] = [:]
         for row in try context.fetch(query) {
             if let original = originals[row.id] {
-                if merge(row, into: original) { context.delete(row) }
+                if merge(row, into: original, origin: .duplicate) { context.delete(row) }
             } else {
                 originals[row.id] = row
             }
@@ -48,13 +48,15 @@ actor SharedHistoryProjection {
         try Data().write(to: marker, options: .atomic)
     }
 
-    private static func merge(_ row: AudioRecording, into original: AudioRecording) -> Bool {
+    private enum RecordingOrigin { case duplicate, local }
+
+    private static func merge(_ row: AudioRecording, into original: AudioRecording, origin: RecordingOrigin) -> Bool {
         guard let stored = original.info, let incoming = row.info,
               stored.id == original.id, incoming.id == row.id, incoming.id == stored.id,
               stored.isUnified, incoming.isUnified,
               stored.sha256.count == 64, incoming.sha256 == stored.sha256,
               stored.byteCount > 0, incoming.byteCount == stored.byteCount else { return false }
-        if stored.durationMilliseconds == nil, incoming.durationMilliseconds != nil {
+        if stored.durationMilliseconds == nil, origin == .local || incoming.durationMilliseconds != nil {
             original.metadata = row.metadata
             original.createdAt = row.createdAt
         }
@@ -77,7 +79,7 @@ actor SharedHistoryProjection {
         let recording = try AudioRecording(info: info)
         do {
             if let existing = try recordings(withIDs: [entry.id]).first {
-                guard Self.merge(recording, into: existing) else { throw AudioArchiveError.conflictingRecording }
+                guard Self.merge(recording, into: existing, origin: .local) else { throw AudioArchiveError.conflictingRecording }
             } else {
                 context.insert(recording)
             }
