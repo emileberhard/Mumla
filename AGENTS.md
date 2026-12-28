@@ -322,8 +322,8 @@ container `iCloud.emileberhard.WisprClone`.
   restarts the engine once and ends the session if that fails.
 - `currentRoute.inputs` can be briefly empty while the built-in mic is still
   available, as right after `setPreferredInput`. Defer and retry validation
-  while the route has no inputs, but if the built-in route cannot be
-  restored, transcribe what was recorded and end the session.
+  while the route has no inputs, then end the session, transcribing what was
+  recorded.
 - `SessionAudioEngine` creates a fresh `AVAudioEngine` on every start and drops
   it after a media-services reset; a recording in flight is finalized with the
   PCM captured so far. An idle session whose restart fails after an
