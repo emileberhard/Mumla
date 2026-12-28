@@ -34,15 +34,15 @@ for the owner. Machine-specific values belong in ignored local files.
 | `Mumla/` | macOS menu bar app; `FlowCoordinator` routes dictation, paste and permission UX; `Onboarding.swift` is the first-run wizard |
 | `ios/MumlaiOS/` | iOS containing app; `DictationCoordinator` owns sessions, dictation and audio notifications; `UI/ContentView.swift` owns the tabs and sheets; `UI/OnboardingView.swift` and `UI/OnboardingStyle.swift` own the iOS wizard and its visual rules |
 | `ios/MumlaKeyboard/` | iOS keyboard extension |
-| `ios/Shared/` | Shared by the iOS app and keyboard: `DictationBridge.swift` (App Group IPC), `KeyboardSnapshotStore.swift`, `DarwinNotifications.swift`, `CrashReporting.swift` |
+| `ios/Shared/` | Shared by the iOS app and keyboard: App Group IPC (`DictationBridge.swift`), snapshots, Darwin notifications, `CrashReporting.swift` |
 | `Shared/Dictation/` | Dictation code shared with the keyboard: access wire types, `AccessStream`, `GrantedDictation`, `KeychainStore`, original-audio decoding |
 | `ios/MumlaiOS/Sources/Services/SessionAudioEngine.swift`, `AudioRouteValidationPolicy.swift` | iOS audio session and microphone routing |
-| `Shared/Core/` | Code shared by both apps: `DictationLanguages.swift` (ordered ISO 639-1 list, system languages by default), `DictationSettings.swift` (languages, voices, style), `CloudPreferenceStore.swift` (iCloud KVS), `MumlaDataStore.swift` (SwiftData models and outboxes), `AudioArchive.swift`, `OriginalAudio.swift`, `UnfinishedDictations.swift`, `AppCloudSync.swift`, `UnifiedDictationLibrary.swift`, and the access client (`AccessClient.swift`, `MumlaAccess.swift`, `AccessTranscription.swift`) |
+| `Shared/Core/` | Code shared by both apps: `DictationLanguages.swift` (ordered ISO 639-1 list, system languages by default), `DictationSettings.swift` (languages, voices, style), `CloudPreferenceStore.swift` (iCloud KVS), `MumlaDataStore.swift` (SwiftData models and outboxes), `AudioArchive.swift`, `OriginalAudio.swift`, `UnfinishedDictations.swift`, `AppCloudSync.swift`, `UnifiedDictationLibrary.swift` and the access client |
 | `Mumla.xcodeproj/project.xcproj` | The JSON Xcode project: targets, deployment versions, signing and entitlement wiring |
-| `Apple/Config/` | Shared build settings (`Mumla.xcconfig`), per-target Info.plists and the per-channel entitlement maps `entitlements-{ios,macos,developer-id}.json` |
+| `Apple/Config/` | Shared build settings, per-target Info.plists and per-channel entitlement maps |
 | `Mumla/*.entitlements`, `ios/*/*.entitlements` | Entitlement values; every containing-app build uses the same CloudKit container and KVS identifier, Debug pins CloudKit to Production, and the keyboard has no iCloud |
 | `Packages/Sentry` | The Sentry binary the apps link, pinned by URL and checksum |
-| `.local/GrantKit`, `scripts/prepare-packages`, `scripts/GrantKit.revision` | GrantKit, checked out by `just packages` at one revision; replace it with a symlink to your checkout for GrantKit work |
+| `.local/GrantKit`, `scripts/prepare-packages`, `scripts/GrantKit.revision` | GrantKit at one revision; symlink your checkout there for GrantKit work |
 | `Evaluations/RealtimeTranscription/` | Live-provider transcription evaluation corpus and tooling; its fixture manifest is canonical |
 | `scripts/sign-bundles`, `scripts/app-store-connect`, `.github/` | Release signing checks, App Store Connect automation, CI and release |
 | `Shared/Localization/`, `*/InfoPlist.xcstrings`, `Apple/AppStore/` | [Localization](docs/localization.md): String Catalogs, App Store listing and slides per locale |
@@ -316,7 +316,7 @@ container `iCloud.emileberhard.WisprClone`.
   `interruptSpokenAudioAndMixWithOthers` or `duckOthers`. The keyboard's tap
   only toggles whether the running engine's tap buffers samples; it never
   starts input or changes categories, which iOS can reject with
-  `cannotInterruptOthers` (`!int`, `560557684`). The one exception is a session
+  `cannotInterruptOthers` (`!int`). The one exception is a session
   that already lost its input (engine stopped, an interruption without
   `.ended`, or the built-in mic missing from the route): dictation start
   restarts the engine once and ends the session if that fails.
@@ -331,8 +331,8 @@ container `iCloud.emileberhard.WisprClone`.
   `DictationInterruptionPolicy` probe schedule before ending.
 - Dictation survives Siri-class announcements: on `.began` it pauses in place
   and force-resumes on the probe schedule, never gated on `.ended` or
-  `.shouldResume`. No supported API prevents these interruptions (CallKit and
-  capture-session tricks were rejected in July 2026).
+  `.shouldResume`. No supported API prevents these interruptions,
+  CallKit and capture-session tricks included.
 
 ### Swift and concurrency
 
@@ -341,13 +341,13 @@ container `iCloud.emileberhard.WisprClone`.
 - Closures passed to ObjC/C APIs that call back off-main, such as
   `AVAudioNode.installTap`, must be explicitly safe for that context and never
   silently inherit MainActor isolation.
-- Prefer Swift concurrency tasks over timers for async loops.
+- Prefer tasks over timers for async loops.
 - Navigate through a `NavigationStack` path, never
   `navigationDestination(isPresented:)`: it rebuilds the destination on every
   update, and a predicate `@Query` there refetches in a loop.
-- Never block the main thread on audio hardware. `AVAudioSession` and
-  `AVAudioEngine` calls belong to the `SessionAudioEngine` actor, whose executor
-  is its own serial dispatch queue; diagnostics read its published snapshot.
+- `AVAudioSession` and `AVAudioEngine` calls belong to the `SessionAudioEngine`
+  actor with its own serial queue, never the main thread; diagnostics read its
+  published snapshot.
 - `DictationCoordinator` handles session, dictation and audio-notification work
   as commands in one serial mailbox, each processed to completion, so actor
   reentrancy cannot interleave lifecycle transitions. Entry points and
@@ -397,7 +397,7 @@ container `iCloud.emileberhard.WisprClone`.
 | `just build-mac` | Compile the macOS app unsigned |
 | `just build-sim` | Compile `MumlaiOS` and the keyboard for the simulator |
 | `just test-keyboard` | Keyboard delivery tests |
-| `just loss-test` | Cut networks and killed apps during synthetic dictations |
+| `just loss-test` | Network cuts and killed apps during dictation |
 | `just test-access-live` | Live access acceptance from the signed Debug Mac app: enrollment, proof replay, Transcribe Again, and paced, grant-bounded and canceled streams |
 | `just realtime-eval` | Resume the provider evaluation |
 | `just install-mac` | Build signed Debug, replace `/Applications/Mumla Dev.app`, install the `mumla` CLI and launch; stamped with the latest version tag |
@@ -417,9 +417,8 @@ Xcode and check that the hosted image has it.
 
 Capture-only code belongs under `MUMLA_SCREENSHOTS` and must not change shipping behavior.
 
-Use the smallest relevant validation. Keyboard UI changes are checked on a
-physical iPhone unless asked otherwise. If a build cannot run, state the
-blocker and run the next best static check, such as `git diff --check`.
+Use the smallest relevant validation. Check keyboard UI changes on a physical
+iPhone unless asked otherwise. If a build cannot run, state the blocker.
 
 For delivery tests, distinguish successive recordings and compare pasted text
 with the intended dictation. Count persisted rows before deduplicating by ID
@@ -446,10 +445,8 @@ it successfully before merging or releasing.
 - Use short synthetic fixtures, bounded timeouts, and assertions on meaningful
   output plus terminal completion. Unit tests cover deterministic limits,
   failure and cancellation alongside the live test.
-- Live tests may be opt-in during offline development, but during this gate
-  they must execute: missing credentials, a skipped test or an unreachable
-  provider blocks the claim. Report the exact command, result and remaining
-  boundary.
+- During this gate live tests must execute: missing credentials, a skipped test
+  or an unreachable provider blocks the claim. Report the exact command and result.
 
 ## Release
 
@@ -506,13 +503,11 @@ no channel.
 Ask the maintainer before destructive git operations, deleting user data,
 changing signing identities, changing plan limits or an account's allowance, or
 sending externally visible communication not explicitly requested. Check
-Apple's current documentation or crash diagnostics instead of guessing when
-behavior depends on keyboard extension policy, audio sessions, haptics, App
-Groups or CloudKit.
+Apple's current documentation instead of guessing about keyboard extensions,
+audio sessions, haptics, App Groups or CloudKit.
 
 ## Documentation
 
-Keep this file short and operational, within Codex's 32 KiB default, and move
-long reference material to `docs/`. Update it, the README, `PRIVACY.md` and
-`docs/` in the same change as the behavior, commands, release flow or paths
-they describe, and fix any that disagree with the code.
+Keep this file within Codex's 32 KiB default and long reference material in
+`docs/`. Update it, the README, `PRIVACY.md` and `docs/` in the same change as
+what they describe, and fix any that disagree with the code.
