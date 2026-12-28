@@ -1,5 +1,5 @@
 import type { AccessConfig } from "./config";
-import { boundedBytes, parseJSON, record } from "./protocol";
+import { boundedBytes, jsonRecord } from "./protocol";
 
 export async function checkRouter(config: AccessConfig) {
   const signal = AbortSignal.timeout(6000);
@@ -8,9 +8,7 @@ export async function checkRouter(config: AccessConfig) {
     redirect: "error",
   });
   const bytes = await boundedBytes(response.body, 64 * 1024, signal);
-  const result = record(
-    parseJSON(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-  );
+  const result = jsonRecord(bytes);
   if (!response.ok || result.service !== "llm-router" || result.status !== "ok")
     throw new Error("Router health check failed");
 }

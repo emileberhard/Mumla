@@ -18,36 +18,31 @@ export interface AccessConfig {
   subscriptionGroupId: string;
 }
 
+const textKeys = [
+  "database",
+  "cloudKitContainer",
+  "cloudKitAPIToken",
+  "routerOrigin",
+  "routerKey",
+  "operatorToken",
+  "appStoreBundleId",
+  "subscriptionGroupId",
+] satisfies (keyof AccessConfig)[];
+
 export async function readConfig(path: string): Promise<AccessConfig> {
   const file = Bun.file(path);
   if (file.size > 64 * 1024) throw new Error("Configuration is too large");
   const value = record(parseJSON(await file.text()));
   exactKeys(value, [
+    ...textKeys,
     "listenPort",
-    "database",
-    "cloudKitContainer",
-    "cloudKitAPIToken",
-    "routerOrigin",
-    "routerKey",
-    "operatorToken",
     "freeMonthlySeconds",
     "proMonthlySeconds",
     "sandboxProMonthlySeconds",
     "subjectOverrides",
-    "appStoreBundleId",
     "appStoreAppId",
-    "subscriptionGroupId",
   ]);
-  for (const key of [
-    "database",
-    "cloudKitContainer",
-    "cloudKitAPIToken",
-    "routerOrigin",
-    "routerKey",
-    "operatorToken",
-    "appStoreBundleId",
-    "subscriptionGroupId",
-  ]) {
+  for (const key of textKeys) {
     if (typeof value[key] !== "string" || !value[key].trim()) {
       throw new Error(`Invalid configuration: ${key}`);
     }

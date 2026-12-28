@@ -85,6 +85,12 @@ export function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+export function jsonRecord(bytes: Uint8Array) {
+  return record(
+    parseJSON(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+  );
+}
+
 export function exactKeys(value: Record<string, unknown>, allowed: string[]) {
   if (Object.keys(value).some((key) => !allowed.includes(key))) {
     throw new AccessError(400, "invalid_request");
@@ -150,9 +156,7 @@ export async function jsonBody(
   }
   const bytes = await boundedBytes(request.body, limit, signal);
   try {
-    return record(
-      parseJSON(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-    );
+    return jsonRecord(bytes);
   } catch (error) {
     if (error instanceof AccessError) throw error;
     throw new AccessError(400, "invalid_json");

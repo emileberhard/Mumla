@@ -2,11 +2,10 @@ import { createHash } from "node:crypto";
 import {
   AccessError,
   boundedBytes,
+  jsonRecord,
   logIncident,
   OperatorIncident,
-  parseJSON,
   RequestIncident,
-  record,
 } from "./protocol";
 
 export interface IdentityVerifier {
@@ -63,9 +62,7 @@ export class CloudKitIdentity implements IdentityVerifier {
         null,
         AbortSignal.timeout(3000),
       );
-      const result = record(
-        parseJSON(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-      );
+      const result = jsonRecord(bytes);
       if (result.serverErrorCode === "ACCESS_DENIED")
         throw new OperatorIncident("cloudkit_access_denied");
       if (status === 401 && result.serverErrorCode === "AUTHENTICATION_FAILED")
@@ -99,9 +96,7 @@ export class CloudKitIdentity implements IdentityVerifier {
         AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       );
       if (status === 403) throw new RequestIncident("cloudkit_access_denied");
-      const result = record(
-        parseJSON(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-      );
+      const result = jsonRecord(bytes);
       if (result.serverErrorCode === "ACCESS_DENIED")
         throw new RequestIncident("cloudkit_access_denied");
       if (status === 401 && result.serverErrorCode === "AUTHENTICATION_FAILED")
