@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Network
 import OSLog
 import Sentry
 
@@ -15,6 +16,8 @@ enum AppDiagnostics {
     private static var didBootstrap = false
     private static let osLogger = Logger(subsystem: subsystem, category: "Diagnostics")
     private static let logStore = AppDiagnosticsLogStore()
+    private static let networkMonitor = NWPathMonitor()
+    private static var networkPath = "unknown"
 
     static func bootstrap() {
         guard !didBootstrap else { return }
@@ -40,21 +43,32 @@ enum AppDiagnostics {
             tags.forEach { scope.setTag(value: $0.value, key: $0.key) }
         }
         SystemDiagnostics.start()
-        NetworkPathDiagnostics.shared.start()
         info(
             "Diagnostics bootstrapped",
             category: "app",
             metadata: [
                 "release": releaseName,
                 "environment": isDebugBuild ? "debug" : "release",
-                "local_log_retention_hours": "48",
-                "local_log_cleanup_interval_minutes": "60",
-            ].merging(networkPathMetadata()) { _, new in new }
+            ]
         )
+        networkMonitor.pathUpdateHandler = { @Sendable path in
+            let description = path.debugDescription
+            Task { @MainActor in networkPathChanged(to: description) }
+        }
+        networkMonitor.start(queue: DispatchQueue(label: "emileberhard.WisprClone.network-path-monitor"))
 
         Task {
-            await logStore.startRetentionCleanup()
+            while true {
+                await logStore.enforceRetention()
+                try await Task.sleep(for: .seconds(60 * 60))
+            }
         }
+    }
+
+    private static func networkPathChanged(to description: String) {
+        guard description != networkPath else { return }
+        networkPath = description
+        info("Network path changed", category: "network", metadata: ["network_path": description])
     }
 
     static func info(
@@ -77,56 +91,34 @@ enum AppDiagnostics {
     ) {
         let event = DiagnosticEvent(
             message: message,
-            metadata: networkPathMetadata().merging(metadata) { _, new in new },
+            metadata: metadata.merging(["network_path": networkPath]) { old, _ in old },
             error: error
         )
         let message = event.message
         let diagnosticMetadata = event.metadata
         record(level: .error, message: message, category: category, metadata: diagnosticMetadata)
 
+        let describe: @Sendable (Scope) -> Void = { scope in
+            scope.setTag(value: category, key: "diagnostics.category")
+            diagnosticMetadata.forEach { scope.setExtra(value: $0.value, key: $0.key) }
+        }
         if let error = event.error {
-            SentrySDK.capture(error: error) { scope in
-                scope.setTag(value: category, key: "diagnostics.category")
-                diagnosticMetadata.forEach { scope.setExtra(value: $0.value, key: $0.key) }
-            }
+            SentrySDK.capture(error: error, block: describe)
         } else {
-            SentrySDK.capture(message: message) { scope in
-                scope.setTag(value: category, key: "diagnostics.category")
-                diagnosticMetadata.forEach { scope.setExtra(value: $0.value, key: $0.key) }
-            }
+            SentrySDK.capture(message: message, block: describe)
         }
-    }
-
-    static func setTag(_ key: String, value: String) {
-        SentrySDK.configureScope { scope in
-            scope.setTag(value: value, key: key)
-        }
-        osLogger.debug("[tags] Updated tag \(key, privacy: .public)=\(value, privacy: .public)")
     }
 
     static func openLogsFolder() {
-        let url = logStore.folderURL
-        Task {
-            await logStore.ensurePrepared()
-            await MainActor.run {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
-        }
+        NSWorkspace.shared.activateFileViewerSelecting([logStore.folderURL])
     }
 
     static func copyRecentDiagnostics() {
         Task {
             let text = await logStore.recentText(maxLines: 1_000)
-            await MainActor.run {
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.setString(text, forType: .string)
-            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
         }
-    }
-
-    static func networkPathMetadata() -> [String: String] {
-        NetworkPathDiagnostics.shared.currentMetadata()
     }
 
     private static func record(
@@ -165,9 +157,8 @@ enum AppDiagnostics {
             SentrySDK.logger.warn(message, attributes: attributes)
         }
 
-        Task {
-            await logStore.append(timestamp: Date(), level: level, category: category, message: rendered)
-        }
+        let line = "\(Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))) [\(level.rawValue.uppercased())] [\(category)] \(rendered)\n"
+        Task { await logStore.append(line) }
     }
 
     private static func render(message: String, metadata: [String: String]) -> String {
@@ -203,238 +194,50 @@ enum AppDiagnostics {
 }
 
 private actor AppDiagnosticsLogStore {
-    let folderURL: URL
+    let folderURL = URL.libraryDirectory.appending(path: "Logs/WisprClone", directoryHint: .isDirectory)
 
-    private let fileURL: URL
-    private let dateFormatter: ISO8601DateFormatter
-    private let fallbackLogger = Logger(subsystem: "emileberhard.WisprClone", category: "Diagnostics")
-    private let maximumFileSizeBytes = 5_000_000
-    private let maxRotations = 10
-    private let logRetentionAgeSeconds: TimeInterval = 48 * 60 * 60
-    private let logRetentionCleanupInterval: Duration = .seconds(60 * 60)
-    private var isPrepared = false
-    private var retentionCleanupTask: Task<Void, Never>?
+    private var currentURL: URL { folderURL.appending(path: "diagnostics.log") }
+    private var previousURL: URL { folderURL.appending(path: "diagnostics.1.log") }
+    private let logger = Logger(subsystem: "emileberhard.WisprClone", category: "Diagnostics")
+    private let maximumFileSize = 25_000_000
 
-    init(fileManager: FileManager = .default) {
-        let libraryURL = fileManager.urls(for: .libraryDirectory, in: .userDomainMask).first
-            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library", isDirectory: true)
-        self.folderURL = libraryURL
-            .appendingPathComponent("Logs", isDirectory: true)
-            .appendingPathComponent("WisprClone", isDirectory: true)
-        self.fileURL = folderURL.appendingPathComponent("diagnostics.log", isDirectory: false)
-        self.dateFormatter = ISO8601DateFormatter()
-        self.dateFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    func append(_ line: String) {
+        do {
+            if !FileManager.default.fileExists(atPath: currentURL.path) {
+                try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+                try Data().write(to: currentURL)
+            }
+            let file = try FileHandle(forWritingTo: currentURL)
+            defer { try? file.close() }
+            try file.seekToEnd()
+            try file.write(contentsOf: Data(line.utf8))
+        } catch {
+            logger.error("Failed to append diagnostics log: \(DiagnosticError(error).metadata.description, privacy: .public)")
+        }
     }
 
-    func ensurePrepared() async {
-        guard !isPrepared else { return }
-
+    func enforceRetention() {
+        let dayAgo = Date.now.addingTimeInterval(-24 * 60 * 60)
+        let keys: Set<URLResourceKey> = [.creationDateKey, .contentModificationDateKey, .fileSizeKey]
         do {
-            try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
-            if !FileManager.default.fileExists(atPath: fileURL.path()) {
-                let didCreateFile = FileManager.default.createFile(atPath: fileURL.path(), contents: Data())
-                guard didCreateFile || FileManager.default.fileExists(atPath: fileURL.path()) else {
-                    throw CocoaError(.fileWriteUnknown)
+            for url in try FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: Array(keys))
+            where url.lastPathComponent.hasPrefix("diagnostics.") {
+                let values = try url.resourceValues(forKeys: keys)
+                if url.lastPathComponent != currentURL.lastPathComponent {
+                    if values.contentModificationDate ?? .distantPast < dayAgo { try FileManager.default.removeItem(at: url) }
+                } else if values.creationDate ?? .now < dayAgo || values.fileSize ?? 0 > maximumFileSize {
+                    if FileManager.default.fileExists(atPath: previousURL.path) { try FileManager.default.removeItem(at: previousURL) }
+                    try FileManager.default.moveItem(at: currentURL, to: previousURL)
                 }
             }
-            isPrepared = true
         } catch {
-            fallbackLogger.error("Failed to prepare diagnostics directory: \(DiagnosticError(error).metadata.description, privacy: .public)")
+            logger.error("Failed to rotate diagnostics logs: \(DiagnosticError(error).metadata.description, privacy: .public)")
         }
     }
 
-    func append(timestamp: Date, level: AppDiagnosticsLevel, category: String, message: String) async {
-        await ensurePrepared()
-        await rotateIfNeeded()
-
-        let line = "\(dateFormatter.string(from: timestamp)) [\(level.rawValue.uppercased())] [\(category)] \(message)\n"
-        let data = Data(line.utf8)
-
-        do {
-            let fileHandle = try FileHandle(forWritingTo: fileURL)
-            try fileHandle.seekToEnd()
-            try fileHandle.write(contentsOf: data)
-            try fileHandle.close()
-        } catch {
-            fallbackLogger.error("Failed to append diagnostics log: \(DiagnosticError(error).metadata.description, privacy: .public)")
-        }
+    func recentText(maxLines: Int) -> String {
+        let text = [previousURL, currentURL].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+        guard !text.isEmpty else { return "No diagnostics log available." }
+        return text.split(separator: "\n").suffix(maxLines).joined(separator: "\n")
     }
-
-    func startRetentionCleanup() {
-        guard retentionCleanupTask == nil else { return }
-
-        retentionCleanupTask = Task {
-            await self.runRetentionCleanupLoop()
-        }
-    }
-
-    func recentText(maxLines: Int) async -> String {
-        await ensurePrepared()
-
-        guard let data = try? Data(contentsOf: fileURL),
-              let text = String(data: data, encoding: .utf8)
-        else {
-            return "No diagnostics log available."
-        }
-
-        let lines = text
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .suffix(maxLines)
-        return lines.joined(separator: "\n")
-    }
-
-    private func runRetentionCleanupLoop() async {
-        while !Task.isCancelled {
-            await pruneExpiredLogs(referenceDate: Date())
-
-            do {
-                try await Task.sleep(for: logRetentionCleanupInterval)
-            } catch {
-                return
-            }
-        }
-    }
-
-    private func pruneExpiredLogs(referenceDate: Date) async {
-        await ensurePrepared()
-
-        let cutoff = referenceDate.addingTimeInterval(-logRetentionAgeSeconds)
-        var removedLines = 0
-        var rewrittenFiles = 0
-        var deletedFiles = 0
-
-        do {
-            for logURL in diagnosticsLogFileURLs() {
-                let result = try pruneLogFile(at: logURL, cutoff: cutoff)
-                removedLines += result.removedLines
-
-                switch result.fileAction {
-                case .none:
-                    break
-                case .rewritten:
-                    rewrittenFiles += 1
-                case .deleted:
-                    deletedFiles += 1
-                }
-            }
-
-            guard removedLines > 0 || rewrittenFiles > 0 || deletedFiles > 0 else { return }
-
-            fallbackLogger.info(
-                "Pruned diagnostics logs older than \(Int(self.logRetentionAgeSeconds / 3600), privacy: .public)h: removed_lines=\(removedLines, privacy: .public) rewritten_files=\(rewrittenFiles, privacy: .public) deleted_files=\(deletedFiles, privacy: .public)"
-            )
-        } catch {
-            fallbackLogger.error("Failed to prune diagnostics logs: \(DiagnosticError(error).metadata.description, privacy: .public)")
-        }
-    }
-
-    private func rotateIfNeeded() async {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path())
-        let currentSize = attributes?[.size] as? NSNumber
-        guard currentSize?.intValue ?? 0 > maximumFileSizeBytes else { return }
-
-        do {
-            for index in stride(from: maxRotations, through: 1, by: -1) {
-                let source = rotatedFileURL(index: index)
-                let destination = rotatedFileURL(index: index + 1)
-                if FileManager.default.fileExists(atPath: destination.path()) {
-                    try? FileManager.default.removeItem(at: destination)
-                }
-                if FileManager.default.fileExists(atPath: source.path()) {
-                    try FileManager.default.moveItem(at: source, to: destination)
-                }
-            }
-
-            let firstRotation = rotatedFileURL(index: 1)
-            if FileManager.default.fileExists(atPath: firstRotation.path()) {
-                try? FileManager.default.removeItem(at: firstRotation)
-            }
-            try FileManager.default.moveItem(at: fileURL, to: firstRotation)
-            FileManager.default.createFile(atPath: fileURL.path(), contents: nil)
-        } catch {
-            fallbackLogger.error("Failed to rotate diagnostics log: \(DiagnosticError(error).metadata.description, privacy: .public)")
-        }
-    }
-
-    private func rotatedFileURL(index: Int) -> URL {
-        folderURL.appendingPathComponent("diagnostics.\(index).log")
-    }
-
-    private func diagnosticsLogFileURLs() -> [URL] {
-        let contents = (try? FileManager.default.contentsOfDirectory(
-            at: folderURL,
-            includingPropertiesForKeys: nil
-        )) ?? []
-
-        return contents
-            .filter(isDiagnosticsLogFile)
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-    }
-
-    private func isDiagnosticsLogFile(_ url: URL) -> Bool {
-        let fileName = url.lastPathComponent
-        guard fileName != "diagnostics.log" else { return true }
-        guard fileName.hasPrefix("diagnostics."), fileName.hasSuffix(".log") else { return false }
-
-        let rotationStart = fileName.index(fileName.startIndex, offsetBy: "diagnostics.".count)
-        let rotationEnd = fileName.index(fileName.endIndex, offsetBy: -".log".count)
-        return Int(fileName[rotationStart..<rotationEnd]) != nil
-    }
-
-    private func pruneLogFile(at url: URL, cutoff: Date) throws -> LogPruneResult {
-        let data = try Data(contentsOf: url)
-        guard !data.isEmpty else { return LogPruneResult(removedLines: 0, fileAction: .none) }
-        guard let text = String(data: data, encoding: .utf8) else {
-            return LogPruneResult(removedLines: 0, fileAction: .none)
-        }
-
-        var keptLines: [String] = []
-        var removedLines = 0
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-
-        for (index, line) in lines.enumerated() {
-            if index == lines.count - 1, line.isEmpty, text.hasSuffix("\n") {
-                continue
-            }
-
-            if shouldKeepLogLine(String(line), cutoff: cutoff) {
-                keptLines.append(String(line))
-            } else {
-                removedLines += 1
-            }
-        }
-
-        guard removedLines > 0 else { return LogPruneResult(removedLines: 0, fileAction: .none) }
-
-        if keptLines.isEmpty, url != fileURL {
-            try FileManager.default.removeItem(at: url)
-            return LogPruneResult(removedLines: removedLines, fileAction: .deleted)
-        }
-
-        let prunedText = keptLines.isEmpty ? "" : keptLines.joined(separator: "\n") + "\n"
-        try Data(prunedText.utf8).write(to: url, options: .atomic)
-        return LogPruneResult(removedLines: removedLines, fileAction: .rewritten)
-    }
-
-    private func shouldKeepLogLine(_ line: String, cutoff: Date) -> Bool {
-        guard let timestamp = timestamp(fromLogLine: line) else { return true }
-        return timestamp >= cutoff
-    }
-
-    private func timestamp(fromLogLine line: String) -> Date? {
-        guard let separatorIndex = line.firstIndex(of: " ") else { return nil }
-        let timestampText = String(line[..<separatorIndex])
-        return dateFormatter.date(from: timestampText)
-    }
-}
-
-private struct LogPruneResult {
-    let removedLines: Int
-    let fileAction: LogPruneFileAction
-}
-
-private enum LogPruneFileAction {
-    case none
-    case rewritten
-    case deleted
 }

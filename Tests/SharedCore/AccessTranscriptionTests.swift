@@ -68,7 +68,7 @@ struct AccessTranscriptionTests {
         let request = DictationRequest(languages: [], vocabulary: [], style: .clean)
         func recording(seconds: Int, tail: Int = 0) throws -> URL {
             let url = folder.appending(path: "\(seconds).wav")
-            try RealtimePCM16WAVFile.data(pcmData: Data(count: (seconds * AccessGrant.sampleRate + tail) * 2), sampleRate: AccessGrant.sampleRate).write(to: url)
+            try OriginalAudio.writeWAV(pcm16: Data(count: (seconds * AccessGrant.sampleRate + tail) * 2), to: url)
             return url
         }
 

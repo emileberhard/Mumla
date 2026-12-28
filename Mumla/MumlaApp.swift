@@ -27,9 +27,6 @@ struct MumlaApp: App {
         if ProcessInfo.processInfo.environment["MUMLA_ACCESS_PROBE"] == "1" {
             AccessProbe.runAndExit()
         }
-        if ProcessInfo.processInfo.environment["MUMLA_TRANSPORT_PROBE"] == "1" {
-            ProjectedCloudTransportProbe.runAndExit()
-        }
         if ProcessInfo.processInfo.environment["MUMLA_INIT_CLOUDKIT_SCHEMA"] == "1" {
             AppCloudKitSchemaBootstrap.runAndExit()
         }

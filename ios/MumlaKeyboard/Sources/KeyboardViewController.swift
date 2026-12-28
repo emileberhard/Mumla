@@ -177,15 +177,8 @@ final class KeyboardViewController: UIInputViewController {
     // because iOS replaces this controller while the extension process lives on,
     // and because the app reads it to know where to switch back to.
     private func inspectHostApplication() {
-        let processIdentifier = HostApplicationDetector.hostProcessIdentifier(for: self)
-        let bundleIdentifier = HostApplicationDetector.detect(for: self)
-        #if DEBUG
-        HostApplicationDetector.recordProbe(
-            for: self,
-            resolvedBundleIdentifier: bundleIdentifier
-        )
-        #endif
-
+        let processIdentifier = WCHostProcessIdentifier(self)
+        let bundleIdentifier = WCHostBundleIdentifier()
         DictationBridge.rememberKeyboardHost(
             bundleIdentifier: bundleIdentifier,
             processIdentifier: processIdentifier

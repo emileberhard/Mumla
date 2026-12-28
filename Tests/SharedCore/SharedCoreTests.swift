@@ -7,7 +7,7 @@ import SpeechKit
 struct TranscriptionProviderContractTests {
     @Test func everyProfileDictatesWithMAITranscribe2WithoutCleanup() throws {
         var profile = DictationProfile(languages: ["sv"], dictionary: ["Mumla"])
-        profile.preferredModel = TranscriptionProviderType.elevenLabsScribeV2.libraryModelID
+        profile.preferredModel = "elevenlabs/scribe_v2/batch"
         profile.cleanupEnabled = true
         let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: .clean))
         #expect(plan.effectiveModel == "azure/MAI-Transcribe-2/progressive")
@@ -24,7 +24,7 @@ struct TranscriptionProviderContractTests {
     }
 
     @Test func historicalModelIDsStayReadable() {
-        #expect(TranscriptionProviderType(libraryModelID: "elevenlabs/scribe_v2/batch") == .elevenLabsScribeV2)
+        #expect(TranscriptionProviderType.displayName(libraryModelID: "elevenlabs/scribe_v2/batch") == "elevenlabs/scribe_v2/batch")
         #expect(TranscriptionProviderType.displayName(libraryModelID: TranscriptionProviderType.sharedProfileModel.libraryModelID) == "Microsoft MAI-Transcribe-2 (Clean)")
     }
 }
@@ -71,36 +71,5 @@ struct SpokenLanguagesOwnerTests {
         #expect(Self.owner(state) == .local)
         #expect(UnifiedDictationLibrary.dictationProfileSource(for: state, archivalConsentKnown: true) == .unverifiedProfile)
         #expect(Self.owner(state, consentKnown: true) == .unavailable(reason))
-    }
-}
-
-@Suite("PCM WAV framing")
-struct PCM16WAVFileTests {
-    @Test func wrapsPCM16DataInMinimalWAVContainer() throws {
-        let pcm = Data([0x00, 0x00, 0xff, 0x7f])
-        let wav = try RealtimePCM16WAVFile.data(pcmData: pcm, sampleRate: 16_000)
-
-        try #require(wav.count == 44 + pcm.count)
-        #expect(wav.dropFirst(44) == pcm)
-        #expect(String(data: wav[0..<4], encoding: .ascii) == "RIFF")
-        #expect(String(data: wav[8..<12], encoding: .ascii) == "WAVE")
-        #expect(String(data: wav[36..<40], encoding: .ascii) == "data")
-        #expect(littleEndianUInt32(in: wav, at: 24) == 16_000)
-        #expect(littleEndianUInt32(in: wav, at: 40) == UInt32(pcm.count))
-    }
-
-    @Test func rejectsInvalidWAVInputs() {
-        #expect(throws: RealtimePCM16WAVFileWriterError.invalidSampleRate) {
-            _ = try RealtimePCM16WAVFile.data(pcmData: Data([0x00, 0x00]), sampleRate: 0)
-        }
-        #expect(throws: RealtimePCM16WAVFileWriterError.emptyAudio) {
-            _ = try RealtimePCM16WAVFile.data(pcmData: Data(), sampleRate: 16_000)
-        }
-    }
-
-    private func littleEndianUInt32(in data: Data, at offset: Int) -> UInt32 {
-        data.withUnsafeBytes { bytes in
-            UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
-        }
     }
 }

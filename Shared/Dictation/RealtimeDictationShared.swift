@@ -106,54 +106,6 @@ nonisolated enum RealtimeCaptureTailPolicy {
     }
 }
 
-enum RealtimePCM16WAVFile {
-    nonisolated static func data(pcmData: Data, sampleRate: Int) throws -> Data {
-        guard sampleRate > 0 else {
-            throw RealtimePCM16WAVFileWriterError.invalidSampleRate
-        }
-        guard !pcmData.isEmpty else {
-            throw RealtimePCM16WAVFileWriterError.emptyAudio
-        }
-
-        var data = header(sampleRate: sampleRate, dataByteCount: pcmData.count)
-        data.append(pcmData)
-        return data
-    }
-
-    nonisolated static func write(pcmData: Data, sampleRate: Int, to outputURL: URL) throws {
-        try FileManager.default.createDirectory(
-            at: outputURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? FileManager.default.removeItem(at: outputURL)
-        let data = try data(pcmData: pcmData, sampleRate: sampleRate)
-        try data.write(to: outputURL, options: [.atomic])
-    }
-
-    private nonisolated static func header(sampleRate: Int, dataByteCount: Int) -> Data {
-        var data = Data()
-        data.append(contentsOf: "RIFF".utf8)
-        data.appendLittleEndian(UInt32(36 + dataByteCount))
-        data.append(contentsOf: "WAVE".utf8)
-        data.append(contentsOf: "fmt ".utf8)
-        data.appendLittleEndian(UInt32(16))
-        data.appendLittleEndian(UInt16(1))
-        data.appendLittleEndian(UInt16(1))
-        data.appendLittleEndian(UInt32(sampleRate))
-        data.appendLittleEndian(UInt32(sampleRate * MemoryLayout<Int16>.size))
-        data.appendLittleEndian(UInt16(MemoryLayout<Int16>.size))
-        data.appendLittleEndian(UInt16(16))
-        data.append(contentsOf: "data".utf8)
-        data.appendLittleEndian(UInt32(dataByteCount))
-        return data
-    }
-}
-
-enum RealtimePCM16WAVFileWriterError: Error {
-    case invalidSampleRate
-    case emptyAudio
-}
-
 enum PCM16AudioLevel {
     nonisolated static func rms(from data: Data) -> Float {
         guard data.count >= MemoryLayout<Int16>.size else { return 0 }
@@ -171,12 +123,5 @@ enum PCM16AudioLevel {
 
         guard sampleCount > 0 else { return 0 }
         return sqrt(sum / Float(sampleCount))
-    }
-}
-
-private extension Data {
-    nonisolated mutating func appendLittleEndian<T: FixedWidthInteger>(_ value: T) {
-        var littleEndian = value.littleEndian
-        Swift.withUnsafeBytes(of: &littleEndian) { append(contentsOf: $0) }
     }
 }

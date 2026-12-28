@@ -34,6 +34,18 @@ nonisolated enum OriginalAudio {
         else { throw OriginalAudioError.conversionFailed }
         return pcm
     }
+
+    #if DEBUG
+    static func writeWAV(pcm16: Data, to url: URL) throws {
+        guard let format = pcm16Format(sampleRate: batchProviderSampleRate),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(pcm16.count / MemoryLayout<Int16>.size)),
+              let channel = buffer.int16ChannelData
+        else { throw OriginalAudioError.conversionFailed }
+        buffer.frameLength = buffer.frameCapacity
+        pcm16.withUnsafeBytes { UnsafeMutableRawBufferPointer(start: channel[0], count: $0.count).copyMemory(from: $0) }
+        try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true).write(from: buffer)
+    }
+    #endif
 }
 
 nonisolated final class StreamingAudioConverter {

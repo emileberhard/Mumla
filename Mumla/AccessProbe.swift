@@ -171,7 +171,7 @@ enum AccessProbe {
         twoVoices.append(Data(repeating: 0, count: AccessGrant.sampleRate * 2))
         receipt.voicesOnRequest = try await streamVoices(twoVoices, access: access, voice: voice, failures: failures, other: "charger")
         let twoVoicesFile = profileDirectory.appending(path: "two-voices.wav")
-        try RealtimePCM16WAVFile.write(pcmData: twoVoices, sampleRate: AccessGrant.sampleRate, to: twoVoicesFile)
+        try OriginalAudio.writeWAV(pcm16: twoVoices, to: twoVoicesFile)
         let batch = await GrantedDictation.transcribe(
             original: twoVoicesFile, request: DictationRequest(languages: languages, vocabulary: vocabulary, style: .clean), grants: access, voice: voice)
         guard batch.disposition == .complete else { throw batch.failure ?? AccessFailure.serviceUnavailable }
