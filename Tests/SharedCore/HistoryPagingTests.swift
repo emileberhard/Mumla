@@ -1,3 +1,4 @@
+@testable import DictationLibrary
 import Foundation
 import SwiftData
 import Testing
@@ -66,8 +67,12 @@ struct HistoryPagingTests {
         try context.save()
         let request = LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: "search", accountHash: nil,
                                           text: "text", limit: 1, offset: 1, id: nil, terms: nil)
+        let noCapture: @Sendable (UUID) async throws -> DictationArchiveEntry? = { id in
+            Issue.record("Read the archive for \(id)")
+            return nil
+        }
         let reader = LibraryHistoryReader()
-        let page = try await reader.page(in: container, catalog: ([], []), request: request)
+        let page = try await reader.page(in: container, request: request, capture: noCapture)
         #expect(page.total == 2)
         #expect(page.rows.map(\.text) == ["text only"])
         let info = try #require(oldest.info)
@@ -76,9 +81,41 @@ struct HistoryPagingTests {
             byteCount: info.byteCount, sha256: info.sha256, fileType: .caf)
         oldest.metadata = try JSONEncoder().encode(legacy)
         try context.save()
-        let changed = try await reader.page(in: container, catalog: ([], []), request: request)
+        let changed = try await reader.page(in: container, request: request, capture: noCapture)
         #expect(changed.total == 3)
         #expect(changed.rows.map(\.text) == ["Téxt later"])
+    }
+
+    @Test func commandListReadsOnlyTheArchivedCapturesOnItsPage() async throws {
+        let context = container.mainContext
+        let plan = DictationPlan(unverifiedProfile: SyntheticCapture.profile(), context: .prose,
+                                 capabilities: try UnifiedDictationLibrary.capabilities(style: .clean))
+        let parent = UUID()
+        let result = DictationResultVersion(id: UUID(), captureID: newest.id, createdAt: Date(timeIntervalSince1970: 900), kind: .providerOutput,
+            text: "shared", model: "synthetic-model", contextWasUsed: false, parentResultID: parent, plan: plan, delivery: .selected)
+        let capture = DictationCapture(formatVersion: 1, id: newest.id, account: nil, source: "RemoteCoder", startedAt: result.createdAt,
+            sampleRate: nil, plan: plan, finishedAt: nil, interrupted: false, originalSHA256: nil, originalByteCount: nil, expectedAccount: nil)
+        let archived = DictationArchiveEntry(capture: capture, results: [result], originalURL: nil, published: true)
+        for (id, text, seconds, recording) in [(result.id, "shared", 900.0, newest), (UUID(), "still arriving", 800.0, middle), (UUID(), "next page", 700.0, oldest)] {
+            let entry = HistoryEntry(id: id, text: text, createdAt: Date(timeIntervalSince1970: seconds), providerDisplayName: "Synthetic",
+                                     deviceName: "RemoteCoder", audioRecordingID: recording.id)
+            entry.isShared = true
+            context.insert(entry)
+        }
+        try context.save()
+        let onPage = [newest.id, middle.id]
+        let request = LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: "list", accountHash: nil,
+                                          text: nil, limit: 2, offset: nil, id: nil, terms: nil)
+        let page = try await LibraryHistoryReader().page(in: container, request: request) { id in
+            #expect(onPage.contains(id))
+            return id == archived.id ? archived : nil
+        }
+        #expect(page.total == 4)
+        #expect(page.rows.map(\.text) == ["shared", "still arriving"])
+        #expect(page.rows.map(\.source) == ["RemoteCoder", "RemoteCoder"])
+        #expect(page.rows.map(\.model) == ["synthetic-model", nil])
+        #expect(page.rows.map(\.delivery) == ["selected", nil])
+        #expect(page.rows.map(\.parentResultID) == [parent, nil])
     }
 
     @Test func aFullPageShowsOnlyTheUntranscribedRecordingsWithinItsDates() throws {

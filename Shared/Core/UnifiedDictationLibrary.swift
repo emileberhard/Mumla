@@ -387,36 +387,6 @@ final class UnifiedDictationLibrary {
         }
     }
 
-    func fullCatalog() async throws -> (entries: [DictationArchiveEntry], unpaired: [DictationResultVersion]) {
-        guard let session = accountSession else { throw DictationLibraryError.accountUnavailable }
-        try store.validateAccountSession(session)
-        return try await Self.fullCatalog(archive: archive(), store: store, session: session)
-    }
-
-    @concurrent
-    private static func fullCatalog(archive: DictationArchive, store: DictationLibraryStore, session: DictationAccountSession) async throws
-        -> (entries: [DictationArchiveEntry], unpaired: [DictationResultVersion]) {
-        let collected = CatalogCollector()
-        _ = try await archive.projectChanges(since: nil, session: session) { entries, unpaired in
-            await collected.add(entries, unpaired)
-        }
-        var merged = Dictionary(await collected.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for entry in try await store.unpublishedEntries() {
-            merged[entry.id] = try merged[entry.id].map { try DictationLibraryReceiver.merge(local: entry, remote: $0) } ?? entry
-        }
-        try store.validateAccountSession(session)
-        let loose = Dictionary(grouping: await collected.unpaired, by: \.captureID)
-        var unpaired: [DictationResultVersion] = []
-        for (id, results) in loose {
-            guard let entry = merged[id] else { unpaired += results; continue }
-            let known = Set(entry.results.map(\.id))
-            merged[id] = DictationArchiveEntry(capture: entry.capture, results: entry.results + results.filter { !known.contains($0.id) },
-                                                originalURL: entry.originalURL, published: entry.published)
-        }
-        try store.validateAccountSession(session)
-        return (Array(merged.values), unpaired)
-    }
-
     func localOriginals() async throws -> [VoiceHistoryRecording] {
         guard let session = accountSession else { throw DictationLibraryError.accountUnavailable }
         try store.validateAccountSession(session)
@@ -608,16 +578,6 @@ nonisolated struct UnifiedArchiveIncomplete: LocalizedError, Equatable {
     let pendingCaptureCount: Int
     var errorDescription: String? {
         String(localized: "The archive is incomplete: \(pendingCaptureCount) transcripts are still waiting for their recordings. The last complete backup is kept.")
-    }
-}
-
-private actor CatalogCollector {
-    private(set) var entries: [DictationArchiveEntry] = []
-    private(set) var unpaired: [DictationResultVersion] = []
-
-    func add(_ entries: [DictationArchiveEntry], _ unpaired: [DictationResultVersion]) {
-        self.entries += entries
-        self.unpaired += unpaired
     }
 }
 

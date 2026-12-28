@@ -316,9 +316,7 @@ final class MumlaDataStore {
             output["refused"] = try refusedVocabularyTerms()
         case "list", "search":
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
-            let catalog = try await library.fullCatalog()
-            guard lease.isActive else { throw LibraryAgentError.accountChanged }
-            let page = try await historyReader.page(in: container, catalog: catalog, request: request)
+            let page = try await historyReader.page(in: container, request: request) { try await library.entry(for: $0) }
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let offset = request.offset ?? 0
             output["totalCount"] = page.total
