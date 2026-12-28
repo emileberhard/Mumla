@@ -6,9 +6,20 @@ import UIKit
 #endif
 
 nonisolated struct LibraryAgentRequest: Codable, Sendable {
+    nonisolated enum Operation: String, Codable, Sendable {
+        case status, deliveries, list, search, audio, export
+        case legacyInspect = "legacy-inspect"
+        case legacyReconcile = "legacy-reconcile"
+        case dictionaryList = "dictionary-list"
+        case dictionaryAdd = "dictionary-add"
+        case dictionaryRemove = "dictionary-remove"
+        case dictionarySuggest = "dictionary-suggest"
+        case dictionarySuggestions = "dictionary-suggestions"
+    }
+
     let formatVersion: Int
     let createdAt: Date
-    let operation: String
+    let operation: Operation
     let accountHash: String?
     let text: String?
     let limit: Int?
@@ -19,23 +30,22 @@ nonisolated struct LibraryAgentRequest: Codable, Sendable {
 
     func validate(now: Date) throws {
         guard formatVersion == 1, abs(createdAt.timeIntervalSince(now)) < 600,
-              ["status", "deliveries", "list", "search", "audio", "export", "legacy-inspect", "legacy-reconcile",
-               "dictionary-list", "dictionary-add", "dictionary-remove", "dictionary-suggest", "dictionary-suggestions"].contains(operation),
               (1...200).contains(limit ?? 50), (offset ?? 0) >= 0,
               (text?.utf8.count ?? 0) <= 4_096 else { throw LibraryAgentError.invalidRequest }
-        if operation == "search", text?.isEmpty != false { throw LibraryAgentError.invalidRequest }
-        if operation == "dictionary-add" || operation == "dictionary-remove" {
-            guard let terms, !terms.isEmpty, terms.allSatisfy({ VocabularyTerm.identifier(for: $0) != nil }) else { throw LibraryAgentError.invalidRequest }
+        let isComplete = switch operation {
+        case .search: text?.isEmpty == false
+        case .audio: id != nil
+        case .legacyReconcile: accountHash?.count == 64
+        case .dictionaryAdd, .dictionaryRemove:
+            terms?.isEmpty == false && terms?.allSatisfy({ VocabularyTerm.identifier(for: $0) != nil }) == true
+        case .dictionarySuggest: suggestions.map(WordSuggestion.areValid) == true
+        case .status, .deliveries, .list, .export, .legacyInspect, .dictionaryList, .dictionarySuggestions: true
         }
-        if operation == "dictionary-suggest" {
-            guard let suggestions, WordSuggestion.areValid(suggestions) else { throw LibraryAgentError.invalidRequest }
-        }
-        if operation == "audio", id == nil { throw LibraryAgentError.invalidRequest }
-        if operation == "legacy-reconcile", accountHash?.count != 64 { throw LibraryAgentError.invalidRequest }
+        guard isComplete else { throw LibraryAgentError.invalidRequest }
     }
 
-    var runsAlone: Bool { operation == "legacy-reconcile" }
-    var hasTimeLimit: Bool { operation != "export" && !runsAlone }
+    var runsAlone: Bool { operation == .legacyReconcile }
+    var hasTimeLimit: Bool { operation != .export && !runsAlone }
 }
 
 nonisolated enum LibraryAgentError: String, LocalizedError {

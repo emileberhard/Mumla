@@ -93,7 +93,7 @@ final class WordSuggestionsTests {
 
     @Test func requestsAcceptOnlyBoundedDistinctWords() throws {
         func validate(_ suggestions: [WordSuggestion]?) throws {
-            try LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: "dictionary-suggest", accountHash: nil, text: nil,
+            try LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: .dictionarySuggest, accountHash: nil, text: nil,
                                     limit: nil, offset: nil, id: nil, terms: nil, suggestions: suggestions).validate(now: .now)
         }
         let many = (1...51).map { WordSuggestion(term: "word \($0)", heard: [], count: 1) }

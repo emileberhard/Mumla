@@ -72,7 +72,7 @@ nonisolated protocol AccessSessionStore: Sendable {
 }
 
 nonisolated struct KeychainAccessSessionStore: AccessSessionStore {
-    private static let account = "MUMLA_ACCESS_SESSION"
+    static let account = "MUMLA_ACCESS_SESSION"
 
     func load() throws -> StoredAccessSession? {
         guard let value = try KeychainStore.access.read(account: Self.account) else { return nil }

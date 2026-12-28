@@ -265,7 +265,7 @@ final class MumlaDataStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .secondsSince1970
-        if request.operation == "deliveries" {
+        if request.operation == .deliveries {
             let projection = sharedHistoryProjection
             let producer = await library.store.deliveries()
             let archive = try await library.archive().deliveries()
@@ -283,38 +283,38 @@ final class MumlaDataStore {
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
         var output: [String: Any] = ["accountHash": hash, "metadataCaughtUpAt": Date.now.timeIntervalSince1970]
         switch request.operation {
-        case "legacy-inspect", "legacy-reconcile":
+        case .legacyInspect, .legacyReconcile:
             let before = try inspectLegacyData(lease: lease)
             output["before"] = try JSONSerialization.jsonObject(with: encoder.encode(before))
-            if request.operation == "legacy-reconcile" {
+            if request.operation == .legacyReconcile {
                 guard before.conflictingIDs.isEmpty else { throw AudioArchiveError.conflictingRecording }
                 try await reconcileLegacyData(expectedOwnerID: lease.ownerID)
                 guard lease.isActive else { throw LibraryAgentError.accountChanged }
                 output["after"] = try JSONSerialization.jsonObject(with: encoder.encode(inspectLegacyData(lease: lease)))
             }
-        case "status":
+        case .status:
             output["historyCount"] = try context.fetchCount(FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isHidden }))
             output["recordingCount"] = try context.fetchCount(FetchDescriptor<AudioRecording>())
             output["legacy"] = try JSONSerialization.jsonObject(with: encoder.encode(inspectLegacyData(lease: lease)))
-        case "dictionary-list":
+        case .dictionaryList:
             output["terms"] = try activeVocabularyEntries().map(\.text)
-        case "dictionary-add", "dictionary-remove":
+        case .dictionaryAdd, .dictionaryRemove:
             guard let terms = request.terms else { throw LibraryAgentError.invalidRequest }
-            let changed = try request.operation == "dictionary-add" ? addVocabularyTerms(terms) : removeVocabularyTerms(terms)
+            let changed = try request.operation == .dictionaryAdd ? addVocabularyTerms(terms) : removeVocabularyTerms(terms)
             await sync.uploadPendingChanges()
             output["changed"] = changed
             output["termCount"] = try activeVocabularyEntries().count
             output["pendingDictionaryChanges"] = try context.fetchCount(FetchDescriptor<VocabularySyncChange>())
-        case "dictionary-suggest":
+        case .dictionarySuggest:
             guard let suggestions = request.suggestions else { throw LibraryAgentError.invalidRequest }
             let outcome = try suggestWords(suggestions)
             output["kept"] = outcome.kept
             output["known"] = outcome.known
             output["refused"] = outcome.refused
-        case "dictionary-suggestions":
+        case .dictionarySuggestions:
             output["pending"] = try JSONSerialization.jsonObject(with: encoder.encode(pendingWordSuggestions()))
             output["refused"] = try refusedVocabularyTerms()
-        case "list", "search":
+        case .list, .search:
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
             let catalog = try await library.fullCatalog()
             guard lease.isActive else { throw LibraryAgentError.accountChanged }
@@ -325,13 +325,13 @@ final class MumlaDataStore {
             output["offset"] = offset
             output["hasMore"] = offset + page.rows.count < page.total
             output["entries"] = try JSONSerialization.jsonObject(with: encoder.encode(page.rows))
-        case "export":
+        case .export:
             #if os(macOS)
             output["exportDirectory"] = try await exportCombinedArchive().path
             #else
             throw LibraryAgentError.unavailable
             #endif
-        case "audio":
+        case .audio:
             guard let id = request.id else { throw LibraryAgentError.invalidRequest }
             let original: URL
             let expectedHash: String
@@ -357,7 +357,7 @@ final class MumlaDataStore {
             output["containerRelativePath"] = String(original.standardizedFileURL.path.dropFirst(home.count))
             output["sha256"] = expectedHash
             output["byteCount"] = expectedBytes
-        default: throw LibraryAgentError.invalidRequest
+        case .deliveries: throw LibraryAgentError.invalidRequest
         }
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
         try library.store.validateAccountSession(session)
