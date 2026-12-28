@@ -345,9 +345,9 @@ private enum CaptureFixture {
     static func seed(_ coordinator: DictationCoordinator) throws {
         let content = CaptureContent.current
         coordinator.access.preview("available")
-        coordinator.dictationLanguages = Array(content.languages.prefix(1))
+        coordinator.settings.languages = Array(content.languages.prefix(1))
         for language in content.languages.dropFirst() {
-            coordinator.addDictationLanguage(language)
+            coordinator.settings.addSpokenLanguage(language)
         }
         for term in content.terms {
             coordinator.dataStore.addVocabularyTerm(term)

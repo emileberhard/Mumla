@@ -20,9 +20,9 @@ struct AccountView: View {
                     NavigationLink {
                         VoicesView()
                     } label: {
-                        row("Voices", systemImage: "person.wave.2.fill", color: .indigo, value: String(localized: coordinator.voices.title))
+                        row("Voices", systemImage: "person.wave.2.fill", color: .indigo, value: String(localized: coordinator.settings.voices.title))
                     }
-                    Toggle(isOn: Binding(get: { coordinator.transcriptStyle == .verbatim }, set: { coordinator.transcriptStyle = $0 ? .verbatim : .clean })) {
+                    Toggle(isOn: Binding(get: { coordinator.settings.transcriptStyle == .verbatim }, set: { coordinator.settings.transcriptStyle = $0 ? .verbatim : .clean })) {
                         Label {
                             Text("Transcribe Word for Word")
                         } icon: {
@@ -84,7 +84,7 @@ struct AccountView: View {
     }
 
     private var languageSummary: String {
-        let names = coordinator.spokenLanguages.map(DictationLanguages.displayName(for:))
+        let names = coordinator.settings.spokenLanguages.map(DictationLanguages.displayName(for:))
         return names.isEmpty ? String(localized: "Automatic") : names.formatted(.list(type: .and, width: .narrow))
     }
 
@@ -140,10 +140,10 @@ private struct VoicesView: View {
     @State private var status: VoiceProfileStatus?
 
     var body: some View {
-        @Bindable var coordinator = coordinator
+        @Bindable var settings = coordinator.settings
         Form {
             Section {
-                Picker("Voices", selection: $coordinator.voices) {
+                Picker("Voices", selection: $settings.voices) {
                     ForEach(VoiceSelection.allCases) { selection in
                         Label { Text(selection.title) } icon: { Image(systemName: selection.systemImage) }
                             .tag(selection)
@@ -162,13 +162,13 @@ private struct VoicesView: View {
                         Button("Forget My Voice", role: .destructive) {
                             Task {
                                 await coordinator.forgetMyVoice()
-                                status = await coordinator.voiceProfileStatus()
+                                status = await coordinator.settings.voiceProfileStatus()
                             }
                         }
                     }
             }
         }
-        .task(id: coordinator.voiceHistoryLearnedAt) { status = await coordinator.voiceProfileStatus() }
+        .task(id: coordinator.settings.voiceHistoryLearnedAt) { status = await coordinator.settings.voiceProfileStatus() }
         .navigationTitle("Voices")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -217,28 +217,28 @@ private struct LanguagesView: View {
     }
 
     private var canRemoveLanguage: Bool {
-        !isSaving && (coordinator.spokenLanguagesOwner != .local || coordinator.spokenLanguages.count > 1)
+        !isSaving && (coordinator.settings.spokenLanguagesOwner != .local || coordinator.settings.spokenLanguages.count > 1)
     }
 
     var body: some View {
         Form {
             if let library = coordinator.dataStore.library {
-                SpokenLanguagesStatus(owner: coordinator.spokenLanguagesOwner, library: library)
+                SpokenLanguagesStatus(owner: coordinator.settings.spokenLanguagesOwner, library: library)
             }
 
-            switch coordinator.spokenLanguagesOwner {
+            switch coordinator.settings.spokenLanguagesOwner {
             case .unavailable:
                 EmptyView()
             case .local, .profile:
                 Section {
-                    if coordinator.spokenLanguages.isEmpty {
+                    if coordinator.settings.spokenLanguages.isEmpty {
                         Text("Automatic")
                     }
-                    ForEach(coordinator.spokenLanguages, id: \.self) { code in
+                    ForEach(coordinator.settings.spokenLanguages, id: \.self) { code in
                         Text(DictationLanguages.displayName(for: code))
                     }
                     .onDelete { offsets in
-                        coordinator.removeDictationLanguages(at: offsets)
+                        coordinator.settings.removeSpokenLanguages(Set(offsets.map { coordinator.settings.spokenLanguages[$0] }))
                     }
                     .deleteDisabled(!canRemoveLanguage)
 
@@ -262,7 +262,7 @@ private struct AddDictationLanguageView: View {
     @State private var searchText = ""
 
     private var candidates: [String] {
-        let enabled = Set(coordinator.spokenLanguages)
+        let enabled = Set(coordinator.settings.spokenLanguages)
         let available = DictationLanguages.selectableCodes().filter { !enabled.contains($0) }
         guard !searchText.isEmpty else { return available }
         return available.filter {
@@ -273,7 +273,7 @@ private struct AddDictationLanguageView: View {
     var body: some View {
         List(candidates, id: \.self) { code in
             Button {
-                coordinator.addDictationLanguage(code)
+                coordinator.settings.addSpokenLanguage(code)
                 dismiss()
             } label: {
                 Text(DictationLanguages.displayName(for: code))

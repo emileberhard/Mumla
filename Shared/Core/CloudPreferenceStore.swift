@@ -34,9 +34,9 @@ final class CloudPreferenceStore {
         }
     }
 
-    func string(forKey key: String, default defaultValue: String = "") -> String {
+    func string(forKey key: String) -> String {
         guard let cloudValue = cloudStore?.string(forKey: key) else {
-            return defaults.string(forKey: key) ?? defaultValue
+            return defaults.string(forKey: key) ?? ""
         }
         defaults.set(cloudValue, forKey: key)
         return cloudValue
@@ -51,14 +51,6 @@ final class CloudPreferenceStore {
             .filter { !$0.isEmpty }
     }
 
-    func bool(forKey key: String, default defaultValue: Bool) -> Bool {
-        guard let cloudValue = cloudStore?.object(forKey: key) as? Bool else {
-            return defaults.object(forKey: key) as? Bool ?? defaultValue
-        }
-        defaults.set(cloudValue, forKey: key)
-        return cloudValue
-    }
-
     func date(forKey key: String) -> Date? {
         let value = cloudStore?.object(forKey: key) as? Double ?? defaults.object(forKey: key) as? Double
         return value.map(Date.init(timeIntervalSince1970:))
@@ -70,11 +62,6 @@ final class CloudPreferenceStore {
     }
 
     func set(_ value: String, forKey key: String) {
-        defaults.set(value, forKey: key)
-        cloudStore?.set(value, forKey: key)
-    }
-
-    func set(_ value: Bool, forKey key: String) {
         defaults.set(value, forKey: key)
         cloudStore?.set(value, forKey: key)
     }

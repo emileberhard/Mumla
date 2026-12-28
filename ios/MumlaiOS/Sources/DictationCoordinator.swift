@@ -31,9 +31,6 @@ enum SessionDuration: Int, CaseIterable, Sendable, Identifiable {
 @MainActor
 @Observable
 final class DictationCoordinator {
-    private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices, SharedPreferenceKey.transcriptStyle]
-
-    private let preferenceSync = CloudPreferenceStore()
     let access = MumlaAccess(client: SimulatedDictation.transcript == nil ? .live() : nil)
     private let audioEngine = SessionAudioEngine()
     private let audioCommands: AsyncStream<AudioCommand>.Continuation
@@ -157,59 +154,7 @@ final class DictationCoordinator {
 
     // MARK: - Settings
 
-    /// Ordered ISO 639-1 codes; defaults to the system languages until the
-    /// user edits the list in Settings.
-    var dictationLanguages: [String] {
-        didSet {
-            preferenceSync.set(DictationLanguages.encode(dictationLanguages), forKey: SharedPreferenceKey.dictationLanguages)
-            publishKeyboardSnapshot()
-        }
-    }
-
-    var voices: VoiceSelection {
-        didSet {
-            preferenceSync.set(voices.rawValue, forKey: SharedPreferenceKey.voices)
-            publishKeyboardSnapshot()
-        }
-    }
-
-    var transcriptStyle: TranscriptStyle {
-        didSet {
-            preferenceSync.set(transcriptStyle.rawValue, forKey: SharedPreferenceKey.transcriptStyle)
-            publishKeyboardSnapshot()
-        }
-    }
-
-    var spokenLanguagesOwner: SpokenLanguagesOwner {
-        dataStore.library?.spokenLanguagesOwner(iCloudSignedOut: access.state.isICloudSignedOut) ?? dataStore.languageFallback
-    }
-
-    var spokenLanguages: [String] {
-        spokenLanguagesOwner.languages(local: dictationLanguages)
-    }
-
-    func addDictationLanguage(_ code: String) {
-        guard !spokenLanguages.contains(code) else { return }
-        setSpokenLanguages(spokenLanguages + [code])
-    }
-
-    func removeDictationLanguages(at offsets: IndexSet) {
-        setSpokenLanguages(spokenLanguages.enumerated()
-            .filter { !offsets.contains($0.offset) }
-            .map(\.element))
-    }
-
-    private func setSpokenLanguages(_ languages: [String]) {
-        let edit: SpokenLanguagesEdit
-        do {
-            edit = try dataStore.library?.editSpokenLanguages(languages, iCloudSignedOut: access.state.isICloudSignedOut)
-                ?? dataStore.languageFallback.edit(languages)
-        } catch {
-            CrashReporting.capture(message: "Spoken languages edit failed", context: "dictation_library", error: error)
-            return
-        }
-        if case .local(let languages) = edit { dictationLanguages = languages }
-    }
+    let settings: DictationSettings
 
     var sessionDuration: SessionDuration {
         didSet {
@@ -217,24 +162,6 @@ final class DictationCoordinator {
             if sessionActive {
                 scheduleSessionEnd()
             }
-        }
-    }
-
-    var customVocabulary: [String] {
-        dataStore.vocabularyTerms
-    }
-
-    func addVocabularyTerm(_ text: String) {
-        dataStore.addVocabularyTerm(text)
-    }
-
-    func updateVocabularyTerm(_ entry: VocabularyEntry, to text: String) {
-        dataStore.updateVocabularyTerm(entry, to: text)
-    }
-
-    func removeVocabularyTerms(at offsets: IndexSet, from entries: [VocabularyEntry]) {
-        for offset in offsets where entries.indices.contains(offset) {
-            dataStore.removeVocabularyTerm(entries[offset])
         }
     }
 
@@ -262,8 +189,8 @@ final class DictationCoordinator {
     private var accessPublishTask: Task<Void, Never>?
     @ObservationIgnored private(set) lazy var unfinished = UnfinishedDictations(
         dataStore: dataStore, access: access, keyboard: CloudKitEnvironment.isIsolated ? nil : .keyboard,
-        settings: { [unowned self] in DictationRequest(languages: dictationLanguages, vocabulary: customVocabulary, style: transcriptStyle) },
-        voice: { [weak self] in await self?.onlyMyVoice() },
+        settings: { [unowned self] in settings.request },
+        voice: { [weak self] in await self?.settings.onlyMyVoice() },
         onRecorded: { [weak self] in
             self?.savedNotice = nil
             self?.publishRecentTranscripts()
@@ -281,19 +208,13 @@ final class DictationCoordinator {
         let (audioCommandStream, audioCommands) = AsyncStream.makeStream(of: AudioCommand.self)
         self.audioCommands = audioCommands
         let defaults = UserDefaults.standard
-        self.dictationLanguages = DictationLanguages.stored(in: preferenceSync)
-        self.voices = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)) ?? .onlyMine
-        self.transcriptStyle = TranscriptStyle.stored(in: preferenceSync)
+        settings = DictationSettings(access: access, dataStore: dataStore)
         let savedDuration = defaults.object(forKey: "sessionDuration") as? Int
         self.sessionDuration = SessionDuration(rawValue: savedDuration ?? 0) ?? .fifteenMinutes
-        migrateLegacyVocabulary()
+        settings.onChange = { [weak self] in self?.publishKeyboardSnapshot() }
         KeychainStore.deleteRetiredAPIKeys()
         UIDevice.current.isBatteryMonitoringEnabled = true
 
-        preferenceSync.observeRemoteChanges { [weak self] changedKeys in
-            self?.syncFromCloud(changedKeys: changedKeys)
-        }
-        preferenceSync.pushCurrentValues(keys: Self.syncedPreferenceKeys)
         setupBridgeObservers()
         setupAudioSessionObservers()
         audioCommandTask = Task { [weak self] in
@@ -320,95 +241,10 @@ final class DictationCoordinator {
         )
     }
 
-    private func syncFromCloud(changedKeys: Set<String>?) {
-        func shouldSync(_ key: String) -> Bool {
-            changedKeys?.contains(key) ?? true
-        }
-
-        if shouldSync(SharedPreferenceKey.dictationLanguages),
-           let synced = DictationLanguages.decode(preferenceSync.string(forKey: SharedPreferenceKey.dictationLanguages)) {
-            dictationLanguages = synced
-        }
-        if shouldSync(SharedPreferenceKey.customVocabulary) {
-            migrateLegacyVocabulary()
-        }
-        if shouldSync(SharedPreferenceKey.voices),
-           let synced = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)), synced != voices {
-            voices = synced
-        }
-        if shouldSync(SharedPreferenceKey.transcriptStyle) {
-            let synced = TranscriptStyle.stored(in: preferenceSync)
-            if synced != transcriptStyle { transcriptStyle = synced }
-        }
-        if shouldSync(SharedPreferenceKey.voiceForgottenAt) { applyForgottenVoice() }
-    }
-
-    // MARK: - Only my voice
-
-    private var voiceProfiles: VoiceProfiles { VoiceProfiles(preferences: preferenceSync, dataStore: dataStore) }
-
-    private func onlyMyVoice() async -> OnlyMyVoice? {
-        guard voices == .onlyMine else { return nil }
-        do {
-            return try await voiceProfiles.voice { stage, error in
-                CrashReporting.capture(message: "Voice filter failed; delivering everyone", context: "voice_filter", error: error,
-                                       metadata: ["voice_filter_stage": stage.rawValue])
-            }
-        } catch {
-            CrashReporting.capture(message: "Voice profile unavailable", context: "voice_filter", error: error)
-            return nil
-        }
-    }
-
-    private(set) var voiceHistoryLearnedAt: Date?
-
-    var voiceHistoryTrigger: VoiceHistoryTrigger { VoiceHistoryTrigger(partition: dataStore.partitionID, voices: voices) }
-
-    func learnVoiceFromHistory() async {
-        guard voices == .onlyMine else { return }
-        do {
-            guard let outcome = try await voiceProfiles.learnFromHistory() else { return }
-            voiceHistoryLearnedAt = .now
-            publishKeyboardSnapshot()
-            if outcome.unreadable > 0 {
-                CrashReporting.warning("Learned voice from history with unreadable recordings", category: "voice_filter",
-                                       measurements: outcome.measurements)
-            } else {
-                CrashReporting.breadcrumb("Learned voice from history", category: "voice_filter", measurements: outcome.measurements)
-            }
-        } catch where error is CancellationError || Task.isCancelled {
-        } catch {
-            CrashReporting.capture(message: "Voice history could not be learned", context: "voice_filter", error: error)
-        }
-    }
-
-    func voiceProfileStatus() async -> VoiceProfileStatus? {
-        do { return try await voiceProfiles.status() } catch {
-            CrashReporting.capture(message: "Voice profile unavailable", context: "voice_filter", error: error)
-            return nil
-        }
-    }
-
     func forgetMyVoice() async {
-        do { try await voiceProfiles.forget() } catch {
+        do { try await settings.forgetMyVoice() } catch {
             reportError(String(localized: "Couldn't forget your voice. Try again."), error: error)
         }
-        publishKeyboardSnapshot()
-    }
-
-    private func applyForgottenVoice() {
-        Task {
-            do { try await voiceProfiles.applyForget() } catch {
-                CrashReporting.capture(message: "Voice profile could not be forgotten", context: "voice_filter", error: error)
-            }
-            publishKeyboardSnapshot()
-        }
-    }
-
-    private func migrateLegacyVocabulary() {
-        dataStore.importLegacyVocabulary(
-            preferenceSync.legacyStringValues(forKey: SharedPreferenceKey.customVocabulary)
-        )
     }
 
     // MARK: - App lifecycle
@@ -1049,17 +885,16 @@ final class DictationCoordinator {
             return KeyboardDictationSnapshot(
                 owner: owner,
                 request: DictationRequest(languages: prepared.plan.languages, vocabulary: prepared.plan.dictionary,
-                                          style: TranscriptStyle(plan: prepared.plan, fallback: transcriptStyle)),
+                                          style: TranscriptStyle(plan: prepared.plan, fallback: settings.transcriptStyle)),
                 plan: prepared.plan, archive: prepared.plan.archiveEnabled ? .library : .local, expectedAccount: prepared.account,
-                source: UnifiedDictationLibrary.source, voices: voices
+                source: UnifiedDictationLibrary.source, voices: settings.voices
             )
         }
-        let plan = DictationPlan(unverifiedProfile: DictationProfile(languages: dictationLanguages, dictionary: customVocabulary),
-                                 context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: transcriptStyle))
+        let request = settings.request
         return KeyboardDictationSnapshot(
-            owner: owner,
-            request: DictationRequest(languages: dictationLanguages, vocabulary: customVocabulary, style: transcriptStyle),
-            plan: plan, archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: voices
+            owner: owner, request: request,
+            plan: try .local(languages: request.languages, dictionary: request.vocabulary, style: request.style),
+            archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: settings.voices
         )
     }
 

@@ -16,7 +16,7 @@ struct DictionaryView: View {
     var body: some View {
         List {
             WordSuggestionsSection(suggestions: suggestions) { suggestion in
-                coordinator.addVocabularyTerm(suggestion.term)
+                coordinator.dataStore.addVocabularyTerm(suggestion.term)
                 answers += 1
             } refuse: { suggestion in
                 coordinator.dataStore.refuseVocabularyTerm(suggestion.term)
@@ -30,7 +30,7 @@ struct DictionaryView: View {
                 }
             }
             .onDelete { offsets in
-                coordinator.removeVocabularyTerms(at: offsets, from: entries)
+                for entry in offsets.map({ entries[$0] }) { coordinator.dataStore.removeVocabularyTerm(entry) }
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: answers)
@@ -63,7 +63,7 @@ struct DictionaryView: View {
                 .autocorrectionDisabled()
             Button("Cancel", role: .cancel) {}
             Button("Add") {
-                coordinator.addVocabularyTerm(newTerm)
+                coordinator.dataStore.addVocabularyTerm(newTerm)
             }
             .disabled(VocabularyTerm.displayText(from: newTerm) == nil)
         }
@@ -97,7 +97,7 @@ private struct EditVocabularyTermView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    coordinator.updateVocabularyTerm(entry, to: text)
+                    coordinator.dataStore.updateVocabularyTerm(entry, to: text)
                     dismiss()
                 }
                 .disabled(VocabularyTerm.displayText(from: text) == nil)
