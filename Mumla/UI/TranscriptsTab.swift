@@ -18,8 +18,7 @@ struct TranscriptsTab: View {
             OfflineDictationsView(unfinished: coordinator.unfinished)
             if let error = coordinator.recoveryError {
                 HStack(alignment: .firstTextBaseline) {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                    WarningLabel(text: Text(error))
                         .textSelection(.enabled)
                     Spacer()
                     Button("Dismiss", systemImage: "xmark") { coordinator.recoveryError = nil }
@@ -286,8 +285,7 @@ private struct RowDetails: View {
                     .accessibilityLabel("Other voices left out")
             }
             if let syncError {
-                Label("Not in iCloud", systemImage: "exclamationmark.icloud")
-                    .foregroundStyle(.red)
+                WarningLabel(text: Text("Not in iCloud"), systemImage: "exclamationmark.icloud")
                     .help(syncError)
             }
         }

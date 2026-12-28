@@ -53,8 +53,7 @@ private struct TranscriptList: View {
         List {
             if !coordinator.lastErrorMessage.isEmpty {
                 Section {
-                    Label(coordinator.lastErrorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                    WarningLabel(text: Text(coordinator.lastErrorMessage))
                 }
             }
             if let notice = coordinator.savedNotice {
@@ -436,7 +435,7 @@ private struct ListenButton: View {
                 if isDownloading { ProgressView().controlSize(.small) }
             }
             if let downloadError {
-                Text(downloadError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                WarningLabel(text: Text(downloadError)).font(.subheadline)
             }
         }
         .quickLookPreview($previewURL)

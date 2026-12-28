@@ -15,7 +15,7 @@ struct CloudLibraryRestorationView: View {
                     expectedOwnerID = dataStore.confirmedAccountID
                     showsCloudRestoreConfirmation = true
                 }
-                if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
+                if let errorMessage { WarningLabel(text: Text(errorMessage)) }
             }
             .confirmationDialog("Put this device's dictations back in iCloud?", isPresented: $showsCloudRestoreConfirmation, titleVisibility: .visible) {
                 Button("Put Back") {

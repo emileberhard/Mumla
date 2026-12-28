@@ -494,8 +494,7 @@ private struct TryItStep: View {
             case (.notice(let message), _):
                 Text(message)
             case (.error(let message), _):
-                Text(message)
-                    .foregroundStyle(.orange)
+                WarningLabel(text: Text(message))
             case (.idle, .holdToTalk):
                 Text("Hold")
                 KeyCap(key: "fn")
