@@ -127,7 +127,7 @@ private struct AllowanceRing: View {
             Circle()
                 .stroke(.fill.tertiary, lineWidth: 3)
             Circle()
-                .trim(from: 0, to: fractionLeft)
+                .trim(from: 0, to: allowance.fractionLeft)
                 .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Text(label)
@@ -139,12 +139,6 @@ private struct AllowanceRing: View {
         }
         .frame(width: size, height: size)
         .animation(.smooth, value: allowance)
-    }
-
-    private var fractionLeft: Double {
-        guard !allowance.showsProBadge else { return 1 }
-        guard allowance.limit > .zero else { return 0 }
-        return allowance.remaining / allowance.limit
     }
 
     private var label: String {

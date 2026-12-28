@@ -27,7 +27,7 @@ then stop and confirm with a screenshot, not the tree. If the focused text view
 shows no keyboard, turn off Simulator's **I/O > Keyboard > Connect Hardware
 Keyboard**; a hidden software keyboard otherwise produces blank captures that
 still report success. The start-state label is the Full Access acceptance
-check: it must say **Start Session**, not **Full Access**.
+check: it must say **Start Session**, not **Allow Full Access**.
 
 For forced-state layout iteration:
 

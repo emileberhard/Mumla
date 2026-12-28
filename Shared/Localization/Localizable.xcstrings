@@ -419,6 +419,16 @@
         }
       }
     },
+    "A session keeps Mumla ready to record when the keyboard can't record by itself." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En session håller Mumla redo att spela in när tangentbordet inte kan göra det själv."
+          }
+        }
+      }
+    },
     "Not in iCloud" : {
       "localizations" : {
         "sv" : {
@@ -1173,16 +1183,6 @@
         }
       }
     },
-    "Full Access" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Full åtkomst"
-          }
-        }
-      }
-    },
     "General" : {
       "localizations" : {
         "sv" : {
@@ -1744,16 +1744,6 @@
         }
       }
     },
-    "No recent transcriptions" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inga transkriptioner nyligen"
-          }
-        }
-      }
-    },
     "No speech was found in this recording." : {
       "localizations" : {
         "sv" : {
@@ -1794,32 +1784,12 @@
         }
       }
     },
-    "Off" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Av"
-          }
-        }
-      }
-    },
     "On" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "På"
-          }
-        }
-      }
-    },
-    "On Disk" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "På enheten"
           }
         }
       }
@@ -1904,12 +1874,12 @@
         }
       }
     },
-    "Opens history. Touch and hold for recent transcriptions" : {
+    "Opens Mumla. Touch and hold for your latest transcripts" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öppnar historiken. Håll ned för senaste transkriptionerna"
+            "value" : "Öppnar Mumla. Håll ned för att se de senaste transkriptionerna"
           }
         }
       }
@@ -2405,16 +2375,6 @@
       }
     },
     "Search Transcripts" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sök i transkriptioner"
-          }
-        }
-      }
-    },
-    "Search transcripts" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -3014,16 +2974,6 @@
         }
       }
     },
-    "Transcription history" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Transkriptionshistorik"
-          }
-        }
-      }
-    },
     "Transcripts" : {
       "localizations" : {
         "sv" : {
@@ -3224,12 +3174,12 @@
         }
       }
     },
-    "Your purchase went through." : {
+    "Your purchase went through. Mumla keeps trying to turn it on." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ditt köp har genomförts."
+            "value" : "Ditt köp har genomförts. Mumla fortsätter försöka aktivera det."
           }
         }
       }

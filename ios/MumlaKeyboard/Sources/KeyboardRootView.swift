@@ -124,7 +124,7 @@ private struct DictationBar: View {
         } else {
             Menu {
                 if bridge.recentTranscripts.isEmpty {
-                    Button("No recent transcriptions") {}
+                    Button("No Transcripts") {}
                         .disabled(true)
                 } else {
                     ForEach(Array(bridge.recentTranscripts.enumerated()), id: \.offset) { _, transcript in
@@ -143,8 +143,8 @@ private struct DictationBar: View {
                 openURL(DictationBridge.historyURL)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Transcription history")
-            .accessibilityHint("Opens history. Touch and hold for recent transcriptions")
+            .accessibilityLabel("Transcripts")
+            .accessibilityHint("Opens Mumla. Touch and hold for your latest transcripts")
         }
     }
 
@@ -168,7 +168,7 @@ private struct DictationBar: View {
         if !bridge.hasFullAccess {
             DictationStatusPill(
                 symbolName: "exclamationmark.triangle.fill",
-                title: "Full Access",
+                title: "Allow Full Access",
                 symbolColor: DictationPillPalette.warning,
                 accessibilityLabel: "Allow Full Access in Settings"
             )
