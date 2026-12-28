@@ -73,6 +73,7 @@ final class MumlaAccess {
         recheckTask = nil
         refreshTask = Task {
             await refresh()
+            guard !Task.isCancelled else { return }
             refreshTask = nil
             recheckWhileUnavailable(failures: 1)
         }
