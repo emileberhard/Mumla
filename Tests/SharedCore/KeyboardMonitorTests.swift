@@ -39,6 +39,34 @@ struct KeyboardMonitorTests {
         #expect(!monitor.consumeEvent(type: .keyDown, keyCode: 49, fnPressed: false))
     }
 
+    @Test(arguments: [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput])
+    func aReleaseMissedWhileTheTapWasDisabledStillEndsTheHold(disabled: CGEventType) async {
+        var isFnHeld = true
+        let monitor = KeyboardMonitor(isFnHeld: { isFnHeld })
+        var presses = 0
+        var ends = 0
+        monitor.onGlobePressed = { presses += 1 }
+        monitor.onGlobeReleased = { ends += 1 }
+        monitor.onEscapePressed = { ends += 1 }
+
+        _ = monitor.consumeEvent(type: .flagsChanged, keyCode: 63, fnPressed: true)
+        await drainShortcutActions()
+        _ = monitor.consumeEvent(type: disabled, keyCode: 0, fnPressed: false)
+        await drainShortcutActions()
+        #expect(ends == 0)
+
+        isFnHeld = false
+        _ = monitor.consumeEvent(type: disabled, keyCode: 0, fnPressed: false)
+        await drainShortcutActions()
+        await drainShortcutActions()
+        #expect(ends == 1)
+
+        isFnHeld = true
+        _ = monitor.consumeEvent(type: .flagsChanged, keyCode: 63, fnPressed: true)
+        await drainShortcutActions()
+        #expect(presses == 2)
+    }
+
     private func drainShortcutActions() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }

@@ -18,6 +18,7 @@ final class KeyboardMonitor {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Mumla", category: "KeyboardMonitor")
     private var eventTap: (port: CFMachPort, source: CFRunLoopSource)?
     private var isMonitoringRecordingKeys = false
+    private let isFnHeld: () -> Bool
     private var fnIsDown = false
     private var lastGlobePress: Date = .distantPast
     private var gesture: Gesture = .idle
@@ -28,6 +29,10 @@ final class KeyboardMonitor {
 
     var inToggleMode: Bool { gesture == .pinnedWhileHeld || gesture == .toggled }
     var isRunning: Bool { eventTap != nil }
+
+    init(isFnHeld: @escaping () -> Bool = { CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn) }) {
+        self.isFnHeld = isFnHeld
+    }
 
     func resetToggleMode() {
         gesture = .idle
@@ -111,9 +116,9 @@ final class KeyboardMonitor {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             // Re-enable tap if disabled
             DispatchQueue.main.async { [weak self] in
-                if let tap = self?.eventTap {
-                    CGEvent.tapEnable(tap: tap.port, enable: true)
-                }
+                guard let self else { return }
+                if let eventTap { CGEvent.tapEnable(tap: eventTap.port, enable: true) }
+                fnChanged(to: isFnHeld())
             }
             return false
         case .keyDown, .keyUp:
@@ -136,16 +141,21 @@ final class KeyboardMonitor {
             // Block globe key keyDown/keyUp events
             return keyCode == 63 || keyCode == 179
         case .flagsChanged:
-            guard fnIsDown != fnPressed else { return fnPressed }
-            fnIsDown = fnPressed
-            DispatchQueue.main.async { [weak self] in
-                self?.handleFlagChange(isFnPressed: fnPressed)
-            }
             // Block Fn key events (both press and release)
-            return true
+            return fnChanged(to: fnPressed) || fnPressed
         default:
             return false
         }
+    }
+
+    @discardableResult
+    private func fnChanged(to isDown: Bool) -> Bool {
+        guard fnIsDown != isDown else { return false }
+        fnIsDown = isDown
+        DispatchQueue.main.async { [weak self] in
+            self?.handleFlagChange(isFnPressed: isDown)
+        }
+        return true
     }
 
     private func handleFlagChange(isFnPressed: Bool) {
