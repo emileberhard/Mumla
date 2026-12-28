@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 import CoreAudio
 import Foundation
-import OSLog
+import os
 
 protocol DictationMicrophone: AnyObject {
     var metadata: [String: String] { get }
@@ -18,8 +18,8 @@ nonisolated final class CapturedAudio: Sendable {
     private let onPCM16Data: @Sendable (Data) -> Void
 
     init(providerSampleRate: Int, original: OriginalAudioWriter, onPCM16Data: @escaping @Sendable (Data) -> Void) throws {
-        guard providerSampleRate > 0, let format = OriginalAudio.pcm16Format(sampleRate: providerSampleRate) else {
-            throw MicrophoneCaptureStartupError.invalidSampleRate(providerSampleRate)
+        guard let format = OriginalAudio.pcm16Format(sampleRate: providerSampleRate) else {
+            throw MicrophoneCaptureStartupError.unsupportedSampleRate
         }
         self.providerSampleRate = providerSampleRate
         self.original = original
@@ -27,102 +27,12 @@ nonisolated final class CapturedAudio: Sendable {
         converter = OSAllocatedUnfairLock(uncheckedState: StreamingAudioConverter(outputFormat: format))
     }
 
-    func receive(_ buffer: AVAudioPCMBuffer, delivering willDeliver: (Data) -> Void = { _ in }) {
+    @discardableResult
+    func receive(_ buffer: AVAudioPCMBuffer) -> Bool {
         original.write(buffer)
-        guard let pcm = converter.withLockUnchecked({ $0.convert(buffer)?.pcm16MonoData }), !pcm.isEmpty else { return }
-        willDeliver(pcm)
+        guard let pcm = converter.withLockUnchecked({ $0.convert(buffer)?.pcm16MonoData }), !pcm.isEmpty else { return false }
         onPCM16Data(pcm)
-    }
-}
-
-private enum PreferredInputMicrophone {
-    private static func defaultInputDeviceID() throws -> AudioDeviceID {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultInputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var deviceID = AudioDeviceID()
-        var dataSize = UInt32(MemoryLayout<AudioDeviceID>.size)
-        let status = withUnsafeMutablePointer(to: &deviceID) {
-            AudioObjectGetPropertyData(
-                AudioObjectID(kAudioObjectSystemObject),
-                &address,
-                0,
-                nil,
-                &dataSize,
-                $0
-            )
-        }
-
-        guard status == noErr else {
-            throw PreferredInputMicrophoneError.unableToReadSystemDefaultInputDevice(status)
-        }
-
-        return deviceID
-    }
-
-    private static func transportType(for deviceID: AudioDeviceID) -> UInt32 {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyTransportType,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-
-        var value: UInt32 = 0
-        var dataSize = UInt32(MemoryLayout<UInt32>.size)
-        let status = withUnsafeMutablePointer(to: &value) {
-            AudioObjectGetPropertyData(deviceID, &address, 0, nil, &dataSize, $0)
-        }
-
-        return status == noErr ? value : 0
-    }
-
-    static func systemDefaultInputMetadata() -> [String: String] {
-        guard let deviceID = try? defaultInputDeviceID() else {
-            return [
-                "system_default_input_device_id": "unknown",
-                "system_default_input_device_transport": "unknown",
-            ]
-        }
-
-        return [
-            "system_default_input_device_id": String(deviceID),
-            "system_default_input_device_transport": transportDescription(for: deviceID),
-        ]
-    }
-
-    private static func transportDescription(for deviceID: AudioDeviceID) -> String {
-        switch transportType(for: deviceID) {
-        case kAudioDeviceTransportTypeBuiltIn:
-            "built_in"
-        case kAudioDeviceTransportTypeVirtual:
-            "virtual"
-        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
-            "bluetooth"
-        case kAudioDeviceTransportTypeContinuityCaptureWired, kAudioDeviceTransportTypeContinuityCaptureWireless:
-            "continuity_capture"
-        case kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI:
-            "display"
-        case kAudioDeviceTransportTypeUSB:
-            "usb"
-        default:
-            "0x" + String(transportType(for: deviceID), radix: 16)
-        }
-    }
-}
-
-enum PreferredInputMicrophoneError: LocalizedError {
-    case builtInMicrophoneUnavailable
-    case unableToReadSystemDefaultInputDevice(OSStatus)
-
-    var errorDescription: String? {
-        switch self {
-        case .builtInMicrophoneUnavailable:
-            return "No built-in microphone was available for dictation."
-        case .unableToReadSystemDefaultInputDevice(let status):
-            return "Failed to read the system default audio input device (\(status))."
-        }
+        return true
     }
 }
 
@@ -157,75 +67,13 @@ enum MicrophoneCaptureStartup {
     }
 }
 
-enum MicrophoneCaptureStartupError: LocalizedError {
-    case invalidSampleRate(Int)
+enum MicrophoneCaptureStartupError: Error {
+    case unsupportedSampleRate
+    case builtInMicrophoneUnavailable
     case captureSessionDidNotStart
-    case noInputBuffers(timeoutMilliseconds: Int, attempt: Int)
-    case unableToAddCaptureInput(String)
+    case noInputBuffers
+    case unableToAddCaptureInput
     case unableToAddCaptureOutput
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidSampleRate(let sampleRate):
-            "Invalid microphone capture sample rate \(sampleRate)."
-        case .captureSessionDidNotStart:
-            "The built-in microphone capture session did not start."
-        case .noInputBuffers(let timeoutMilliseconds, let attempt):
-            if attempt > 0 {
-                "The selected microphone produced no audio buffers within \(timeoutMilliseconds) ms after capture startup (attempt \(attempt))."
-            } else {
-                "The selected microphone produced no audio buffers within \(timeoutMilliseconds) ms after capture startup."
-            }
-        case .unableToAddCaptureInput(let name):
-            "Unable to add \(name) as the capture session input."
-        case .unableToAddCaptureOutput:
-            "Unable to add audio data output to the capture session."
-        }
-    }
-}
-
-private nonisolated final class MicrophoneCaptureActivityMonitor: Sendable {
-    private struct State {
-        var bufferCount = 0
-        var sampleCount = 0
-        var byteCount = 0
-    }
-
-    private static let firstBufferPollInterval: Duration = .milliseconds(10)
-
-    private let lock = OSAllocatedUnfairLock(initialState: State())
-
-    func record(sampleCount: Int, byteCount: Int) {
-        guard sampleCount > 0, byteCount > 0 else { return }
-
-        lock.withLock { state in
-            state.bufferCount += 1
-            state.sampleCount += sampleCount
-            state.byteCount += byteCount
-        }
-    }
-
-    func waitForFirstBuffer(timeout: Duration) async throws -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while !hasReceivedBuffer {
-            guard ContinuousClock.now < deadline else { return false }
-            try await Task.sleep(for: Self.firstBufferPollInterval)
-        }
-        return true
-    }
-
-    var metadata: [String: String] {
-        let state = lock.withLock { $0 }
-        return [
-            "capture_buffer_count": String(state.bufferCount),
-            "capture_sample_count": String(state.sampleCount),
-            "capture_byte_count": String(state.byteCount),
-        ]
-    }
-
-    private var hasReceivedBuffer: Bool {
-        lock.withLock { $0.bufferCount > 0 }
-    }
 }
 
 final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
@@ -234,7 +82,7 @@ final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAu
     private let audio: CapturedAudio
     private let captureQueue = DispatchQueue(label: "emileberhard.WisprClone.built-in-microphone-capture")
     private let sessionQueue = DispatchQueue(label: "emileberhard.WisprClone.built-in-microphone-session")
-    private let captureActivity = MicrophoneCaptureActivityMonitor()
+    private let receivedAudio = OSAllocatedUnfairLock(initialState: false)
     private let deliversPCM = OSAllocatedUnfairLock(initialState: true)
     private let device: AVCaptureDevice
 
@@ -259,8 +107,8 @@ final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAu
             "provider_sample_rate": String(audio.providerSampleRate),
             "capture_source": "av_capture_session",
             "available_capture_devices": Self.captureDevicesSummary(),
-        ].merging(PreferredInputMicrophone.systemDefaultInputMetadata()) { _, new in new }
-            .merging(captureActivity.metadata) { _, new in new }
+            "capture_received_audio": receivedAudio.withLock { $0 }.description,
+        ]
     }
 
     func start(timeoutMilliseconds: Int) async throws {
@@ -276,8 +124,12 @@ final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAu
         }
 
         do {
-            guard try await captureActivity.waitForFirstBuffer(timeout: .milliseconds(timeoutMilliseconds)) else {
-                throw MicrophoneCaptureStartupError.noInputBuffers(timeoutMilliseconds: timeoutMilliseconds, attempt: 0)
+            let deadline = ContinuousClock.now + .milliseconds(timeoutMilliseconds)
+            while !receivedAudio.withLock({ $0 }) {
+                guard ContinuousClock.now < deadline else {
+                    throw MicrophoneCaptureStartupError.noInputBuffers
+                }
+                try await Task.sleep(for: .milliseconds(10))
             }
         } catch {
             await stop().value
@@ -310,9 +162,7 @@ final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAu
         guard deliversPCM.withLock({ $0 }), let buffer = Self.pcmBuffer(from: sampleBuffer) else {
             return
         }
-        audio.receive(buffer) { pcmData in
-            captureActivity.record(sampleCount: Int(buffer.frameLength), byteCount: pcmData.count)
-        }
+        if audio.receive(buffer) { receivedAudio.withLock { $0 = true } }
     }
 
     private func configureCaptureSession() throws {
@@ -321,7 +171,7 @@ final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAu
 
         let input = try AVCaptureDeviceInput(device: device)
         guard captureSession.canAddInput(input) else {
-            throw MicrophoneCaptureStartupError.unableToAddCaptureInput(device.localizedName)
+            throw MicrophoneCaptureStartupError.unableToAddCaptureInput
         }
         captureSession.addInput(input)
 
@@ -343,14 +193,8 @@ final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAu
     }
 
     private static func builtInMicrophone() throws -> AVCaptureDevice {
-        let discoverySession = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.microphone],
-            mediaType: .audio,
-            position: .unspecified
-        )
-
-        guard let device = discoverySession.devices.first(where: isBuiltInAudioDevice(_:)) else {
-            throw PreferredInputMicrophoneError.builtInMicrophoneUnavailable
+        guard let device = microphones().first(where: { UInt32(bitPattern: $0.transportType) == kAudioDeviceTransportTypeBuiltIn }) else {
+            throw MicrophoneCaptureStartupError.builtInMicrophoneUnavailable
         }
 
         return device
@@ -372,19 +216,12 @@ final class BuiltInMicrophoneCapture: NSObject, DictationMicrophone, AVCaptureAu
         return status == noErr ? buffer : nil
     }
 
-    private static func isBuiltInAudioDevice(_ device: AVCaptureDevice) -> Bool {
-        device.hasMediaType(.audio)
-            && UInt32(bitPattern: device.transportType) == kAudioDeviceTransportTypeBuiltIn
+    private static func microphones() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
     }
 
     private static func captureDevicesSummary() -> String {
-        let discoverySession = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.microphone],
-            mediaType: .audio,
-            position: .unspecified
-        )
-
-        return discoverySession.devices
+        microphones()
             .map {
                 "\(transportDescription(for: $0.transportType)){connected=\($0.isConnected),suspended=\($0.isSuspended),in_use=\($0.isInUseByAnotherApplication)}"
             }
