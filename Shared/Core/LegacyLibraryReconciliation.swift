@@ -49,7 +49,7 @@ struct LegacyLibraryReconciliation {
             guard let info = recording.info else { throw AudioArchiveError.invalidRecording }
             return info
         }
-        let sharedIDs = Set(sourceRecordings.filter { $0.source.hasPrefix("unified/") }.map(\.id))
+        let sharedIDs = Set(sourceRecordings.filter(\.isUnified).map(\.id))
         let sourceHistory = try source.fetch(FetchDescriptor<HistoryEntry>()).filter {
             !MumlaDataStore.isShared($0, unifiedRecordingIDs: sharedIDs)
                 && ownership.needsReconciliation("history-" + $0.id.uuidString, currentOwner: ownerID)

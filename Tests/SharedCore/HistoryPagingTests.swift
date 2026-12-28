@@ -64,7 +64,7 @@ struct HistoryPagingTests {
         context.insert(Self.transcript("Text hidden", at: 450, of: nil, hidden: true))
         context.insert(Self.transcript("Text projected", at: 550, of: oldest))
         try context.save()
-        let request = LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: "search", accountHash: nil,
+        let request = LibraryAgentRequest(formatVersion: 1, createdAt: .now, operation: .search, accountHash: nil,
                                           text: "text", limit: 1, offset: 1, id: nil, terms: nil)
         let reader = LibraryHistoryReader()
         let page = try await reader.page(in: container, catalog: ([], []), request: request)

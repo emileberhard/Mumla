@@ -503,8 +503,8 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         let scoped = syncEngine.state.pendingRecordZoneChanges.filter {
             context.options.scope.contains($0) && $0.recordID?.zoneID == HistoryCloudSchema.zoneID
         }
-        let textChanges = scoped.filter { $0.recordID?.recordName.hasPrefix("audio-") != true }.prefix(100)
-        let audioChanges = scoped.filter { $0.recordID?.recordName.hasPrefix("audio-") == true }.prefix(4)
+        let textChanges = scoped.filter { $0.recordID.map(AudioCloudSchema.isChunk) != true }.prefix(100)
+        let audioChanges = scoped.filter { $0.recordID.map(AudioCloudSchema.isChunk) == true }.prefix(4)
         // Text does not wait behind an audio backlog; asset batches stay bounded.
         let changes = Array(textChanges) + Array(audioChanges)
         guard !changes.isEmpty else { return nil }
@@ -883,7 +883,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     private func recordToSave(with recordID: CKRecord.ID, syncEngine: CKSyncEngine) async -> CKRecord? {
         do {
             guard accountLease.isActive, !stopped else { return nil }
-            if recordID.recordName.hasPrefix("audio-") {
+            if AudioCloudSchema.isChunk(recordID) {
                 let record = try await audioPersistence.recordToUpload(named: recordID.recordName)
                 if record == nil { syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(recordID)]) }
                 return record
@@ -1054,7 +1054,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     private func sharedCaptureIDs() throws -> Set<UUID> {
-        Set(try context.fetch(FetchDescriptor<AudioRecording>()).filter { $0.info?.source.hasPrefix("unified/") == true }.map(\.id))
+        Set(try context.fetch(FetchDescriptor<AudioRecording>()).filter(\.isUnified).map(\.id))
     }
 
     private func reseedTextAndVocabulary() throws {

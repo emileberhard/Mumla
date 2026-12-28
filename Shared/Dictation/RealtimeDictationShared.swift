@@ -28,7 +28,7 @@ nonisolated struct DictationTiming: Equatable, Sendable {
             measurements["finish_to_result_ms"] = timing.resultReceivedAt.map { milliseconds(from: finishSentAt, to: $0) }
         }
         measurements["result_to_handoff_ms"] = timing.resultReceivedAt.map { milliseconds(from: $0, to: handedOffAt) }
-        measurements["voice_labels_reply_ms"] = timing.labelledReplyTime.map { Int($0 / .milliseconds(1)) }
+        measurements["voice_labels_reply_ms"] = timing.labelledReplyTime.map { $0.wholeMilliseconds }
         measurements["voice_labels_at_turn"] = timing.labelRequest == .transcript ? 1 : nil
         return measurements
     }

@@ -21,6 +21,7 @@ for name in ['InstallKey.xcconfig', 'Local.xcconfig', 'shared-env.sh', '.env']:
     if any(app.rglob(name)):
         raise SystemExit(f'Private build configuration was bundled: {name}')
 value = plistlib.loads((app / 'Info.plist').read_bytes())
-if value.get('MumlaAccessOrigin') != 'https://mumla-access.esmadil.se':
+source = plistlib.loads((Path(__file__).resolve().parents[1] / 'Apple/Config/MumlaiOS-Info.plist').read_bytes())
+if value.get('MumlaAccessOrigin') != source['MumlaAccessOrigin']:
     raise SystemExit('Unexpected access origin')
 print(json.dumps({'schemaVersion': 1, 'uploadSafe': True, 'bundleIdentifier': value['CFBundleIdentifier'], 'version': value['CFBundleShortVersionString'], 'build': value['CFBundleVersion']}))

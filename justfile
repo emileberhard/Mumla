@@ -5,7 +5,7 @@ export DEVELOPER_DIR := shell('if [ -n "${DEVELOPER_DIR:-}" ]; then echo "$DEVEL
 
 iOS_scheme := "MumlaiOS"
 mac_scheme := "MumlaMac"
-install_derived := ".local/derived/install"
+xcodebuild := "xcodebuild -project Mumla.xcodeproj -onlyUsePackageVersionsFromResolvedFile"
 device := ""
 delivery := "auto"
 simulator := "iPhone 17 Pro"
@@ -38,14 +38,32 @@ deliver-iphone $app_path:
 
 # Build the iOS app for the simulator (compile check).
 build-sim: packages
-    xcodebuild -project Mumla.xcodeproj -scheme {{ iOS_scheme }} \
+    {{ xcodebuild }} -scheme {{ iOS_scheme }} \
         -destination 'generic/platform=iOS Simulator' \
         -derivedDataPath .local/derived/simulator build
 
 # Run isolated keyboard lifecycle and delivery regressions without providers or a simulator.
 test-keyboard: packages
-    xcodebuild -project Mumla.xcodeproj -scheme MumlaKeyboardTests \
+    {{ xcodebuild }} -scheme MumlaKeyboardTests \
         -destination 'platform=macOS' -quiet test CODE_SIGNING_ALLOWED=NO
+
+# Test the code both apps share; pass a suite or test such as MumlaDataStoreTests to run only that.
+test-shared only="": packages
+    {{ xcodebuild }} -scheme MumlaSharedTests \
+        -destination 'platform=macOS' -quiet \
+        {{ if only != "" { "-only-testing:" + quote("MumlaSharedTests/" + only) } else { "" } }} \
+        test CODE_SIGNING_ALLOWED=NO
+
+# Test the release, backup and agent scripts.
+test-scripts:
+    uv run --with pytest python -m pytest -q scripts/tests
+
+# Lint, type-check and test the access service.
+[working-directory: 'services/access']
+check-access:
+    bun install --frozen-lockfile
+    bun run check
+    bun test --timeout 5000
 
 # Live access acceptance from the signed Debug app: native CloudKit enrollment, proof replay, Transcribe Again, voices, and paced, grant-bounded and canceled streams with a 10,001-term dictionary; spends a few minutes of the signed-in account's allowance.
 test-access-live: packages
@@ -168,7 +186,7 @@ _keyboard-preview $mode $preset:
 
 # Build the macOS menu bar app.
 build-mac: packages
-    xcodebuild -project Mumla.xcodeproj -scheme {{ mac_scheme }} \
+    {{ xcodebuild }} -scheme {{ mac_scheme }} \
         -configuration Debug \
         -derivedDataPath .local/derived/mac \
         CODE_SIGNING_ALLOWED=NO \
@@ -180,7 +198,7 @@ loss-test scenario="": _loss-test-app
     bun scripts/loss-test/run.ts ".local/loss-test/derived/Build/Products/Debug/Mumla Dev.app" "{{ scenario }}" .local/loss-test/report.json
 
 _loss-test-app: packages
-    xcodebuild -project Mumla.xcodeproj -scheme {{ mac_scheme }} \
+    {{ xcodebuild }} -scheme {{ mac_scheme }} \
         -configuration Debug -destination 'platform=macOS,arch=arm64' -jobs 4 \
         -derivedDataPath .local/loss-test/derived \
         -quiet CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
@@ -217,7 +235,7 @@ _build-mac-signed derived_data:
         --name "Mumla Mac Development" \
         --type MAC_APP_DEVELOPMENT \
         --bundle-id emileberhard.WisprClone
-    xcodebuild -project Mumla.xcodeproj -scheme {{ mac_scheme }} \
+    {{ xcodebuild }} -scheme {{ mac_scheme }} \
         -configuration Debug \
         -derivedDataPath "{{ derived_data }}" \
         MARKETING_VERSION="$version" \

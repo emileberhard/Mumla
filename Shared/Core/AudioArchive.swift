@@ -25,6 +25,11 @@ nonisolated struct AudioRecordingInfo: Codable, Sendable, Equatable {
     static let chunkBytes = 8 * 1_024 * 1_024
     var chunkCount: Int { (byteCount - 1) / Self.chunkBytes + 1 }
     var fileName: String { "\(id.uuidString).\(fileType.rawValue)" }
+
+    private static let unifiedPrefix = "unified/"
+    static func unifiedSource(_ librarySource: String) -> String { unifiedPrefix + librarySource }
+    var isUnified: Bool { source.hasPrefix(Self.unifiedPrefix) }
+    var librarySource: String { isUnified ? String(source.dropFirst(Self.unifiedPrefix.count)) : source }
 }
 
 nonisolated extension AudioRecordingInfo {
@@ -61,7 +66,7 @@ nonisolated final class AudioRecording {
     }
 
     var info: AudioRecordingInfo? { try? JSONDecoder().decode(AudioRecordingInfo.self, from: metadata) }
-    var isUnified: Bool { info?.source.hasPrefix("unified/") == true }
+    var isUnified: Bool { info?.isUnified == true }
 }
 
 @Model
@@ -154,7 +159,7 @@ nonisolated struct AudioArchive: Sendable {
             throw error
         }
         try handle.close()
-        return (byteCount, hash.finalize().map { String(format: "%02x", $0) }.joined())
+        return (byteCount, hash.finalize().hex)
     }
 
     static func syncDirectory(_ url: URL) throws {
@@ -165,7 +170,7 @@ nonisolated struct AudioArchive: Sendable {
     }
 
     static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        SHA256.hash(data: data).hex
     }
 
     func save(_ data: Data, info: AudioRecordingInfo) throws {
@@ -277,7 +282,7 @@ nonisolated struct AudioArchive: Sendable {
         }
         try handle.synchronize()
         guard count == info.byteCount,
-              hash.finalize().map({ String(format: "%02x", $0) }).joined() == info.sha256 else {
+              hash.finalize().hex == info.sha256 else {
             throw AudioArchiveError.corruptAudio
         }
         // The audio persistence actor serializes receive and save. Replace only
@@ -301,7 +306,9 @@ nonisolated struct AudioArchive: Sendable {
 
 nonisolated enum AudioCloudSchema {
     static let recordType = "DictationAudioChunk"
-    static func recordName(id: UUID, index: Int) -> String { "audio-\(id.uuidString)-\(index)" }
+    private static let recordNamePrefix = "audio-"
+    static func recordName(id: UUID, index: Int) -> String { "\(recordNamePrefix)\(id.uuidString)-\(index)" }
+    static func isChunk(_ id: CKRecord.ID) -> Bool { id.recordName.hasPrefix(recordNamePrefix) }
     static func recordID(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: name, zoneID: HistoryCloudSchema.zoneID) }
     static func makeRecord(info: AudioRecordingInfo, index: Int, fileURL: URL) throws -> CKRecord {
         let record = CKRecord(recordType: recordType, recordID: recordID(recordName(id: info.id, index: index)))
@@ -410,7 +417,7 @@ actor AudioRecordingPersistence {
             TranscriptSoundEvents.containsSpeech(entry.text) ? entry.audioRecordingID : nil
         })
         return try context.fetch(FetchDescriptor<AudioRecording>()).compactMap { recording in
-            guard spoken.contains(recording.id), let info = recording.info, !info.source.hasPrefix("unified/"), let milliseconds = info.durationMilliseconds,
+            guard spoken.contains(recording.id), let info = recording.info, !info.isUnified, let milliseconds = info.durationMilliseconds,
                   let url = archive.localAudioURL(info) else { return nil }
             return VoiceHistoryRecording(url: url, startedAt: info.createdAt.addingTimeInterval(-Double(milliseconds) / 1_000),
                                          finishedAt: info.createdAt)
@@ -422,7 +429,7 @@ actor AudioRecordingPersistence {
         do {
             for recording in try context.fetch(FetchDescriptor<AudioRecording>()) {
                 guard let info = recording.info else { throw AudioArchiveError.invalidRecording }
-                guard !info.source.hasPrefix("unified/") else { continue }
+                guard !info.isUnified else { continue }
                 guard let url = archive.localAudioURL(info) else {
                     recording.uploaded = false
                     recording.syncError = String(localized: "iCloud was reset; this original is not retained on this device. Restore it from an archival copy.")

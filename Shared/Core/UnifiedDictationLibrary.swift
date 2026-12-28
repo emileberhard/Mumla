@@ -464,8 +464,8 @@ final class UnifiedDictationLibrary {
         let failed = outcome.error != nil || !failures.isEmpty || recentFailure != nil
         guard failed || (status.map { $0.heldCaptureCount != heldBefore } ?? false) else { return }
         var metadata = ["trigger": String(describing: outcome.trigger),
-                        "duration_ms": String(Self.milliseconds(outcome.duration)),
-                        "next_attempt_ms": outcome.nextAttempt.map { String(Self.milliseconds($0)) } ?? "none",
+                        "duration_ms": String(outcome.duration.wholeMilliseconds),
+                        "next_attempt_ms": outcome.nextAttempt.map { String($0.wholeMilliseconds) } ?? "none",
                         "pending_count": status.map { String($0.pendingCaptureCount) } ?? "unknown",
                         "held_count": status.map { String($0.heldCaptureCount) } ?? "unknown",
                         "held_before": String(heldBefore),
@@ -482,16 +482,8 @@ final class UnifiedDictationLibrary {
         else { notice("Dictation library held captures changed", metadata: metadata) }
     }
 
-    private nonisolated static func milliseconds(_ duration: Duration) -> Int64 {
-        duration.components.seconds * 1_000 + duration.components.attoseconds / 1_000_000_000_000_000
-    }
-
     private func notice(_ message: StaticString, metadata: [String: String]) {
-        #if os(iOS)
-        CrashReporting.breadcrumb(message, category: "dictation_library", metadata: metadata)
-        #else
-        AppDiagnostics.info(message, category: "dictation_library", metadata: metadata)
-        #endif
+        SharedDiagnostics.info(message, category: "dictation_library", metadata: metadata)
     }
 
     private enum ResultDestination {

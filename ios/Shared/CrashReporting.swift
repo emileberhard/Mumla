@@ -6,7 +6,6 @@ import Sentry
 /// Reports to the same Sentry project as the macOS app; events are
 /// distinguished by release (bundle ID) and the `process` tag.
 nonisolated enum CrashReporting {
-    private static let dsn = "https://792ca3680d241b3eb52958d0dc0fffca@o4507843025305601.ingest.de.sentry.io/4511274815914064"
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "emileberhard.WisprClone.ios",
         category: "Diagnostics"
@@ -15,7 +14,7 @@ nonisolated enum CrashReporting {
     static func bootstrap(process: String) {
         let environment = isDebugBuild ? "ios-debug" : "ios-release"
         SentrySDK.start { options in
-            options.dsn = dsn
+            options.dsn = SentryProject.dsn
             options.environment = environment
             options.attachStacktrace = true
             DiagnosticPrivacy.configure(options, tags: [:])

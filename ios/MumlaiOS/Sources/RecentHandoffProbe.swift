@@ -11,18 +11,18 @@ enum RecentHandoffProbe {
         let formatVersion: Int
         let captureID: UUID
         let environment: String
-        let processUptimeAtHookMilliseconds: Int64?
+        let processUptimeAtHookMilliseconds: Int?
         var rowID: UUID?
-        var hookToProjectedMilliseconds: Int64?
-        var launchToProjectedMilliseconds: Int64?
-        var hookToPresentedMilliseconds: Int64?
-        var launchToPresentedMilliseconds: Int64?
+        var hookToProjectedMilliseconds: Int?
+        var launchToProjectedMilliseconds: Int?
+        var hookToPresentedMilliseconds: Int?
+        var launchToPresentedMilliseconds: Int?
         var textByteCount: Int?
         var textSHA256: String?
         var copyVerified = false
         var screenshotFile: String?
-        var hookToScreenshotMilliseconds: Int64?
-        var hookToAudioMilliseconds: Int64?
+        var hookToScreenshotMilliseconds: Int?
+        var hookToAudioMilliseconds: Int?
         var audioByteCount: Int?
         var audioSHA256: String?
         var audioVerified = false
@@ -46,7 +46,7 @@ enum RecentHandoffProbe {
               let captureID = UUID(uuidString: value) else { return }
         let environment = CloudKitEnvironment.current
         var receipt = Receipt(formatVersion: 2, captureID: captureID, environment: environment,
-                              processUptimeAtHookMilliseconds: uptime.map(milliseconds))
+                              processUptimeAtHookMilliseconds: uptime?.wholeMilliseconds)
         Task {
             do {
                 guard CloudKitEnvironment.isIsolated else { throw ProbeFailure("not an isolated Development build") }
@@ -63,19 +63,19 @@ enum RecentHandoffProbe {
                 }
                 let projectedAt = ContinuousClock.now - hook
                 receipt.rowID = entry.id
-                receipt.hookToProjectedMilliseconds = milliseconds(projectedAt)
-                receipt.launchToProjectedMilliseconds = uptime.map { milliseconds($0 + projectedAt) }
+                receipt.hookToProjectedMilliseconds = projectedAt.wholeMilliseconds
+                receipt.launchToProjectedMilliseconds = uptime.map { ($0 + projectedAt).wholeMilliseconds }
                 let rowID = entry.id
                 let presentedAt = try await poll(timeout: textTimeout) { presentations[rowID] } - hook
-                receipt.hookToPresentedMilliseconds = milliseconds(presentedAt)
-                receipt.launchToPresentedMilliseconds = uptime.map { milliseconds($0 + presentedAt) }
+                receipt.hookToPresentedMilliseconds = presentedAt.wholeMilliseconds
+                receipt.launchToPresentedMilliseconds = uptime.map { ($0 + presentedAt).wholeMilliseconds }
                 receipt.textByteCount = entry.text.utf8.count
-                receipt.textSHA256 = digest(Data(entry.text.utf8))
+                receipt.textSHA256 = SHA256.hash(data: Data(entry.text.utf8)).hex
                 coordinator.copy(entry)
                 receipt.copyVerified = UIPasteboard.general.string == entry.text
                 try await Task.sleep(for: .milliseconds(500))
                 receipt.screenshotFile = screenshot(named: captureID)
-                receipt.hookToScreenshotMilliseconds = milliseconds(ContinuousClock.now - hook)
+                receipt.hookToScreenshotMilliseconds = (ContinuousClock.now - hook).wholeMilliseconds
                 write(receipt)
                 let recording = try await poll(timeout: audioTimeout) { () -> AudioRecording? in
                     var query = FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == captureID })
@@ -84,9 +84,9 @@ enum RecentHandoffProbe {
                 }
                 let file = try await dataStore.audioFile(for: captureID)
                 let bytes = try Data(contentsOf: file)
-                receipt.hookToAudioMilliseconds = milliseconds(ContinuousClock.now - hook)
+                receipt.hookToAudioMilliseconds = (ContinuousClock.now - hook).wholeMilliseconds
                 receipt.audioByteCount = bytes.count
-                receipt.audioSHA256 = digest(bytes)
+                receipt.audioSHA256 = SHA256.hash(data: bytes).hex
                 receipt.audioVerified = recording.info.map { $0.sha256 == receipt.audioSHA256 && $0.byteCount == bytes.count } ?? false
                 receipt.audioConfirmedInCloud = recording.uploaded
             } catch {
@@ -140,14 +140,6 @@ enum RecentHandoffProbe {
         } catch {
             CrashReporting.capture(message: "Recent handoff receipt failed", context: "dictation_library", error: error)
         }
-    }
-
-    private static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func milliseconds(_ duration: Duration) -> Int64 {
-        duration.components.seconds * 1_000 + duration.components.attoseconds / 1_000_000_000_000_000
     }
 
     private static func processUptime() -> Duration? {

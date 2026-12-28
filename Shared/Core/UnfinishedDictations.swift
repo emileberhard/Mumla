@@ -203,7 +203,7 @@ final class UnfinishedDictations {
 
     func stop(_ dictation: LiveDictation, duration: Duration) -> @MainActor () async -> DictationOutcome? {
         guard !dictation.isClosed else { return { nil } }
-        dictation.entry.durationMilliseconds = Int(duration / .milliseconds(1))
+        dictation.entry.durationMilliseconds = duration.wholeMilliseconds
         do { try dictation.entry.reserveSend(after: 0, in: app.inbox) } catch {
             report("Live send could not be counted", error: error, entry: dictation.entry)
         }
@@ -509,18 +509,10 @@ final class UnfinishedDictations {
     }
 
     private func note(_ message: StaticString, entry: DictationEntry) {
-        #if os(iOS)
-        CrashReporting.breadcrumb(message, category: "recovery", metadata: Self.metadata(entry))
-        #else
-        AppDiagnostics.info(message, category: "recovery", metadata: Self.metadata(entry))
-        #endif
+        SharedDiagnostics.info(message, category: "recovery", metadata: Self.metadata(entry))
     }
 
     private func report(_ message: StaticString, error: any Error, entry: DictationEntry? = nil) {
-        #if os(iOS)
-        CrashReporting.capture(message: message, context: "recovery", error: error, metadata: Self.metadata(entry))
-        #else
-        AppDiagnostics.error(message, category: "recovery", metadata: Self.metadata(entry), error: error)
-        #endif
+        SharedDiagnostics.error(message, category: "recovery", metadata: Self.metadata(entry), error: error)
     }
 }

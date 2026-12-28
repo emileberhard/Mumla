@@ -11,11 +11,11 @@ import {
   exactKeys,
   integer,
   jsonBody,
+  jsonRecord,
   logIncident,
   maximumAudioSeconds,
   OperatorIncident,
   type Platform,
-  parseJSON,
   platform,
   RequestIncident,
   record,
@@ -608,12 +608,8 @@ export class AccessService {
         await response.body?.cancel();
         throw new Error(`upstream_${response.status}`);
       }
-      const result = record(
-        parseJSON(
-          new TextDecoder("utf-8", { fatal: true }).decode(
-            await boundedBytes(response.body, diarizedResultBytes, signal),
-          ),
-        ),
+      const result = jsonRecord(
+        await boundedBytes(response.body, diarizedResultBytes, signal),
       );
       const transcript = this.transcript(result, true);
       if (!transcript.phrases) throw new Error("phrases_invalid");
@@ -867,11 +863,7 @@ export class AccessService {
             uploadSignal,
           );
           const transcript = this.transcript(
-            record(
-              parseJSON(
-                new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-              ),
-            ),
+            jsonRecord(bytes),
             active.diarized,
           );
           if (!request.isComplete) throw new Error("Invalid provider result");

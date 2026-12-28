@@ -346,7 +346,7 @@ struct TranscriptView: View {
                         Button("Transcribe Again", systemImage: "arrow.clockwise") {
                             Task { failure = await coordinator.transcribeAgain(recordingID) }
                         }
-                        .disabled(isTranscribing || (recording?.info?.source == "unified/RemoteCoder" && recording?.uploaded == false))
+                        .disabled(isTranscribing || (recording?.info?.source == AudioRecordingInfo.unifiedSource("RemoteCoder") && recording?.uploaded == false))
                     }
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         coordinator.dataStore.deleteAllVersions(of: entry)

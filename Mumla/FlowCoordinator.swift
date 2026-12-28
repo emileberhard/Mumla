@@ -25,10 +25,8 @@ final class FlowCoordinator {
         pasteTarget: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
         deliver: TextPaster.paste
     )
-    private static let syncedPreferenceKeys = [SharedPreferenceKey.dictationLanguages, SharedPreferenceKey.voices, SharedPreferenceKey.transcriptStyle]
-
-    private let preferenceSync = CloudPreferenceStore()
     let access: MumlaAccess
+    let settings: DictationSettings
 
     // MARK: - State
     var state: FlowState = .idle {
@@ -50,55 +48,10 @@ final class FlowCoordinator {
     var recoveryError: String?
     @ObservationIgnored private(set) lazy var unfinished = UnfinishedDictations(
         dataStore: dataStore, access: access,
-        settings: { [unowned self] in DictationRequest(languages: dictationLanguages, vocabulary: customVocabulary, style: transcriptStyle) },
-        voice: { [weak self] in await self?.onlyMyVoice() }
+        settings: { [unowned self] in settings.request },
+        voice: { [weak self] in await self?.settings.onlyMyVoice() }
     )
     var retries: TranscriptionRetries { unfinished.retries }
-
-    /// Ordered ISO 639-1 codes; defaults to the system languages until the
-    /// user edits the list in Settings.
-    var dictationLanguages: [String] {
-        didSet {
-            preferenceSync.set(DictationLanguages.encode(dictationLanguages), forKey: SharedPreferenceKey.dictationLanguages)
-        }
-    }
-
-    var voices: VoiceSelection {
-        didSet { preferenceSync.set(voices.rawValue, forKey: SharedPreferenceKey.voices) }
-    }
-
-    var transcriptStyle: TranscriptStyle {
-        didSet { preferenceSync.set(transcriptStyle.rawValue, forKey: SharedPreferenceKey.transcriptStyle) }
-    }
-
-    var spokenLanguagesOwner: SpokenLanguagesOwner {
-        dataStore.library?.spokenLanguagesOwner(iCloudSignedOut: access.state.isICloudSignedOut) ?? dataStore.languageFallback
-    }
-
-    var spokenLanguages: [String] {
-        spokenLanguagesOwner.languages(local: dictationLanguages)
-    }
-
-    func addDictationLanguage(_ code: String) {
-        guard !spokenLanguages.contains(code) else { return }
-        setSpokenLanguages(spokenLanguages + [code])
-    }
-
-    func removeDictationLanguage(_ code: String) {
-        setSpokenLanguages(spokenLanguages.filter { $0 != code })
-    }
-
-    private func setSpokenLanguages(_ languages: [String]) {
-        let edit: SpokenLanguagesEdit
-        do {
-            edit = try dataStore.library?.editSpokenLanguages(languages, iCloudSignedOut: access.state.isICloudSignedOut)
-                ?? dataStore.languageFallback.edit(languages)
-        } catch {
-            AppDiagnostics.error("Spoken languages edit failed", category: "dictation_library", error: error)
-            return
-        }
-        if case .local(let languages) = edit { dictationLanguages = languages }
-    }
 
     var autoSend: Bool {
         didSet {
@@ -144,29 +97,11 @@ final class FlowCoordinator {
                     try SMAppService.mainApp.unregister()
                 }
             } catch {
-                print("Failed to \(newValue ? "enable" : "disable") launch at login: \(DiagnosticError(error).metadata)")
+                AppDiagnostics.error("Launch at login could not be changed", category: "app",
+                                     metadata: ["enabled": newValue.description], error: error)
+                NSAlert(error: error).runModal()
             }
         }
-    }
-
-    var customVocabulary: [String] {
-        dataStore.vocabularyTerms
-    }
-
-    func addVocabularyTerm(_ text: String) {
-        dataStore.addVocabularyTerm(text)
-    }
-
-    func removeVocabularyTerm(_ entry: VocabularyEntry) {
-        dataStore.removeVocabularyTerm(entry)
-    }
-
-    func updateVocabularyTerm(_ entry: VocabularyEntry, to newValue: String) {
-        dataStore.updateVocabularyTerm(entry, to: newValue)
-    }
-
-    func replaceVocabulary(with terms: [String]) {
-        dataStore.replaceVocabulary(with: terms)
     }
 
     let dataStore: MumlaDataStore
@@ -208,14 +143,11 @@ final class FlowCoordinator {
         self.deliver = deliver
         let defaults = UserDefaults.standard
 
-        self.dictationLanguages = DictationLanguages.stored(in: preferenceSync)
-        self.voices = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)) ?? .onlyMine
-        self.transcriptStyle = TranscriptStyle.stored(in: preferenceSync)
+        self.settings = DictationSettings(access: access, dataStore: dataStore)
         self.autoSend = defaults.bool(forKey: "autoSend")
         let keyboardShortcutModeRaw = defaults.string(forKey: "keyboardShortcutMode") ?? KeyboardShortcutMode.holdToTalk.rawValue
         self.keyboardShortcutMode = KeyboardShortcutMode(rawValue: keyboardShortcutModeRaw) ?? .holdToTalk
 
-        migrateLegacyVocabulary()
         KeychainStore.deleteRetiredAPIKeys()
         AppDiagnostics.setTag("provider", value: TranscriptionProviderType.dictation.rawValue)
 
@@ -232,11 +164,6 @@ final class FlowCoordinator {
         ]
         unfinished.start()
 
-        preferenceSync.observeRemoteChanges { [weak self] changedKeys in
-            self?.syncFromCloud(changedKeys: changedKeys)
-        }
-        preferenceSync.pushCurrentValues(keys: Self.syncedPreferenceKeys)
-
         Task { await importLegacyAudio() }
         AppDiagnostics.info(
             "FlowCoordinator initialized",
@@ -244,7 +171,7 @@ final class FlowCoordinator {
             metadata: [
                 "auto_send": autoSend.description,
                 "keyboard_shortcut_mode": keyboardShortcutMode.rawValue,
-                "language_hints": dictationLanguages.joined(separator: ","),
+                "language_hints": settings.languages.joined(separator: ","),
             ]
         )
     }
@@ -261,95 +188,11 @@ final class FlowCoordinator {
         AppDiagnostics.error("App data persistence failed", category: "persistence", error: error)
     }
 
-    private func syncFromCloud(changedKeys: Set<String>?) {
-        func shouldSync(_ key: String) -> Bool {
-            changedKeys?.contains(key) ?? true
-        }
-
-        if shouldSync(SharedPreferenceKey.dictationLanguages),
-           let synced = DictationLanguages.decode(preferenceSync.string(forKey: SharedPreferenceKey.dictationLanguages)) {
-            dictationLanguages = synced
-        }
-        if shouldSync(SharedPreferenceKey.customVocabulary) {
-            migrateLegacyVocabulary()
-        }
-        if shouldSync(SharedPreferenceKey.voices),
-           let synced = VoiceSelection(rawValue: preferenceSync.string(forKey: SharedPreferenceKey.voices)), synced != voices {
-            voices = synced
-        }
-        if shouldSync(SharedPreferenceKey.transcriptStyle) {
-            let synced = TranscriptStyle.stored(in: preferenceSync)
-            if synced != transcriptStyle { transcriptStyle = synced }
-        }
-        if shouldSync(SharedPreferenceKey.voiceForgottenAt) { applyForgottenVoice() }
-    }
-
-    // MARK: - Only my voice
-
-    private var voiceProfiles: VoiceProfiles { VoiceProfiles(preferences: preferenceSync, dataStore: dataStore) }
-
-    private func onlyMyVoice() async -> OnlyMyVoice? {
-        guard voices == .onlyMine else { return nil }
-        do {
-            return try await voiceProfiles.voice { stage, error in
-                Task { @MainActor in
-                    AppDiagnostics.error("Voice filter failed; delivering everyone", category: "voice_filter",
-                                         metadata: ["voice_filter_stage": stage.rawValue], error: error)
-                }
-            }
-        } catch {
-            AppDiagnostics.error("Voice profile unavailable", category: "voice_filter", error: error)
-            return nil
-        }
-    }
-
-    private(set) var voiceHistoryLearnedAt: Date?
-
-    var voiceHistoryTrigger: VoiceHistoryTrigger { VoiceHistoryTrigger(partition: dataStore.partitionID, voices: voices) }
-
-    func learnVoiceFromHistory() async {
-        guard voices == .onlyMine else { return }
-        do {
-            guard let outcome = try await voiceProfiles.learnFromHistory() else { return }
-            voiceHistoryLearnedAt = .now
-            if outcome.unreadable > 0 {
-                AppDiagnostics.warning("Learned voice from history with unreadable recordings", category: "voice_filter",
-                                       measurements: outcome.measurements)
-            } else {
-                AppDiagnostics.info("Learned voice from history", category: "voice_filter", measurements: outcome.measurements)
-            }
-        } catch where error is CancellationError || Task.isCancelled {
-        } catch {
-            AppDiagnostics.error("Voice history could not be learned", category: "voice_filter", error: error)
-        }
-    }
-
-    func voiceProfileStatus() async -> VoiceProfileStatus? {
-        do { return try await voiceProfiles.status() } catch {
-            AppDiagnostics.error("Voice profile unavailable", category: "voice_filter", error: error)
-            return nil
-        }
-    }
-
     func forgetMyVoice() async {
-        do { try await voiceProfiles.forget() } catch {
+        do { try await settings.forgetMyVoice() } catch {
             AppDiagnostics.error("Voice profile could not be deleted", category: "voice_filter", error: error)
             showError(String(localized: "Couldn't forget your voice. Try again."))
         }
-    }
-
-    private func applyForgottenVoice() {
-        Task {
-            do { try await voiceProfiles.applyForget() } catch {
-                AppDiagnostics.error("Voice profile could not be forgotten", category: "voice_filter", error: error)
-            }
-        }
-    }
-
-    private func migrateLegacyVocabulary() {
-        dataStore.importLegacyVocabulary(
-            preferenceSync.legacyStringValues(forKey: SharedPreferenceKey.customVocabulary)
-        )
     }
 
     // MARK: - Setup
@@ -604,7 +447,7 @@ final class FlowCoordinator {
         let target = pasteTarget()
         let duration = Duration.seconds(recordingStartTime.map { Date().timeIntervalSince($0) } ?? 0)
         AppDiagnostics.info("Stopping realtime recording", category: "realtime",
-                            metadata: ["recording_id": dictation.id.uuidString, "duration_ms": String(Int(duration / .milliseconds(1)))])
+                            metadata: ["recording_id": dictation.id.uuidString, "duration_ms": String(duration.wholeMilliseconds)])
         recordingStartTime = nil
         let finalize = unfinished.stop(dictation, duration: duration)
         finishing = dictation

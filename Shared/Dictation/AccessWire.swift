@@ -11,6 +11,12 @@ nonisolated enum AccessWire {
     static let platform = "ios"
 #endif
 
+    static func origin(in bundle: Bundle) -> URL? {
+        guard let value = bundle.object(forInfoDictionaryKey: "MumlaAccessOrigin") as? String,
+              let origin = URL(string: value), origin.scheme == "https" else { return nil }
+        return origin
+    }
+
     static func makeTransport() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
@@ -72,7 +78,7 @@ nonisolated protocol AccessSessionStore: Sendable {
 }
 
 nonisolated struct KeychainAccessSessionStore: AccessSessionStore {
-    private static let account = "MUMLA_ACCESS_SESSION"
+    static let account = "MUMLA_ACCESS_SESSION"
 
     func load() throws -> StoredAccessSession? {
         guard let value = try KeychainStore.access.read(account: Self.account) else { return nil }

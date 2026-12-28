@@ -87,7 +87,7 @@ struct MenuBarStatusLabel: View {
             .onReceive(NotificationCenter.default.publisher(for: .mumlaOpenSettingsRequested)) { _ in
                 openSettingsWindow()
             }
-            .task(id: coordinator.voiceHistoryTrigger, priority: .utility) { await coordinator.learnVoiceFromHistory() }
+            .task(id: coordinator.settings.voiceHistoryTrigger, priority: .utility) { await coordinator.settings.learnVoiceFromHistory() }
     }
 
     private func openSettingsWindow() {
@@ -231,7 +231,7 @@ struct GeneralSettingsTab: View {
             VoicesSection(coordinator: coordinator)
 
             Section {
-                Toggle("Transcribe Word for Word", isOn: Binding(get: { coordinator.transcriptStyle == .verbatim }, set: { coordinator.transcriptStyle = $0 ? .verbatim : .clean }))
+                Toggle("Transcribe Word for Word", isOn: Binding(get: { coordinator.settings.transcriptStyle == .verbatim }, set: { coordinator.settings.transcriptStyle = $0 ? .verbatim : .clean }))
             }
 
             Section("Permissions") {
@@ -325,13 +325,14 @@ private struct ShortcutSettingsSection: View {
 }
 
 private struct VoicesSection: View {
-    @Bindable var coordinator: FlowCoordinator
+    let coordinator: FlowCoordinator
     @State private var confirmsForgetting = false
     @State private var status: VoiceProfileStatus?
 
     var body: some View {
+        @Bindable var settings = coordinator.settings
         Section("Voices") {
-            Picker("Transcribe", selection: $coordinator.voices) {
+            Picker("Transcribe", selection: $settings.voices) {
                 ForEach(VoiceSelection.allCases) { selection in
                     Label { Text(selection.title) } icon: { Image(systemName: selection.systemImage) }
                         .tag(selection)
@@ -348,12 +349,12 @@ private struct VoicesSection: View {
                 Button("Forget My Voice", role: .destructive) {
                     Task {
                         await coordinator.forgetMyVoice()
-                        status = await coordinator.voiceProfileStatus()
+                        status = await coordinator.settings.voiceProfileStatus()
                     }
                 }
             }
         }
-        .task(id: coordinator.voiceHistoryLearnedAt) { status = await coordinator.voiceProfileStatus() }
+        .task(id: coordinator.settings.voiceHistoryLearnedAt) { status = await coordinator.settings.voiceProfileStatus() }
     }
 }
 
@@ -361,7 +362,7 @@ private struct SpokenLanguagesSection: View {
     @Bindable var coordinator: FlowCoordinator
 
     private var addableLanguageCodes: [String] {
-        let enabled = Set(coordinator.spokenLanguages)
+        let enabled = Set(coordinator.settings.spokenLanguages)
         return DictationLanguages.selectableCodes().filter { !enabled.contains($0) }
     }
 
@@ -370,26 +371,26 @@ private struct SpokenLanguagesSection: View {
     }
 
     private var canRemoveLanguage: Bool {
-        !isSaving && (coordinator.spokenLanguagesOwner != .local || coordinator.spokenLanguages.count > 1)
+        !isSaving && (coordinator.settings.spokenLanguagesOwner != .local || coordinator.settings.spokenLanguages.count > 1)
     }
 
     var body: some View {
         Section("Spoken Languages") {
             if let library = coordinator.dataStore.library {
-                SpokenLanguagesStatus(owner: coordinator.spokenLanguagesOwner, library: library)
+                SpokenLanguagesStatus(owner: coordinator.settings.spokenLanguagesOwner, library: library)
             }
 
-            switch coordinator.spokenLanguagesOwner {
+            switch coordinator.settings.spokenLanguagesOwner {
             case .unavailable:
                 EmptyView()
             case .local, .profile:
-                if coordinator.spokenLanguages.isEmpty {
+                if coordinator.settings.spokenLanguages.isEmpty {
                     Text("Automatic")
                 }
-                ForEach(coordinator.spokenLanguages, id: \.self) { code in
+                ForEach(coordinator.settings.spokenLanguages, id: \.self) { code in
                     LabeledContent(DictationLanguages.displayName(for: code)) {
                         Button("Remove", systemImage: "minus.circle.fill") {
-                            coordinator.removeDictationLanguage(code)
+                            coordinator.settings.removeSpokenLanguages([code])
                         }
                         .labelStyle(.iconOnly)
                         .foregroundStyle(.secondary)
@@ -401,7 +402,7 @@ private struct SpokenLanguagesSection: View {
                 Menu {
                     ForEach(addableLanguageCodes, id: \.self) { code in
                         Button(DictationLanguages.displayName(for: code)) {
-                            coordinator.addDictationLanguage(code)
+                            coordinator.settings.addSpokenLanguage(code)
                         }
                     }
                 } label: {
@@ -454,7 +455,7 @@ struct DictionarySettingsTab: View {
         VStack(spacing: 0) {
             List(selection: $selection) {
                 WordSuggestionsSection(suggestions: suggestions) {
-                    coordinator.addVocabularyTerm($0.term)
+                    coordinator.dataStore.addVocabularyTerm($0.term)
                 } refuse: {
                     coordinator.dataStore.refuseVocabularyTerm($0.term)
                 }
@@ -531,7 +532,7 @@ struct DictionarySettingsTab: View {
     }
 
     private func addWord() {
-        coordinator.addVocabularyTerm(newWord)
+        coordinator.dataStore.addVocabularyTerm(newWord)
         cancelAdding()
     }
 
@@ -548,13 +549,13 @@ struct DictionarySettingsTab: View {
     }
 
     private func saveEdit(_ entry: VocabularyEntry) {
-        coordinator.updateVocabularyTerm(entry, to: editingText)
+        coordinator.dataStore.updateVocabularyTerm(entry, to: editingText)
         editingID = nil
     }
 
     private func delete(_ ids: Set<String>) {
         for entry in entries where ids.contains(entry.id) {
-            coordinator.removeVocabularyTerm(entry)
+            coordinator.dataStore.removeVocabularyTerm(entry)
         }
         selection.subtract(ids)
     }
@@ -571,9 +572,9 @@ struct DictionarySettingsTab: View {
         do {
             let data = try Data(contentsOf: url)
             let decoded = try JSONDecoder().decode(VocabularyFile.self, from: data)
-            coordinator.replaceVocabulary(with: decoded.words)
+            coordinator.dataStore.replaceVocabulary(with: decoded.words)
         } catch {
-            print("Import failed: \(DiagnosticError(error).metadata)")
+            NSAlert(error: error).runModal()
         }
     }
 
@@ -590,7 +591,7 @@ struct DictionarySettingsTab: View {
             let data = try JSONEncoder().encode(file)
             try data.write(to: url)
         } catch {
-            print("Export failed: \(DiagnosticError(error).metadata)")
+            NSAlert(error: error).runModal()
         }
     }
 }

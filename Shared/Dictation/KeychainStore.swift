@@ -83,7 +83,7 @@ nonisolated struct KeychainStore {
             try? retiredAPIKeys.delete(account: account)
         }
 #if os(iOS)
-        try? retiredAccess.delete(account: "MUMLA_ACCESS_SESSION")
+        try? retiredAccess.delete(account: KeychainAccessSessionStore.account)
 #endif
     }
 

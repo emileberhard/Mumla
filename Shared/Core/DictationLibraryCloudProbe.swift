@@ -91,7 +91,7 @@ nonisolated enum DictationLibraryCloudProbe {
                         if try await observer.entries().contains(where: { $0.id == capture.id }) {
                             let original = try await observer.original(for: capture.id)
                             let bytes = try Data(contentsOf: original)
-                            let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                            let sha = SHA256.hash(data: bytes).hex
                             guard bytes.count == originalCount, sha == capture.originalSHA256 else { throw AudioArchiveError.invalidRecording }
                             return
                         }
@@ -159,7 +159,7 @@ nonisolated enum DictationLibraryCloudProbe {
             guard replay.newCaptureCount == 0 else { throw AudioArchiveError.invalidRecording }
             let original = try await restarted.original(for: capture.id)
             let bytes = try Data(contentsOf: original)
-            let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            let sha = SHA256.hash(data: bytes).hex
             guard bytes.count == originalCount, sha == capture.originalSHA256 else { throw AudioArchiveError.invalidRecording }
             let export = try await restarted.export(to: root.appendingPathComponent("exports"))
             guard export.manifest.files.contains(where: { $0.sha256 == sha && $0.byteCount == bytes.count }) else { throw AudioArchiveError.invalidRecording }
@@ -179,7 +179,7 @@ nonisolated enum DictationLibraryCloudProbe {
                 _ = try await command(URL(fileURLWithPath: path), ["restore", "--dest", backup.path, "--account", export.manifest.account.hash, "--target", restored.path], root: root)
                 for file in export.manifest.files {
                     let restoredBytes = try Data(contentsOf: restored.appendingPathComponent(file.path))
-                    let restoredHash = SHA256.hash(data: restoredBytes).map { String(format: "%02x", $0) }.joined()
+                    let restoredHash = SHA256.hash(data: restoredBytes).hex
                     guard restoredHash == file.sha256, restoredBytes.count == file.byteCount else { throw AudioArchiveError.invalidRecording }
                 }
                 backupVerified = true
@@ -216,7 +216,7 @@ nonisolated enum DictationLibraryCloudProbe {
             let different = CKRecord(recordType: DictationLibrarySchema.captureRecordType, recordID: conflictID)
             let differentPayload = Data("synthetic different content".utf8)
             different.encryptedValues[DictationLibrarySchema.payloadKey] = differentPayload
-            different.encryptedValues[DictationLibrarySchema.contentHashKey] = SHA256.hash(data: differentPayload).map { String(format: "%02x", $0) }.joined()
+            different.encryptedValues[DictationLibrarySchema.contentHashKey] = SHA256.hash(data: differentPayload).hex
             _ = try await database.save(different)
             let conflictStatus = try await conflicts.publishPending()
             guard conflictStatus.pendingCaptureCount == 1, conflictStatus.failures.count == 1,
@@ -252,7 +252,7 @@ nonisolated enum DictationLibraryCloudProbe {
               try await projection.cursor() != nil
         else { throw AudioArchiveError.invalidRecording }
         let bytes = try Data(contentsOf: try await library.original(for: capture.id))
-        guard SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == capture.originalSHA256 else {
+        guard SHA256.hash(data: bytes).hex == capture.originalSHA256 else {
             throw AudioArchiveError.invalidRecording
         }
         try await receiver().receive()
@@ -296,7 +296,7 @@ nonisolated enum DictationLibraryCloudProbe {
         }
         try await receiver.receive()
         let original = try Data(contentsOf: try await observer.original(for: id))
-        let sha = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+        let sha = SHA256.hash(data: original).hex
         guard sha == capture.originalSHA256,
               let recording = try history.container.mainContext.fetch(recordings).first, recording.info?.sha256 == sha, recording.uploaded,
               try history.container.mainContext.fetch(rows).map(\.id) == [resultID] else { throw AudioArchiveError.invalidRecording }

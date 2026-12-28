@@ -82,7 +82,7 @@ nonisolated enum DictationLibraryCommand {
             let total = entries.count + unpaired.count
             let early = Array(unpaired.dropFirst(offset).prefix(limit))
             let page = Array(entries.dropFirst(max(0, offset - unpaired.count)).prefix(limit - early.count))
-            let hash = SHA256.hash(data: Data(owner.recordName.utf8)).map { String(format: "%02x", $0) }.joined()
+            let hash = SHA256.hash(data: Data(owner.recordName.utf8)).hex
             output = try encoder.encode(Catalog(accountHash: hash, refreshedAt: .now, complete: report.problems.isEmpty, problemCount: report.problems.count,
                                                 totalCount: total, offset: offset, hasMore: offset + early.count + page.count < total, entries: page,
                                                 unpairedResults: early))
@@ -93,7 +93,7 @@ nonisolated enum DictationLibraryCommand {
             let staging = destination.deletingLastPathComponent().appendingPathComponent(".\(destination.lastPathComponent)-\(UUID().uuidString)")
             try FileManager.default.copyItem(at: original, to: staging)
             pendingOriginal = (staging, destination)
-            let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            let hash = SHA256.hash(data: bytes).hex
             output = try encoder.encode(Original(captureID: id, path: destination.path, byteCount: bytes.count, sha256: hash))
         }
         guard try await container.userRecordID() == owner else { throw Failure.accountChanged }
