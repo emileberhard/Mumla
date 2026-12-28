@@ -1716,6 +1716,10 @@ final class DictationCoordinator {
 
     // MARK: - Errors
 
+    func dismissError() {
+        lastErrorMessage = ""
+    }
+
     private func reportError(_ message: String, error: Error? = nil, metadata: [String: String] = [:]) {
         lastErrorMessage = message
         phase = .error

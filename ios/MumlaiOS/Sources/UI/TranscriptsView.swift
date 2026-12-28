@@ -53,7 +53,18 @@ private struct TranscriptList: View {
         List {
             if !coordinator.lastErrorMessage.isEmpty {
                 Section {
-                    WarningLabel(text: Text(coordinator.lastErrorMessage))
+                    HStack(spacing: 4) {
+                        WarningLabel(text: Text(coordinator.lastErrorMessage))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(action: coordinator.dismissError) {
+                            Label("Dismiss", systemImage: "xmark")
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                    }
                 }
             }
             if let notice = coordinator.savedNotice {
