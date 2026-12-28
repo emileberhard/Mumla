@@ -682,13 +682,9 @@ final class DictationCoordinator {
         sessionEndTask?.cancel()
         sessionEndTask = nil
         cancelRouteValidation()
-        stopIdleSessionRecovery()
         audioSessionInterrupted = false
-        if phase == .recording {
-            await stopDictation()
-        } else if recordingDictation != nil {
-            await endDictations { $0.abandon($1) }
-        }
+        if recordingDictation != nil { await stopDictation() }
+        stopIdleSessionRecovery()
         await audioEngine.stop()
         sessionActive = false
         sessionEndDate = nil
@@ -819,7 +815,7 @@ final class DictationCoordinator {
     }
 
     private func stopDictation() async {
-        guard phase == .recording else {
+        guard let dictation = recordingDictation else {
             CrashReporting.breadcrumb(
                 "Dictation stop ignored",
                 category: "dictation",
@@ -835,7 +831,7 @@ final class DictationCoordinator {
             metadata: diagnosticMetadata(extra: ["recording_duration_ms": String(Int(duration * 1_000))])
         )
         stopPublishingAudioLevel()
-        await stopRealtimeDictation()
+        await stopRealtimeDictation(dictation)
     }
 
     private func cancelDictation() async {
@@ -933,16 +929,12 @@ final class DictationCoordinator {
         )
     }
 
-    private func stopRealtimeDictation() async {
+    private func stopRealtimeDictation(_ dictation: LiveDictation) async {
         let stoppedAt = ContinuousClock.now
         let duration = Duration.seconds(dictationStartedAt.map { Date().timeIntervalSince($0) } ?? 0)
         dictationStartedAt = nil
 
         let attempt = currentAttempt
-        guard let dictation = recordingDictation else {
-            phase = .idle
-            return
-        }
         recordingDictation = nil
         let finalize = unfinished.stop(dictation, duration: duration)
         finishingDictation = dictation
@@ -1499,12 +1491,12 @@ final class DictationCoordinator {
                 metadata: diagnosticMetadata(extra: metadata)
             )
         } catch {
+            await endSession()
             reportError(
                 String(localized: "Built-in microphone is unavailable; Mumla will not use another microphone."),
                 error: error,
                 metadata: metadata
             )
-            await endSession()
         }
     }
 
@@ -1574,12 +1566,12 @@ final class DictationCoordinator {
     }
 
     private func endSessionAfterFailedRestart(_ error: any Error) async {
+        await endSession()
         reportError(
             String(localized: "Microphone session was interrupted and could not be restored."),
             error: error,
             metadata: ["operation": "audio_engine_restart"]
         )
-        await endSession()
     }
 
     // MARK: - Diagnostics
