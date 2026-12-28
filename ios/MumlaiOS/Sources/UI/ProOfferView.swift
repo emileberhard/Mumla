@@ -35,7 +35,7 @@ struct ProOfferView: View {
                 ContentUnavailableView {
                     Label("Mumla Pro Isn't Active Yet", systemImage: "clock.badge.exclamationmark")
                 } description: {
-                    Text("Your purchase went through.")
+                    Text("Your purchase went through. Mumla keeps trying to turn it on.")
                 }
             }
         case (.ownedElsewhere, _):
@@ -115,7 +115,6 @@ private struct ProOfferHeader: View {
             Image(systemName: "waveform")
                 .font(.system(size: 56, weight: .semibold))
                 .foregroundStyle(.tint)
-                .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeat(.continuous))
                 .accessibilityHidden(true)
             Text("Mumla Pro")
                 .font(.largeTitle.bold())

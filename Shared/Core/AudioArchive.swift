@@ -87,11 +87,11 @@ nonisolated enum AudioArchiveError: LocalizedError {
     case invalidRecording, conflictingRecording, corruptAudio, transcriptNotSaved, audioUnavailable, noSpeech
     var errorDescription: String? {
         switch self {
-        case .invalidRecording: String(localized: "The recording metadata or audio is invalid.")
-        case .conflictingRecording: String(localized: "A different recording already has this recording ID.")
-        case .corruptAudio: String(localized: "The saved audio does not match its original checksum.")
-        case .transcriptNotSaved: String(localized: "The transcript could not be saved. Its original audio is retained.")
-        case .audioUnavailable: String(localized: "The recording is stored in iCloud, which is unavailable.")
+        case .invalidRecording: String(localized: "This recording is damaged.")
+        case .conflictingRecording: String(localized: "This recording conflicts with one that is already saved.")
+        case .corruptAudio: String(localized: "The saved audio is damaged.")
+        case .transcriptNotSaved: String(localized: "Couldn't save the transcript. The recording is kept.")
+        case .audioUnavailable: String(localized: "The recording is in iCloud, which isn't available right now.")
         case .noSpeech: String(localized: "No speech was found in this recording.")
         }
     }

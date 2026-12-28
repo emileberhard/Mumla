@@ -88,8 +88,8 @@ struct AccountView: View {
         return names.isEmpty ? String(localized: "Automatic") : names.formatted(.list(type: .and, width: .narrow))
     }
 
-    private var sessionSummary: String {
-        guard coordinator.sessionActive else { return String(localized: "Off") }
+    private var sessionSummary: String? {
+        guard coordinator.sessionActive else { return nil }
         guard let end = coordinator.sessionEndDate else { return String(localized: "On") }
         return String(localized: "Until \(end.formatted(date: .omitted, time: .shortened))")
     }
@@ -120,6 +120,8 @@ private struct KeyboardSessionView: View {
                         Text(duration.displayName).tag(duration)
                     }
                 }
+            } footer: {
+                Text("A session keeps Mumla ready to record when the keyboard can't record by itself.")
             }
             if coordinator.sessionActive {
                 Section {

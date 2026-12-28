@@ -8,7 +8,6 @@ struct HistoryStatisticsSections: View {
             Section("Statistics") {
                 LabeledContent("Transcripts", value: stats.entryCount.formatted())
                 LabeledContent("Words", value: stats.wordCount.formatted())
-                LabeledContent("On Disk", value: stats.storeSizeInBytes.formatted(.byteCount(style: .file)))
                 if let oldest = stats.oldest {
                     LabeledContent("Since", value: oldest.formatted(date: .abbreviated, time: .omitted))
                 }

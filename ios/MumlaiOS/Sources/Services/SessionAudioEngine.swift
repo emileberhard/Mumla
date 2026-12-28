@@ -4,30 +4,13 @@ import Foundation
 import os
 import Synchronization
 
-enum SessionAudioEngineError: LocalizedError {
+enum SessionAudioEngineError: Error {
     case formatUnavailable
     case fakeMicFileUnreadable(String)
     case hapticsDuringRecordingUnavailable
     case backgroundSessionUnavailable
     case builtInMicrophoneUnavailable
     case builtInMicrophoneRouteUnavailable
-
-    var errorDescription: String? {
-        switch self {
-        case .formatUnavailable:
-            String(localized: "Could not configure the microphone audio format.")
-        case .fakeMicFileUnreadable(let path):
-            "Fake mic WAV is not readable: \(path)"
-        case .hapticsDuringRecordingUnavailable:
-            String(localized: "Could not keep system haptics enabled while the microphone is active.")
-        case .backgroundSessionUnavailable:
-            String(localized: "Could not keep the dictation session ready in the background.")
-        case .builtInMicrophoneUnavailable:
-            String(localized: "The built-in microphone is not available for recording.")
-        case .builtInMicrophoneRouteUnavailable:
-            String(localized: "The system did not route recording to the built-in microphone.")
-        }
-    }
 }
 
 /// Keeps a mixable recording session alive for keyboard-triggered dictation.

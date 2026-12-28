@@ -494,16 +494,9 @@ private struct TryItStep: View {
             case (.notice(let message), _):
                 Text(message)
             case (.error(let message), _):
-                Text(message)
-                    .foregroundStyle(.orange)
-            case (.idle, .holdToTalk):
-                Text("Hold")
-                KeyCap(key: "fn")
-                Text("and speak")
-            case (.idle, .toggleOnly):
-                Text("Press")
-                KeyCap(key: "fn")
-                Text("and speak")
+                WarningLabel(text: Text(message))
+            case (.idle, let mode):
+                DictateInstruction(mode: mode)
             }
         }
         .font(.callout)

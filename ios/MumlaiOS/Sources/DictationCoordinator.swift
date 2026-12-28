@@ -494,7 +494,7 @@ final class DictationCoordinator {
             try await audioEngine.start()
         } catch {
             reportError(
-                String(localized: "Could not start the dictation session: \(error.localizedDescription)"),
+                String(localized: "Couldn't start the microphone. Try again."),
                 error: error,
                 metadata: ["operation": "audio_engine_start"]
             )
@@ -821,7 +821,7 @@ final class DictationCoordinator {
                 return
             }
             if outcome.disposition == .incomplete {
-                reportError(AudioArchiveError.invalidRecording.localizedDescription, error: failure, metadata: details)
+                reportError(TranscriptionFailureMessage.incomplete, error: failure, metadata: details)
                 return
             }
             if let refusal = AccessFailure(in: failure), refusal.refusesDictation {
@@ -1330,7 +1330,7 @@ final class DictationCoordinator {
         } catch {
             await endSession()
             reportError(
-                String(localized: "Built-in microphone is unavailable; Mumla will not use another microphone."),
+                String(localized: "Mumla needs the built-in microphone, which isn't available right now."),
                 error: error,
                 metadata: metadata
             )
@@ -1405,7 +1405,7 @@ final class DictationCoordinator {
     private func endSessionAfterFailedRestart(_ error: any Error) async {
         await endSession()
         reportError(
-            String(localized: "Microphone session was interrupted and could not be restored."),
+            String(localized: "The microphone was interrupted. Try again."),
             error: error,
             metadata: ["operation": "audio_engine_restart"]
         )
@@ -1544,6 +1544,10 @@ final class DictationCoordinator {
     }
 
     // MARK: - Errors
+
+    func dismissError() {
+        lastErrorMessage = ""
+    }
 
     private func reportError(_ message: String, error: Error? = nil, metadata: [String: String] = [:]) {
         lastErrorMessage = message

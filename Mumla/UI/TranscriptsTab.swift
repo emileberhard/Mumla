@@ -18,8 +18,7 @@ struct TranscriptsTab: View {
             OfflineDictationsView(unfinished: coordinator.unfinished)
             if let error = coordinator.recoveryError {
                 HStack(alignment: .firstTextBaseline) {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                    WarningLabel(text: Text(error))
                         .textSelection(.enabled)
                     Spacer()
                     Button("Dismiss", systemImage: "xmark") { coordinator.recoveryError = nil }
@@ -113,7 +112,11 @@ private struct TranscriptList: View {
         .overlay {
             if items.isEmpty {
                 if query.isEmpty {
-                    ContentUnavailableView("No Transcripts", systemImage: "waveform")
+                    ContentUnavailableView {
+                        Label("No Transcripts", systemImage: "waveform")
+                    } description: {
+                        DictateInstruction(mode: coordinator.keyboardShortcutMode)
+                    }
                 } else {
                     ContentUnavailableView.search(text: query)
                 }
@@ -127,7 +130,7 @@ private struct TranscriptList: View {
             loadingAudioID = recordingID
             defer { loadingAudioID = nil }
             do { previewURL = try await coordinator.dataStore.audioFile(for: recordingID) }
-            catch { coordinator.recoveryError = error.localizedDescription }
+            catch { coordinator.recoveryError = TranscriptionFailureMessage.listening(for: error) }
         }
     }
 }
@@ -286,9 +289,7 @@ private struct RowDetails: View {
                     .accessibilityLabel("Other voices left out")
             }
             if let syncError {
-                Label(syncError, systemImage: "exclamationmark.icloud")
-                    .foregroundStyle(.red)
-                    .lineLimit(1)
+                WarningLabel(text: Text("Not in iCloud"), systemImage: "exclamationmark.icloud")
                     .help(syncError)
             }
         }

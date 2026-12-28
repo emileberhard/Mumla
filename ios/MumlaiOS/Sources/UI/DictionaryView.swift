@@ -83,13 +83,17 @@ private struct EditVocabularyTermView: View {
 
     var body: some View {
         Form {
-            TextField("Word or phrase", text: $text)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
+            Section {
+                TextField("Word or phrase", text: $text)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+            }
 
-            Button("Delete Word", role: .destructive) {
-                coordinator.dataStore.removeVocabularyTerm(entry)
-                dismiss()
+            Section {
+                Button("Delete Word", role: .destructive) {
+                    coordinator.dataStore.removeVocabularyTerm(entry)
+                    dismiss()
+                }
             }
         }
         .navigationTitle("Edit Word")

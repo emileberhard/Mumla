@@ -106,7 +106,7 @@ struct FloatingIndicatorView: View {
         VStack(spacing: 6) {
             // Tooltip above the pill
             if isIdle && isHovering {
-                Text("Click to record")
+                Text("Click to dictate")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
@@ -147,6 +147,10 @@ struct FloatingIndicatorView: View {
             .onTapGesture {
                 handleTap()
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityAddTraits(isIdle || isRecording ? .isButton : [])
+            .accessibilityAction(.default, handleTap)
         }
         .frame(height: Self.windowSize.height, alignment: .bottom)
         .frame(width: Self.windowSize.width)
@@ -155,6 +159,20 @@ struct FloatingIndicatorView: View {
         .animation(.spring(response: 0.15, dampingFraction: 0.8), value: isLocked)
         .onChange(of: coordinator.state) {
             FloatingWindowController.shared.updateMouseEventHandling()
+            switch coordinator.state {
+            case .notice(let message), .error(let message): AccessibilityNotification.Announcement(message).post()
+            case .idle, .recording, .processing, .success: break
+            }
+        }
+    }
+
+    private var accessibilityLabel: Text {
+        switch coordinator.state {
+        case .idle: Text("Start dictation")
+        case .recording: Text("Finish dictation")
+        case .processing: Text("Transcribing")
+        case .success: Text("Done")
+        case .notice(let message), .error(let message): Text(message)
         }
     }
 
@@ -239,7 +257,7 @@ private struct RecordingTimerView: View {
                     Text("\u{2212}\(formatDuration(max(0, remaining).rounded(.up)))")
                         .foregroundStyle(.orange)
                 } else {
-                    Text("Recording: \(formatDuration(context.date.timeIntervalSince(startTime)))")
+                    Text(verbatim: formatDuration(context.date.timeIntervalSince(startTime)))
                         .foregroundStyle(.secondary)
                 }
             }

@@ -37,7 +37,7 @@ struct SearchView: View {
             .toolbarTitleDisplayMode(.inlineLarge)
             .transcriptDestinations()
         }
-        .searchable(text: $query, prompt: "Search transcripts")
+        .searchable(text: $query, prompt: "Search Transcripts")
         .task(id: query) {
             if !query.isEmpty, !searchedQuery.isEmpty {
                 do { try await Task.sleep(for: .milliseconds(200)) } catch { return }

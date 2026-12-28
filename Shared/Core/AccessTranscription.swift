@@ -14,6 +14,23 @@ enum TranscriptionFailureMessage {
         String(localized: "Recording saved. The text will be in Transcripts when Mumla can be reached.")
     }
 
+    static var incomplete: String {
+        String(localized: "Part of this dictation may be missing. Transcribe it from Transcripts.")
+    }
+
+    static func listening(for error: any Error) -> String {
+        switch error {
+        case let error as AudioArchiveError: error.localizedDescription
+        case let error as URLError where isOffline(error): String(localized: "No internet connection.")
+        case let error as CKError where [.networkUnavailable, .networkFailure].contains(error.code): String(localized: "No internet connection.")
+        default: String(localized: "Couldn't get the recording. Try again later.")
+        }
+    }
+
+    private static func isOffline(_ error: URLError) -> Bool {
+        [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code)
+    }
+
     static func text(for error: any Error, allowance: MumlaAccess.State) -> String {
         switch error {
         case let failure as AccessFailure:
@@ -29,7 +46,7 @@ enum TranscriptionFailureMessage {
             return String(localized: "Recordings longer than \(limit) can't be transcribed.")
         case AccessTranscriptionError.notEnoughAllowance:
             return String(localized: "Not enough minutes left for this recording.")
-        case let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code):
+        case let error as URLError where isOffline(error):
             return String(localized: "No internet connection.")
         default:
             return String(localized: "Couldn't transcribe. The recording is saved; try again later.")

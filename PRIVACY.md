@@ -108,12 +108,12 @@ which cost nothing, are stored the same way.
 ## Delivering text
 
 On Mac, Mumla puts the transcript on the clipboard, replacing what was there,
-and pastes it into the frontmost app by simulating Command-V; with Auto-send
-on, it then presses Return. The transcript stays on the clipboard afterwards,
-where other apps can read it and, with Handoff on, your other Apple devices can
-paste it through Universal Clipboard. Mumla watches modifier keys for the
-dictation key, Escape and Space while recording, and Escape while waiting for
-text. It does not record or send what you type.
+and pastes it into the frontmost app by simulating Command-V; with Press Return
+After Pasting on, it then presses Return. The transcript stays on the clipboard
+afterwards, where other apps can read it and, with Handoff on, your other Apple
+devices can paste it through Universal Clipboard. Mumla watches modifier keys
+for the dictation key, Escape and Space while recording, and Escape while
+waiting for text. It does not record or send what you type.
 
 On iPhone, the app copies each transcript to the clipboard without an
 expiration, where other apps can read it and Universal Clipboard can share it,

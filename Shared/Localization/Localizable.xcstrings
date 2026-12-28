@@ -399,12 +399,72 @@
     "A" : {
       "shouldTranslate" : false
     },
-    "A different recording already has this recording ID." : {
+    "Couldn't add the recording" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En annan inspelning har redan det här inspelnings-ID:t."
+            "value" : "Inspelningen kunde inte läggas till"
+          }
+        }
+      }
+    },
+    "Couldn't get the recording. Try again later." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspelningen kunde inte hämtas. Försök igen senare."
+          }
+        }
+      }
+    },
+    "A session keeps Mumla ready to record when the keyboard can't record by itself." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En session håller Mumla redo att spela in när tangentbordet inte kan göra det själv."
+          }
+        }
+      }
+    },
+    "Not in iCloud" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finns inte i iCloud"
+          }
+        }
+      }
+    },
+    "Part of this dictation may be missing. Transcribe it from Transcripts." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En del av dikteringen kan saknas. Transkribera den från Transkriptioner."
+          }
+        }
+      }
+    },
+    "Replace Dictionary" : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ersätt ordlistan"
+          }
+        }
+      }
+    },
+    "This recording conflicts with one that is already saved." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspelningen krockar med en som redan är sparad."
           }
         }
       }
@@ -553,16 +613,6 @@
         }
       }
     },
-    "Allowed" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tillåtet"
-          }
-        }
-      }
-    },
     "An original recording does not match its saved checksum. The export is incomplete." : {
       "localizations" : {
         "sv" : {
@@ -573,22 +623,22 @@
         }
       }
     },
-    "Another copy of Mumla has the library open" : {
+    "Quit the other copy of Mumla to sync your dictations" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En annan instans av Mumla har biblioteket öppet"
+            "value" : "Avsluta den andra kopian av Mumla för att synka dina dikteringar"
           }
         }
       }
     },
-    "Audio import failed: %@" : {
+    "Couldn't add recordings from an earlier version of Mumla." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ljudimporten misslyckades: %@"
+            "value" : "Inspelningar från en tidigare version av Mumla kunde inte läggas till."
           }
         }
       }
@@ -603,12 +653,12 @@
         }
       }
     },
-    "Auto-send" : {
+    "Press Return After Pasting" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skicka automatiskt"
+            "value" : "Tryck på retur efter inklistring"
           }
         }
       }
@@ -623,12 +673,12 @@
         }
       }
     },
-    "Built-in microphone is unavailable; Mumla will not use another microphone." : {
+    "Mumla needs the built-in microphone, which isn't available right now." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Den inbyggda mikrofonen är inte tillgänglig. Mumla använder ingen annan mikrofon."
+            "value" : "Mumla behöver den inbyggda mikrofonen, som inte är tillgänglig just nu."
           }
         }
       }
@@ -723,7 +773,7 @@
         }
       }
     },
-    "Choose where to save your vocabulary" : {
+    "Choose where to save your dictionary" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
@@ -773,12 +823,12 @@
         }
       }
     },
-    "Click to record" : {
+    "Click to dictate" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Klicka för att spela in"
+            "value" : "Klicka för att diktera"
           }
         }
       }
@@ -843,46 +893,6 @@
         }
       }
     },
-    "Could not configure the microphone audio format." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mikrofonens ljudformat kunde inte ställas in."
-          }
-        }
-      }
-    },
-    "Could not keep system haptics enabled while the microphone is active." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Systemhaptiken kunde inte hållas på medan mikrofonen är aktiv."
-          }
-        }
-      }
-    },
-    "Could not keep the dictation session ready in the background." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dikteringssessionen kunde inte hållas redo i bakgrunden."
-          }
-        }
-      }
-    },
-    "Could not start the dictation session: %@" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dikteringssessionen kunde inte startas: %@"
-          }
-        }
-      }
-    },
     "Couldn't Restore Purchases" : {
       "localizations" : {
         "sv" : {
@@ -933,12 +943,12 @@
         }
       }
     },
-    "Couldn’t open the dictation library" : {
+    "Couldn't open your dictations" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Det gick inte att öppna dikteringsbiblioteket"
+            "value" : "Dina dikteringar kunde inte öppnas"
           }
         }
       }
@@ -1173,16 +1183,6 @@
         }
       }
     },
-    "Full Access" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Full åtkomst"
-          }
-        }
-      }
-    },
     "General" : {
       "localizations" : {
         "sv" : {
@@ -1209,16 +1209,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Skaffa Mumla Pro på iPhone eller iPad"
-          }
-        }
-      }
-    },
-    "Grant Access…" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ge åtkomst…"
           }
         }
       }
@@ -1444,12 +1434,12 @@
         }
       }
     },
-    "Microphone session was interrupted and could not be restored." : {
+    "The microphone was interrupted. Try again." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mikrofonsessionen avbröts och kunde inte återställas."
+            "value" : "Mikrofonen avbröts. Försök igen."
           }
         }
       }
@@ -1744,16 +1734,6 @@
         }
       }
     },
-    "No recent transcriptions" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inga transkriptioner nyligen"
-          }
-        }
-      }
-    },
     "No speech was found in this recording." : {
       "localizations" : {
         "sv" : {
@@ -1794,32 +1774,12 @@
         }
       }
     },
-    "Off" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Av"
-          }
-        }
-      }
-    },
     "On" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "På"
-          }
-        }
-      }
-    },
-    "On Disk" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "På enheten"
           }
         }
       }
@@ -1904,12 +1864,12 @@
         }
       }
     },
-    "Opens history. Touch and hold for recent transcriptions" : {
+    "Opens Mumla. Touch and hold for your latest transcripts" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öppnar historiken. Håll ned för senaste transkriptionerna"
+            "value" : "Öppnar Mumla. Håll ned för att se de senaste transkriptionerna"
           }
         }
       }
@@ -1984,12 +1944,12 @@
         }
       }
     },
-    "Push-to-talk" : {
+    "Hold to Talk" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Håll ned för att tala"
+            "value" : "Håll ned och tala"
           }
         }
       }
@@ -2080,16 +2040,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Inspelningen är sparad. Texten finns i Transkriptioner när Mumla går att nå."
-          }
-        }
-      }
-    },
-    "Recording: %@" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Spelar in: %@"
           }
         }
       }
@@ -2284,12 +2234,12 @@
         }
       }
     },
-    "Restore Library" : {
+    "Put Back" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Återställ biblioteket"
+            "value" : "Lägg tillbaka"
           }
         }
       }
@@ -2304,22 +2254,22 @@
         }
       }
     },
-    "Restore Retained Library" : {
+    "Put Back in iCloud…" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Återställ det sparade biblioteket"
+            "value" : "Lägg tillbaka i iCloud…"
           }
         }
       }
     },
-    "Restore this account's retained library to iCloud?" : {
+    "Put this device's dictations back in iCloud?" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Återställa kontots sparade bibliotek till iCloud?"
+            "value" : "Vill du lägga tillbaka enhetens dikteringar i iCloud?"
           }
         }
       }
@@ -2414,22 +2364,12 @@
         }
       }
     },
-    "Search transcripts" : {
+    "The words in the file replace your whole dictionary." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sök i transkriptioner"
-          }
-        }
-      }
-    },
-    "Select a vocabulary JSON file to import" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Välj en JSON-fil med ordlista att importera"
+            "value" : "Orden i filen ersätter hela din ordlista."
           }
         }
       }
@@ -2814,16 +2754,6 @@
         }
       }
     },
-    "The built-in microphone is not available for recording." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Den inbyggda mikrofonen är inte tillgänglig för inspelning."
-          }
-        }
-      }
-    },
     "The bundled third-party notices could not be loaded. Please reinstall Mumla." : {
       "localizations" : {
         "sv" : {
@@ -2864,42 +2794,32 @@
         }
       }
     },
-    "The recording is stored in iCloud, which is unavailable." : {
+    "The recording is in iCloud, which isn't available right now." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inspelningen ligger i iCloud, som inte är tillgängligt."
+            "value" : "Inspelningen finns i iCloud, som inte är tillgängligt just nu."
           }
         }
       }
     },
-    "The recording metadata or audio is invalid." : {
+    "This recording is damaged." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inspelningens metadata eller ljud är ogiltigt."
+            "value" : "Inspelningen är skadad."
           }
         }
       }
     },
-    "The saved audio does not match its original checksum." : {
+    "The saved audio is damaged." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Det sparade ljudet matchar inte originalets kontrollsumma."
-          }
-        }
-      }
-    },
-    "The system did not route recording to the built-in microphone." : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Systemet skickade inte inspelningen till den inbyggda mikrofonen."
+            "value" : "Det sparade ljudet är skadat."
           }
         }
       }
@@ -2914,12 +2834,12 @@
         }
       }
     },
-    "The transcript could not be saved. Its original audio is retained." : {
+    "Couldn't save the transcript. The recording is kept." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Transkriptionen kunde inte sparas. Originalljudet finns kvar."
+            "value" : "Transkriptionen kunde inte sparas. Inspelningen finns kvar."
           }
         }
       }
@@ -2954,12 +2874,12 @@
         }
       }
     },
-    "Toggle only" : {
+    "Press to Talk" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Endast start och stopp"
+            "value" : "Tryck och tala"
           }
         }
       }
@@ -3030,16 +2950,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Transkriptionen har raderats"
-          }
-        }
-      }
-    },
-    "Transcription history" : {
-      "localizations" : {
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Transkriptionshistorik"
           }
         }
       }
@@ -3234,22 +3144,22 @@
         }
       }
     },
-    "Your local copy is retained. Restoring uploads the retained library to iCloud again." : {
+    "They're still on this device. Sync is paused until you put them back." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Din lokala kopia finns kvar. Återställningen laddar upp det sparade biblioteket till iCloud igen."
+            "value" : "De finns kvar på den här enheten. Synkningen är pausad tills du lägger tillbaka dem."
           }
         }
       }
     },
-    "Your purchase went through." : {
+    "Your purchase went through. Mumla keeps trying to turn it on." : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ditt köp har genomförts."
+            "value" : "Ditt köp har genomförts. Mumla fortsätter försöka aktivera det."
           }
         }
       }
@@ -3364,12 +3274,12 @@
         }
       }
     },
-    "iCloud library deleted — sync paused" : {
+    "Your dictations were deleted from iCloud" : {
       "localizations" : {
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iCloud-biblioteket har raderats – synkningen är pausad"
+            "value" : "Dina dikteringar har raderats från iCloud"
           }
         }
       }

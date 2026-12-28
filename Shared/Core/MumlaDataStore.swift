@@ -1199,25 +1199,12 @@ final class MumlaDataStore {
     #endif
 
     func historyStats() async -> HistoryStats? {
-#if MUMLA_SCREENSHOTS
-        let storeSize: Int64 = 1_048_576
-#else
-        let storeSize = storeSizeInBytes
-#endif
         do {
-            return try await HistoryStats.load(from: container, storeSizeInBytes: storeSize)
+            return try await HistoryStats.load(from: container)
         } catch {
             onPersistenceError?(error)
             return nil
         }
-    }
-
-    /// Size of the SQLite store on disk, including the WAL/SHM sidecars.
-    var storeSizeInBytes: Int64 {
-        guard let storeURL = container.configurations.first?.url else { return 0 }
-        return [storeURL.path, storeURL.path + "-wal", storeURL.path + "-shm"]
-            .compactMap { try? FileManager.default.attributesOfItem(atPath: $0)[.size] as? Int64 }
-            .reduce(0, +)
     }
 
     private func enqueueSyncChange(for entryID: UUID, kind: HistorySyncChangeKind) throws {

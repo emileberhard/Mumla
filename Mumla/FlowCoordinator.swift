@@ -265,7 +265,7 @@ final class FlowCoordinator {
     func importLegacyAudio() async {
         do { try await LegacyRecordingImport(dataStore: dataStore).run() }
         catch {
-            recoveryError = String(localized: "Audio import failed: \(error.localizedDescription)")
+            recoveryError = String(localized: "Couldn't add recordings from an earlier version of Mumla.")
             AppDiagnostics.error("Legacy audio import failed", category: "recovery", error: error)
         }
     }
@@ -490,7 +490,7 @@ final class FlowCoordinator {
             AppDiagnostics.error("Dictation has no text yet", category: "realtime", metadata: metadata, error: failure)
             guard isAwaited else { return }
             if outcome.disposition == .incomplete {
-                showError(AudioArchiveError.invalidRecording.localizedDescription)
+                showError(TranscriptionFailureMessage.incomplete)
             } else if let refusal = AccessFailure(in: failure), refusal.refusesDictation {
                 showError(TranscriptionFailureMessage.text(for: refusal, allowance: access.state))
             } else {

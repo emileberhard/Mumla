@@ -9,16 +9,16 @@ struct CloudLibraryRestorationView: View {
     var body: some View {
         if dataStore.cloudDeletionNeedsDecision {
             VStack(alignment: .leading, spacing: 8) {
-                Label("iCloud library deleted — sync paused", systemImage: "icloud.slash")
-                Text("Your local copy is retained. Restoring uploads the retained library to iCloud again.").font(.caption)
-                Button("Restore Retained Library") {
+                Label("Your dictations were deleted from iCloud", systemImage: "icloud.slash")
+                Text("They're still on this device. Sync is paused until you put them back.").font(.caption)
+                Button("Put Back in iCloud…") {
                     expectedOwnerID = dataStore.confirmedAccountID
                     showsCloudRestoreConfirmation = true
                 }
-                if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
+                if let errorMessage { WarningLabel(text: Text(errorMessage)) }
             }
-            .confirmationDialog("Restore this account's retained library to iCloud?", isPresented: $showsCloudRestoreConfirmation, titleVisibility: .visible) {
-                Button("Restore Library") {
+            .confirmationDialog("Put this device's dictations back in iCloud?", isPresented: $showsCloudRestoreConfirmation, titleVisibility: .visible) {
+                Button("Put Back") {
                     Task {
                         do {
                             guard let expectedOwnerID else { throw CancellationError() }

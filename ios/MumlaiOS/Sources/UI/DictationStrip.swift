@@ -93,9 +93,9 @@ struct DictationStrip: View {
                         .font(.headline)
                     if placement != .inline, !dynamicTypeSize.isAccessibilitySize, let lowMinutes {
                         Spacer(minLength: 8)
-                        Text("\(lowMinutes) min left")
+                        WarningLabel(text: Text("\(lowMinutes) min left"), systemImage: "hourglass")
+                            .labelStyle(.titleAndIcon)
                             .font(.subheadline)
-                            .foregroundStyle(.orange)
                             .contentTransition(.numericText(countsDown: true))
                     }
                 }

@@ -24,6 +24,12 @@ extension MumlaAccess.Allowance {
         remaining <= .seconds(600)
     }
 
+    var fractionLeft: Double {
+        guard !showsProBadge else { return 1 }
+        guard limit > .zero else { return 0 }
+        return remaining / limit
+    }
+
     static let placeholder = MumlaAccess.Allowance(limit: .seconds(3600), used: .zero, resetsAt: .now, plan: .notOffered)
 }
 
@@ -53,7 +59,7 @@ private struct AllowanceMeter: View {
 
     var body: some View {
         dynamicTypeSize.allowanceRowLayout {
-            Gauge(value: fractionLeft) {
+            Gauge(value: allowance.fractionLeft) {
                 Text("Minutes left")
             } currentValueLabel: {
                 if !allowance.showsProBadge {
@@ -76,12 +82,6 @@ private struct AllowanceMeter: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(headline)
         .accessibilityValue(resets)
-    }
-
-    private var fractionLeft: Double {
-        guard !allowance.showsProBadge else { return 1 }
-        guard allowance.limit > .zero else { return 0 }
-        return allowance.remaining / allowance.limit
     }
 
     private var headline: LocalizedStringKey {

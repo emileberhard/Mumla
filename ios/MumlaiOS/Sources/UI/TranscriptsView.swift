@@ -53,8 +53,18 @@ private struct TranscriptList: View {
         List {
             if !coordinator.lastErrorMessage.isEmpty {
                 Section {
-                    Label(coordinator.lastErrorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                    HStack(spacing: 4) {
+                        WarningLabel(text: Text(coordinator.lastErrorMessage))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(action: coordinator.dismissError) {
+                            Label("Dismiss", systemImage: "xmark")
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                    }
                 }
             }
             if let notice = coordinator.savedNotice {
@@ -106,7 +116,7 @@ private struct TranscriptList: View {
             loadingAudioID = recordingID
             defer { loadingAudioID = nil }
             do { previewURL = try await coordinator.dataStore.audioFile(for: recordingID) }
-            catch { failure = TranscriptionFailureMessage.text(for: error, allowance: coordinator.access.state) }
+            catch { failure = TranscriptionFailureMessage.listening(for: error) }
         }
     }
 }
@@ -433,7 +443,7 @@ private struct ListenButton: View {
                 if isDownloading { ProgressView().controlSize(.small) }
             }
             if let downloadError {
-                Text(downloadError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                WarningLabel(text: Text(downloadError)).font(.subheadline)
             }
         }
         .quickLookPreview($previewURL)
@@ -446,7 +456,7 @@ private struct ListenButton: View {
             previewURL = try await dataStore.audioFile(for: recordingID)
             downloadError = nil
         } catch {
-            downloadError = error.localizedDescription
+            downloadError = TranscriptionFailureMessage.listening(for: error)
         }
     }
 }

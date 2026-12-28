@@ -14,8 +14,7 @@ struct SpokenLanguagesStatus: View {
         case .unavailable(.signedOut):
             Label("Sign in to iCloud to change your languages.", systemImage: "icloud.slash")
         case .unavailable(.unreachable):
-            Label("Can't reach iCloud to load your languages.", systemImage: "exclamationmark.icloud")
-                .foregroundStyle(.orange)
+            WarningLabel(text: Text("Can't reach iCloud to load your languages."), systemImage: "exclamationmark.icloud")
         case .local, .profile:
             switch library.languagesSave {
             case .saving:
@@ -24,8 +23,7 @@ struct SpokenLanguagesStatus: View {
                         .controlSize(.small)
                 }
             case .failed:
-                Label("Couldn't save your languages.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+                WarningLabel(text: Text("Couldn't save your languages."))
             case nil:
                 EmptyView()
             }
