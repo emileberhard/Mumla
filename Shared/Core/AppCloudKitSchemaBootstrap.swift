@@ -2,6 +2,7 @@
 import CloudKit
 import DictationLibrary
 import Foundation
+import Security
 
 /// Creates the custom zone, record type, and encrypted fields in CloudKit's
 /// Development environment so they can be promoted in CloudKit Console.
@@ -11,6 +12,18 @@ nonisolated enum AppCloudKitSchemaBootstrap {
             await run()
         }
         dispatchMain()
+    }
+
+    static func requireDevelopmentSignature() throws {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &code) == errSecSuccess,
+              let code, SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess else { throw AudioArchiveError.invalidRecording }
+        var information: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
+              let value = information as? [String: Any],
+              let entitlements = value[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
+              entitlements["com.apple.developer.icloud-container-environment"] as? String == "Development"
+        else { throw AudioArchiveError.invalidRecording }
     }
 
     private static func run() async {
@@ -42,7 +55,7 @@ nonisolated enum AppCloudKitSchemaBootstrap {
         let audioURL = assetDirectory.appendingPathComponent("\(bootstrapID).wav")
         defer { try? FileManager.default.removeItem(at: assetDirectory) }
         do {
-            try ProjectedCloudTransportProbe.requireDevelopmentSignature()
+            try requireDevelopmentSignature()
             try FileManager.default.createDirectory(at: assetDirectory, withIntermediateDirectories: true)
             let audio = try RealtimePCM16WAVFile.data(pcmData: Data(repeating: 0, count: 320), sampleRate: 16_000)
             try audio.write(to: audioURL, options: .atomic)

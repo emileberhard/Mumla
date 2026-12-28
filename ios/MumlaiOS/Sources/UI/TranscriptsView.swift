@@ -76,9 +76,6 @@ private struct TranscriptList: View {
                             }
                         }
                         .onAppear {
-#if DEBUG
-                            RecentHandoffProbe.presented(item.id)
-#endif
                             if prefetch.contains(item.id) { loadMore?() }
                         }
                     }

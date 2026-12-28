@@ -84,8 +84,6 @@ struct MumlaiOSApp: App {
                 KeyboardVisualTestView(scenario: scenario)
             case .host:
                 KeyboardExtensionHostTestView()
-            case .hostProbe:
-                KeyboardHostProbeView()
             }
         }
 #else
@@ -134,17 +132,11 @@ struct MumlaiOSApp: App {
             applyDebugKeyboardState(KeyboardPreviewScenario(url: url))
             keyboardDebugSheet = .host
             return true
-        case "/host-probe":
-            keyboardDebugSheet = .hostProbe
-            return true
         case "/onboarding":
             // Walk the whole wizard on an already-configured install: the
             // keyboard stamps the App Group again on its next appearance.
             coordinator.resetKeyboardAccessForOnboarding()
             isOnboarding = true
-            return true
-        case "/recent-handoff":
-            RecentHandoffProbe.run(url: url, coordinator: coordinator)
             return true
         case "/access":
             let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?

@@ -227,22 +227,6 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     private var shouldFetchAgain = false
     private var pollingChangeToken: CKServerChangeToken?
     private var archiveFetchWaiters: [CheckedContinuation<Void, any Error>] = []
-    #if DEBUG
-    nonisolated struct TransportProbeSnapshot: Codable, Sendable {
-        var scheduledFetchCompletions = 0
-        var projectedPages = 0
-        var projectedRecords = 0
-        var engineFetchedRecords = 0
-        var deliveredAssetBytes: Int64 = 0
-    }
-    private var probeSnapshot = TransportProbeSnapshot()
-    func transportProbeSnapshot() -> TransportProbeSnapshot { probeSnapshot }
-    func stopTransportProbe() async {
-        accountLease.invalidate()
-        stopped = true
-        await syncEngine?.cancelOperations()
-    }
-    #endif
 
     private lazy var context: ModelContext = {
         let context = ModelContext(container)
@@ -475,10 +459,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
                 if let error = event.error {
                     await reportIfActionable(error)
                 }
-            case .didFetchChanges(let event):
-                #if DEBUG
-                if event.context.reason == .scheduled { probeSnapshot.scheduledFetchCompletions += 1 }
-                #endif
+            case .didFetchChanges:
                 Task { await self.fetchRemoteChanges() }
                 onRemoteChanges()
             case .fetchedDatabaseChanges,
@@ -519,18 +500,6 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         _ event: CKSyncEngine.Event.FetchedRecordZoneChanges,
         syncEngine: CKSyncEngine
     ) async throws {
-        #if DEBUG
-        probeSnapshot.engineFetchedRecords += event.modifications.count
-        for modification in event.modifications {
-            let record = modification.record
-            for key in record.allKeys() {
-                if let url = (record[key] as? CKAsset)?.fileURL,
-                   let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                    probeSnapshot.deliveredAssetBytes += Int64(bytes)
-                }
-            }
-        }
-        #endif
         try await applyFetchedChanges(
             modifications: event.modifications.map(\.record),
             deletions: event.deletions.map(\.recordID),
@@ -776,18 +745,6 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
                 let page = try await ProjectedZoneReceiver.fetch(database: database, token: pollingChangeToken)
                 guard accountLease.isActive, !stopped else { throw CancellationError() }
                 let records = page.records
-                #if DEBUG
-                probeSnapshot.projectedPages += 1
-                probeSnapshot.projectedRecords += records.count
-                for record in records {
-                    for key in record.allKeys() {
-                        if let url = (record[key] as? CKAsset)?.fileURL,
-                           let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                            probeSnapshot.deliveredAssetBytes += Int64(bytes)
-                        }
-                    }
-                }
-                #endif
                 let deletedRecordIDs = page.deletions
 
                 if !records.isEmpty || !deletedRecordIDs.isEmpty {

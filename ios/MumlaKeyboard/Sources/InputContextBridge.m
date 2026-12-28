@@ -46,7 +46,7 @@ static BOOL WCIsUsableBundleIdentifier(NSString *value) {
 // The view-service parent carries the host process ID. It updates as soon as
 // the keyboard is rehosted, which makes it the freshest signal available and
 // therefore the reference the arbiter state is validated against.
-static int WCHostProcessIdentifier(UIInputViewController *controller) {
+int WCHostProcessIdentifier(UIInputViewController *controller) {
     id hostController = controller.parentViewController;
     if (!hostController
         || !class_getInstanceVariable(object_getClass(hostController), "_hostPID")) {
@@ -77,6 +77,10 @@ static void WCForceArbiterEnabled(void) {
     });
 }
 
+// Keyboard extensions have no public host-identity API. This returns nil on any
+// unsupported runtime state, so the manual return flow stays intact whenever
+// the host cannot be identified.
+//
 // Pulls current arbiter state rather than caching a swizzled callback, so there
 // is nothing to go stale between reads. Verified on iOS 27.0 against
 // third-party and Apple hosts alike; Apple bundle IDs are deliberately not
@@ -84,7 +88,7 @@ static void WCForceArbiterEnabled(void) {
 // after an app switch, which is why callers resolve at the moment they need
 // the value rather than reusing an appearance-time reading. Its
 // hostProcessIdentifier is always 0 on iOS 27 and so cannot cross-check it.
-static NSString *WCArbiterHostBundleIdentifier(void) {
+NSString *WCHostBundleIdentifier(void) {
     Class arbiterClass = NSClassFromString(@"_UIKeyboardArbiterClient");
     if (!arbiterClass) return nil;
 
@@ -110,65 +114,3 @@ static NSString *WCArbiterHostBundleIdentifier(void) {
         return nil;
     }
 }
-
-// Keyboard extensions have no public host-identity API. The arbiter lookup
-// returns nil on any unsupported runtime state, so the manual return flow stays
-// intact whenever the host cannot be identified.
-NSString *WCResolveHostBundleIdentifier(UIInputViewController *controller) {
-    return WCArbiterHostBundleIdentifier();
-}
-
-int WCResolveHostProcessIdentifier(UIInputViewController *controller) {
-    return WCHostProcessIdentifier(controller);
-}
-
-
-#if DEBUG
-
-// Diagnostics for the host-identity mechanism, which depends on undocumented
-// runtime state and therefore needs re-verification on every new OS. Reports
-// the resolver's answer next to the raw arbiter reading it came from.
-NSDictionary<NSString *, NSString *> *WCProbeHostBundleIdentifiers(
-    UIInputViewController *controller,
-    NSString *resolvedBundleIdentifier
-) {
-    int hostProcessIdentifier = WCHostProcessIdentifier(controller);
-
-    NSString *arbiterState = @"- unavailable";
-    NSString *arbiterProcessIdentifier = @"- unavailable";
-    Class arbiterClass = NSClassFromString(@"_UIKeyboardArbiterClient");
-    if (arbiterClass) {
-        WCForceArbiterEnabled();
-        @try {
-            id client = WCObjectResult(arbiterClass, @"automaticSharedArbiterClient");
-            WCObjectResult(client, @"checkConnection");
-            id state = WCObjectResult(client, @"currentClientState");
-            if (state) {
-                NSString *source = WCObjectResult(state, @"sourceBundleIdentifier");
-                arbiterState = source.length > 0 ? source : @"- no sourceBundleIdentifier";
-                id statePID = WCValue(state, @"hostProcessIdentifier");
-                if ([statePID respondsToSelector:@selector(intValue)]) {
-                    arbiterProcessIdentifier = @([statePID intValue]).stringValue;
-                }
-            } else {
-                arbiterState = @"- no currentClientState";
-            }
-        } @catch (NSException *exception) {
-            arbiterState = [@"- exception: " stringByAppendingString:exception.name];
-        }
-    }
-
-    return @{
-        @"resolved": resolvedBundleIdentifier.length > 0
-            ? resolvedBundleIdentifier
-            : @"- nil",
-        @"arbiter_raw": arbiterState,
-        @"arbiter_hostPID": arbiterProcessIdentifier,
-        @"viewService_hostPID": hostProcessIdentifier > 0
-            ? @(hostProcessIdentifier).stringValue
-            : @"- unavailable",
-        @"os": UIDevice.currentDevice.systemVersion,
-    };
-}
-
-#endif

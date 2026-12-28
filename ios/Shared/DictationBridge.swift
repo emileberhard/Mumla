@@ -72,7 +72,6 @@ nonisolated enum DictationBridge {
         static let keyboardHostProcessIdentifier = "keyboard.host.processIdentifier"
         #if DEBUG
         /// Debug-only host-detection probe records, newest first.
-        static let hostProbeLog = "keyboard.hostProbe.log"
         #endif
     }
 

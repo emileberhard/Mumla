@@ -5,7 +5,6 @@ import UIKit
 enum KeyboardDebugSheet: Identifiable {
     case visual(KeyboardPreviewScenario)
     case host
-    case hostProbe
 
     var id: String {
         switch self {
@@ -13,57 +12,7 @@ enum KeyboardDebugSheet: Identifiable {
             "visual-\(scenario.rawValue)"
         case .host:
             "host"
-        case .hostProbe:
-            "hostProbe"
         }
-    }
-}
-
-/// Reads the host-detection probe records the keyboard writes on every
-/// appearance, so a device run can rank the strategies on the current OS.
-struct KeyboardHostProbeView: View {
-    @State private var entries: [String] = []
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if entries.isEmpty {
-                    ContentUnavailableView(
-                        "No probe records",
-                        systemImage: "magnifyingglass",
-                        description: Text(
-                            "Open the Mumla keyboard in another app, then come back."
-                        )
-                    )
-                } else {
-                    List(Array(entries.enumerated()), id: \.offset) { _, entry in
-                        Text(entry)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-            .navigationTitle("Host probe")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Clear") {
-                        DictationBridge.sharedDefaults?.removeObject(
-                            forKey: DictationBridge.DefaultsKey.hostProbeLog
-                        )
-                        entries = []
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Reload", action: reload)
-                }
-            }
-        }
-        .onAppear(perform: reload)
-    }
-
-    private func reload() {
-        entries = DictationBridge.sharedDefaults?
-            .stringArray(forKey: DictationBridge.DefaultsKey.hostProbeLog) ?? []
     }
 }
 

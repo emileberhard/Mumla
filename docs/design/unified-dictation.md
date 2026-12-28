@@ -245,12 +245,8 @@ come from the Info.plist (`DictationRecentAppGroup`, `MumlaCloudKitEnvironment`)
 Debug app pinned to Development CloudKit. That build keeps its data in
 `WisprClone-IsolatedDevelopment` folders and a separate defaults suite, uses no
 iCloud key-value store or access service, skips onboarding and ignores keyboard
-IPC, so it never reads, migrates or uploads the installed app's data. Its
-`mumla://debug/recent-handoff?capture=<id>` hook waits for that capture's row,
-records when it was projected and shown (from the hook and from process
-launch), copies it, saves a screenshot, verifies the audio's digest and writes
-a receipt under `Documents/RecentHandoff`. Replace the build with an ordinary
-one afterwards.
+IPC, so it never reads, migrates or uploads the installed app's data. Replace
+the build with an ordinary one afterwards.
 
 ## Publication lifetime and diagnostics
 

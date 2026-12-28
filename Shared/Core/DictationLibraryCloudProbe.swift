@@ -44,7 +44,7 @@ nonisolated enum DictationLibraryCloudProbe {
     }
 
     static func run() async throws {
-        try ProjectedCloudTransportProbe.requireDevelopmentSignature()
+        try AppCloudKitSchemaBootstrap.requireDevelopmentSignature()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("DictationLibraryProbe-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -329,7 +329,6 @@ nonisolated enum DictationLibraryCloudProbe {
         process.executableURL = executable
         process.arguments = arguments
         var environment = ProcessInfo.processInfo.environment
-        environment["MUMLA_TRANSPORT_PROBE"] = nil
         environment["MUMLA_LIBRARY_PROBE"] = nil
         environment["MUMLA_INIT_CLOUDKIT_SCHEMA"] = nil
         process.environment = environment
