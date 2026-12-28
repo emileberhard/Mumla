@@ -6,8 +6,7 @@ nonisolated struct AccessConfiguration: Sendable {
     let cloudKitAPIToken: String
 
     static func main(bundle: Bundle = .main) -> AccessConfiguration? {
-        guard let originValue = bundle.object(forInfoDictionaryKey: "MumlaAccessOrigin") as? String,
-              let origin = URL(string: originValue), origin.scheme == "https",
+        guard let origin = AccessWire.origin(in: bundle),
               let token = bundle.object(forInfoDictionaryKey: "MumlaCloudKitAPIToken") as? String,
               !token.isEmpty else { return nil }
         return AccessConfiguration(origin: origin, cloudKitAPIToken: token)

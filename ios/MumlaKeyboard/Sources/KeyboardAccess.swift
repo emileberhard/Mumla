@@ -10,8 +10,7 @@ nonisolated struct KeyboardGrants: DictationGrants {
     let session: StoredAccessSession
 
     static func current() -> KeyboardGrants? {
-        guard let value = Bundle.main.object(forInfoDictionaryKey: "MumlaAccessOrigin") as? String,
-              let origin = URL(string: value), origin.scheme == "https",
+        guard let origin = AccessWire.origin(in: .main),
               let session = try? KeychainAccessSessionStore().load(), session.expiresAt > .now else { return nil }
         return KeyboardGrants(origin: origin, session: session)
     }
