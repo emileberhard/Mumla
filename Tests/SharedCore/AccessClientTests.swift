@@ -5,6 +5,19 @@ import Testing
 
 @Suite("Access client")
 struct AccessClientTests {
+    @Test func sessionReadFailuresLeaveTheStoredSessionAlone() async {
+        struct LockedStore: AccessSessionStore {
+            func load() throws -> StoredAccessSession? { throw CocoaError(.fileReadNoPermission) }
+            func save(_ session: StoredAccessSession) throws { Issue.record("Replaced an unreadable session") }
+            func delete() throws { Issue.record("Deleted an unreadable session") }
+        }
+        let service = StubAccessService()
+        await #expect(throws: CocoaError.self) {
+            try await service.client(store: LockedStore()).allowance()
+        }
+        #expect(service.requests.isEmpty)
+    }
+
     @Test func enrollsWithAProofThenReservesWithTheNewSession() async throws {
         let service = StubAccessService()
         service.reply("POST /v1/sessions", 201, StubAccessService.session("s1", days: 30))
@@ -301,7 +314,7 @@ nonisolated final class StubAccessService: Sendable {
 
     func client(
         identity: FakeAccessIdentity = FakeAccessIdentity(),
-        store: MemoryAccessSessionStore = MemoryAccessSessionStore(),
+        store: any AccessSessionStore = MemoryAccessSessionStore(),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in }
     ) -> AccessClient {
         let configuration = URLSessionConfiguration.ephemeral

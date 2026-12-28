@@ -152,7 +152,7 @@ actor AccessClient {
     private func currentSession(verifyingAccount: Bool) async throws -> StoredAccessSession {
         let generation = generation
         let stored: StoredAccessSession?
-        do { stored = try loadedSession() } catch { stored = nil; try? store.delete() }
+        do { stored = try loadedSession() } catch is DecodingError { stored = nil }
         if !refresh.isRunning, let stored, !verifyingAccount, verification != .invalidated, stored.expiresAt > .now { return stored }
         let session = try await refresh.value {
             Task { try await self.refreshedSession(stored, generation: generation, renewing: verifyingAccount) }

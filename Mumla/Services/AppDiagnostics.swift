@@ -52,7 +52,7 @@ enum AppDiagnostics {
             ]
         )
         networkMonitor.pathUpdateHandler = { @Sendable path in
-            let description = path.debugDescription
+            let description = String(describing: path.status)
             Task { @MainActor in networkPathChanged(to: description) }
         }
         networkMonitor.start(queue: DispatchQueue(label: "emileberhard.WisprClone.network-path-monitor"))
@@ -60,7 +60,7 @@ enum AppDiagnostics {
         Task {
             while true {
                 await logStore.enforceRetention()
-                try await Task.sleep(for: .seconds(60 * 60))
+                do { try await Task.sleep(for: .seconds(60 * 60)) } catch { return }
             }
         }
     }

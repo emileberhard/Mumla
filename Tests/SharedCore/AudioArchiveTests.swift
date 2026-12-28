@@ -88,6 +88,19 @@ struct AudioArchiveTests {
         #expect(try Data(contentsOf: #require(archive.localAudioURL(info))) == data)
     }
 
+    @Test func aDamagedCacheCopyCannotDisplaceTheOriginal() throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = archive(root)
+        let data = Data([1, 2, 3])
+        let info = info(for: data)
+        try archive.save(data, info: info)
+        try FileManager.default.createDirectory(at: archive.offloadDirectory, withIntermediateDirectories: true)
+        try Data([1, 2, 4]).write(to: archive.offloadDirectory.appendingPathComponent(info.fileName))
+        #expect(throws: AudioArchiveError.corruptAudio) { try archive.offload(info) }
+        #expect(try Data(contentsOf: #require(archive.localAudioURL(info))) == data)
+    }
+
     @Test func refusesToReplaceAnOriginalRecordingWithDifferentAudio() throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }

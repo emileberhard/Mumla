@@ -37,7 +37,8 @@ nonisolated enum OriginalAudio {
 
     #if DEBUG
     static func writeWAV(pcm16: Data, to url: URL) throws {
-        guard let format = pcm16Format(sampleRate: batchProviderSampleRate),
+        guard !pcm16.isEmpty, pcm16.count.isMultiple(of: MemoryLayout<Int16>.size),
+              let format = pcm16Format(sampleRate: batchProviderSampleRate),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(pcm16.count / MemoryLayout<Int16>.size)),
               let channel = buffer.int16ChannelData
         else { throw OriginalAudioError.conversionFailed }

@@ -243,7 +243,8 @@ final class DictationCoordinator {
 
     func forgetMyVoice() async {
         do { try await settings.forgetMyVoice() } catch {
-            reportError(String(localized: "Couldn't forget your voice. Try again."), error: error)
+            lastErrorMessage = String(localized: "Couldn't forget your voice. Try again.")
+            CrashReporting.capture(message: "Voice profile could not be deleted", context: "voice_filter", error: error)
         }
     }
 

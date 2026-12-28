@@ -192,6 +192,7 @@ nonisolated struct AudioArchive: Sendable {
         try FileManager.default.createDirectory(at: offloadDirectory, withIntermediateDirectories: true)
         let destination = offloadedAudioURL(info)
         if FileManager.default.fileExists(atPath: destination.path) {
+            guard try Self.digest(file: destination).sha256 == info.sha256 else { throw AudioArchiveError.corruptAudio }
             try FileManager.default.removeItem(at: source)
         } else {
             try FileManager.default.moveItem(at: source, to: destination)

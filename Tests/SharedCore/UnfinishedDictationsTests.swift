@@ -302,6 +302,20 @@ struct UnfinishedDictationsTests {
         #expect(bench.history == ["Synthetic text. "])
     }
 
+    @Test func transcribeAgainSendsAnExplicitlySelectedCanceledRecording() async throws {
+        let bench = try await RecoveryBench(answers: [.text])
+        let id = try await bench.leave(.neverSent, in: bench.keyboard)
+        var entry = try #require(bench.keyboard.entry(id))
+        entry.disposition = .canceled
+        try bench.keyboard.save(entry)
+
+        try await bench.unfinished.transcribeAgain(id)
+
+        #expect(bench.keyboard.entry(id) == nil)
+        #expect(bench.history == ["Synthetic text. "])
+        #expect(bench.finishes == 1)
+    }
+
     @Test func transcribeAgainSendsAWaitingDictationAtOnce() async throws {
         let bench = try await RecoveryBench(answers: [.text])
         let id = try await bench.leave(.sentWithoutAnswer, in: bench.inbox)

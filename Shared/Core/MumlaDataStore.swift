@@ -1308,7 +1308,7 @@ final class MumlaDataStore {
 
     // MARK: - Container
 
-    private static let schema = Schema([
+    nonisolated private static let schema = Schema([
         HistoryEntry.self, HistorySyncChange.self, VocabularyEntry.self, VocabularySyncChange.self,
         AudioRecording.self, AudioSyncChange.self, LibraryProjectionCursor.self,
     ])

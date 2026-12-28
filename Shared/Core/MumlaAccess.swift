@@ -93,13 +93,15 @@ final class MumlaAccess {
     func refresh() async {
         guard let client else { return }
         if case .available = state {} else { state = .checking }
+        let generation = accountGeneration
         do {
-            state = .available(try await client.allowance())
+            let allowance = try await client.allowance()
+            if generation == accountGeneration { state = .available(allowance) }
         } catch let failure as AccessFailure {
-            apply(failure)
+            if generation == accountGeneration { apply(failure) }
         } catch is CancellationError {
         } catch {
-            state = .serviceUnavailable
+            if generation == accountGeneration { state = .serviceUnavailable }
         }
     }
 
@@ -120,11 +122,14 @@ final class MumlaAccess {
 
     func grant(maximumAudioSeconds: Int) async throws -> AccessGrant {
         guard let client else { throw AccessFailure.serviceUnavailable }
+        let generation = accountGeneration
         do {
             let (grant, allowance) = try await client.reserve(maximumAudioSeconds: maximumAudioSeconds)
+            guard generation == accountGeneration else { throw CancellationError() }
             state = .available(allowance)
             return grant
         } catch let failure as AccessFailure {
+            guard generation == accountGeneration else { throw CancellationError() }
             apply(failure)
             throw failure
         }

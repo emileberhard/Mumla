@@ -11,7 +11,8 @@ devices through your private iCloud database.
 ## Get it
 
 The Mac app is a notarized download at <https://mumla.esmadil.se/>, which also
-links to the iPhone and iPad beta. There is no Mac App Store version: its
+links to [Mumla for iPhone and iPad](https://apps.apple.com/app/id6779234657)
+and the TestFlight beta. There is no Mac App Store version because its
 sandbox rules out the global key and automatic paste that Mumla relies on.
 
 Every iCloud account gets 60 free minutes of transcription a month, shared by

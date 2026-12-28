@@ -264,7 +264,8 @@ final class UnfinishedDictations {
             defer { busy.remove(id) }
             guard var entry = source.inbox.entry(id) else { return }
             switch await settle(entry, in: source) {
-            case .done: return
+            case .done:
+                if entry.result != nil { return }
             case .later: throw DictationLibraryError.accountUnavailable
             case .needsText:
                 if let failure = await send(&entry, in: source) { throw failure }

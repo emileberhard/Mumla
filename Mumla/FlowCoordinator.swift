@@ -190,7 +190,9 @@ final class FlowCoordinator {
     func forgetMyVoice() async {
         do { try await settings.forgetMyVoice() } catch {
             AppDiagnostics.error("Voice profile could not be deleted", category: "voice_filter", error: error)
-            showError(String(localized: "Couldn't forget your voice. Try again."))
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Couldn't forget your voice. Try again.")
+            alert.runModal()
         }
     }
 
