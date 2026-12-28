@@ -25,6 +25,7 @@ nonisolated struct AudioRecordingInfo: Codable, Sendable, Equatable {
     static let chunkBytes = 8 * 1_024 * 1_024
     var chunkCount: Int { (byteCount - 1) / Self.chunkBytes + 1 }
     var fileName: String { "\(id.uuidString).\(fileType.rawValue)" }
+    var isUnified: Bool { source.hasPrefix("unified/") }
 }
 
 nonisolated extension AudioRecordingInfo {
@@ -61,7 +62,7 @@ nonisolated final class AudioRecording {
     }
 
     var info: AudioRecordingInfo? { try? JSONDecoder().decode(AudioRecordingInfo.self, from: metadata) }
-    var isUnified: Bool { info?.source.hasPrefix("unified/") == true }
+    var isUnified: Bool { info?.isUnified == true }
 }
 
 @Model
@@ -410,7 +411,7 @@ actor AudioRecordingPersistence {
             TranscriptSoundEvents.containsSpeech(entry.text) ? entry.audioRecordingID : nil
         })
         return try context.fetch(FetchDescriptor<AudioRecording>()).compactMap { recording in
-            guard spoken.contains(recording.id), let info = recording.info, !info.source.hasPrefix("unified/"), let milliseconds = info.durationMilliseconds,
+            guard spoken.contains(recording.id), let info = recording.info, !info.isUnified, let milliseconds = info.durationMilliseconds,
                   let url = archive.localAudioURL(info) else { return nil }
             return VoiceHistoryRecording(url: url, startedAt: info.createdAt.addingTimeInterval(-Double(milliseconds) / 1_000),
                                          finishedAt: info.createdAt)
@@ -422,7 +423,7 @@ actor AudioRecordingPersistence {
         do {
             for recording in try context.fetch(FetchDescriptor<AudioRecording>()) {
                 guard let info = recording.info else { throw AudioArchiveError.invalidRecording }
-                guard !info.source.hasPrefix("unified/") else { continue }
+                guard !info.isUnified else { continue }
                 guard let url = archive.localAudioURL(info) else {
                     recording.uploaded = false
                     recording.syncError = String(localized: "iCloud was reset; this original is not retained on this device. Restore it from an archival copy.")

@@ -2,7 +2,6 @@ import SpeakerRecognition
 import CloudKit
 import DictationLibrary
 import Observation
-import CryptoKit
 import Foundation
 import OSLog
 import SwiftData
@@ -85,8 +84,7 @@ nonisolated enum VocabularyTerm {
     }
 
     static func identifier(forNormalizedText normalizedText: String) -> String {
-        let digest = SHA256.hash(data: Data(normalizedText.utf8))
-        return "vocabulary-" + digest.map { String(format: "%02x", $0) }.joined()
+        "vocabulary-" + AudioArchive.digest(Data(normalizedText.utf8))
     }
 
     static func identifier(for text: String) -> String? {
@@ -714,7 +712,7 @@ final class MumlaDataStore {
     func retranscribe(_ id: UUID, request: DictationRequest, transcribe: @MainActor (URL, DictationRequest) async throws -> DictationEntry.Result) async throws {
         let partition = partitionID
         do {
-            guard try recordingInfo(for: id).source.hasPrefix("unified/") else {
+            guard try recordingInfo(for: id).isUnified else {
                 let transcript = try await transcribe(audioFile(for: id), request)
                 guard partitionID == partition else { throw DictationLibraryError.accountChanged }
                 record(text: transcript.text, audioRecordingID: id, unfilteredText: transcript.unfilteredText)
@@ -798,7 +796,7 @@ final class MumlaDataStore {
 
     func audioFile(for id: UUID) async throws -> URL {
         let info = try recordingInfo(for: id)
-        if info.source.hasPrefix("unified/"), let library { return try await library.original(for: id) }
+        if info.isUnified, let library { return try await library.original(for: id) }
         if let url = audioArchive.localAudioURL(info) { return url }
         guard let cloudSync else { throw AudioArchiveError.audioUnavailable }
         try await cloudSync.downloadAudio(info)
@@ -813,9 +811,7 @@ final class MumlaDataStore {
     }
 
     func recordingInfo(for id: UUID) throws -> AudioRecordingInfo {
-        var query = FetchDescriptor<AudioRecording>(predicate: #Predicate { $0.id == id })
-        query.fetchLimit = 1
-        guard let info = try context.fetch(query).first?.info else { throw AudioArchiveError.invalidRecording }
+        guard let info = try Self.recording(id, in: context)?.info else { throw AudioArchiveError.invalidRecording }
         return info
     }
 
@@ -880,13 +876,17 @@ final class MumlaDataStore {
     }
 
     private func hideShared(captureIDs: Set<UUID>, entryIDs: Set<UUID>) {
+        changeSharedHistory { try await $0.hide(captureIDs: captureIDs, entryIDs: entryIDs, lease: $1) }
+    }
+
+    private func changeSharedHistory(_ change: @escaping @MainActor (SharedHistoryProjection, AccountPartitionLease) async throws -> Void) {
         guard let lease = accountLease, lease.isActive else {
             onPersistenceError?(LibraryAgentError.accountChanged)
             return
         }
         let projection = sharedHistoryProjection
         Task {
-            do { try await projection.hide(captureIDs: captureIDs, entryIDs: entryIDs, lease: lease) }
+            do { try await change(projection, lease) }
             catch { onPersistenceError?(error) }
         }
     }
@@ -991,16 +991,7 @@ final class MumlaDataStore {
             onPersistenceError?(error)
             return
         }
-        guard hasShared else { return }
-        guard let lease = accountLease, lease.isActive else {
-            onPersistenceError?(LibraryAgentError.accountChanged)
-            return
-        }
-        let projection = sharedHistoryProjection
-        Task {
-            do { try await projection.hideAll(lease: lease) }
-            catch { onPersistenceError?(error) }
-        }
+        if hasShared { changeSharedHistory { try await $0.hideAll(lease: $1) } }
     }
 
     // MARK: - Vocabulary
@@ -1011,34 +1002,13 @@ final class MumlaDataStore {
 
     @discardableResult
     func addVocabularyTerm(_ rawText: String, now: Date = .now) -> VocabularyEntry? {
-        guard let text = VocabularyTerm.displayText(from: rawText),
-              let normalizedText = VocabularyTerm.normalizedText(from: text)
-        else { return nil }
-
-        let id = VocabularyTerm.identifier(forNormalizedText: normalizedText)
+        guard let term = canonicalVocabularyTerms([rawText]).first else { return nil }
         do {
-            if let existing = try vocabularyEntry(with: id) {
-                guard existing.isTombstone else { return existing }
-                existing.text = text
-                existing.normalizedText = normalizedText
-                existing.modifiedAt = now
-                existing.isTombstone = false
-                try enqueueVocabularySyncChange(for: id)
-                try saveAndSync()
-                return existing
-            }
-
-            let entry = VocabularyEntry(
-                id: id,
-                text: text,
-                normalizedText: normalizedText,
-                createdAt: now,
-                modifiedAt: now
-            )
-            context.insert(entry)
-            try enqueueVocabularySyncChange(for: id)
+            let existing = try vocabularyEntry(with: term.id)
+            if let existing, !existing.isTombstone { return existing }
+            try activate(term, existing: existing, createdAt: now, now: now)
             try saveAndSync()
-            return entry
+            return try vocabularyEntry(with: term.id)
         } catch {
             onPersistenceError?(error)
             return nil
@@ -1046,154 +1016,49 @@ final class MumlaDataStore {
     }
 
     func addVocabularyTerms(_ rawTerms: [String], now: Date = .now) throws -> [String] {
-        try changeVocabulary(rawTerms) { term, entry in
-            if let entry {
-                guard entry.isTombstone || entry.text != term.text else { return false }
-                entry.text = term.text
-                entry.normalizedText = term.normalizedText
-                entry.modifiedAt = now
-                entry.isTombstone = false
-            } else {
-                context.insert(VocabularyEntry(id: term.id, text: term.text, normalizedText: term.normalizedText, createdAt: now, modifiedAt: now))
-            }
-            return true
-        }
+        try changeVocabulary(rawTerms) { try activate($0, existing: $1, createdAt: now, now: now) }
     }
 
     func removeVocabularyTerms(_ rawTerms: [String], now: Date = .now) throws -> [String] {
-        try changeVocabulary(rawTerms) { _, entry in
-            guard let entry, !entry.isTombstone else { return false }
-            entry.isTombstone = true
-            entry.modifiedAt = now
-            return true
-        }
+        try changeVocabulary(rawTerms) { try $1.map { try tombstone($0, now: now) } ?? false }
     }
 
     func refuseVocabularyTerm(_ rawText: String, now: Date = .now) {
-        do {
-            let refused = try changeVocabulary([rawText]) { term, entry in
-                guard entry == nil else { return false }
-                context.insert(VocabularyEntry(id: term.id, text: term.text, normalizedText: term.normalizedText, createdAt: now, modifiedAt: now, isTombstone: true))
-                return true
-            }
-            if !refused.isEmpty { try saveAndSync() }
-        } catch {
-            onPersistenceError?(error)
-        }
-    }
-
-    private func changeVocabulary(
-        _ rawTerms: [String], change: (CanonicalVocabularyTerm, VocabularyEntry?) throws -> Bool
-    ) throws -> [String] {
-        do {
-            let changed = try canonicalVocabularyTerms(rawTerms).filter { term in
-                guard try change(term, vocabularyEntry(with: term.id)) else { return false }
-                try enqueueVocabularySyncChange(for: term.id)
-                return true
-            }
-            if !changed.isEmpty { try context.save() }
-            return changed.map(\.text)
-        } catch {
-            context.rollback()
-            throw error
+        saveVocabulary {
+            guard let term = canonicalVocabularyTerms([rawText]).first, try vocabularyEntry(with: term.id) == nil else { return }
+            try insert(term, createdAt: now, now: now, isTombstone: true)
         }
     }
 
     func updateVocabularyTerm(_ entry: VocabularyEntry, to rawText: String, now: Date = .now) {
         guard entry.modelContext === context else { return }
-        guard let text = VocabularyTerm.displayText(from: rawText),
-              let normalizedText = VocabularyTerm.normalizedText(from: text)
-        else {
+        guard let term = canonicalVocabularyTerms([rawText]).first else {
             removeVocabularyTerm(entry, now: now)
             return
         }
-
-        let newID = VocabularyTerm.identifier(forNormalizedText: normalizedText)
-        do {
-            if newID == entry.id {
-                guard entry.text != text || entry.isTombstone else { return }
-                entry.text = text
-                entry.normalizedText = normalizedText
-                entry.modifiedAt = now
-                entry.isTombstone = false
-                try enqueueVocabularySyncChange(for: entry.id)
-            } else {
-                entry.modifiedAt = now
-                entry.isTombstone = true
-                try enqueueVocabularySyncChange(for: entry.id)
-
-                if let target = try vocabularyEntry(with: newID) {
-                    target.text = text
-                    target.normalizedText = normalizedText
-                    target.modifiedAt = now
-                    target.isTombstone = false
-                } else {
-                    context.insert(VocabularyEntry(
-                        id: newID,
-                        text: text,
-                        normalizedText: normalizedText,
-                        createdAt: entry.createdAt,
-                        modifiedAt: now
-                    ))
-                }
-                try enqueueVocabularySyncChange(for: newID)
-            }
-            try saveAndSync()
-        } catch {
-            onPersistenceError?(error)
+        saveVocabulary {
+            if term.id != entry.id { try tombstone(entry, now: now) }
+            try activate(term, existing: vocabularyEntry(with: term.id), createdAt: entry.createdAt, now: now)
         }
     }
 
     func removeVocabularyTerm(_ entry: VocabularyEntry, now: Date = .now) {
         guard entry.modelContext === context else { return }
-        guard !entry.isTombstone else { return }
-        do {
-            entry.isTombstone = true
-            entry.modifiedAt = now
-            try enqueueVocabularySyncChange(for: entry.id)
-            try saveAndSync()
-        } catch {
-            onPersistenceError?(error)
-        }
+        saveVocabulary { try tombstone(entry, now: now) }
     }
 
     /// Replaces the active dictionary while retaining tombstones and creation
     /// order for unchanged terms. Used by the macOS JSON import.
     func replaceVocabulary(with rawTerms: [String], now: Date = .now) {
         let terms = canonicalVocabularyTerms(rawTerms)
-        do {
-            let entries = try context.fetch(FetchDescriptor<VocabularyEntry>())
+        saveVocabulary {
             let desiredIDs = Set(terms.map(\.id))
-
-            for entry in entries where !entry.isTombstone && !desiredIDs.contains(entry.id) {
-                entry.isTombstone = true
-                entry.modifiedAt = now
-                try enqueueVocabularySyncChange(for: entry.id)
+            for entry in try activeVocabularyEntries() where !desiredIDs.contains(entry.id) {
+                try tombstone(entry, now: now)
             }
-
             for (index, term) in terms.enumerated() {
-                if let entry = entries.first(where: { $0.id == term.id }) {
-                    guard entry.isTombstone || entry.text != term.text else { continue }
-                    entry.text = term.text
-                    entry.normalizedText = term.normalizedText
-                    entry.modifiedAt = now
-                    entry.isTombstone = false
-                } else {
-                    context.insert(VocabularyEntry(
-                        id: term.id,
-                        text: term.text,
-                        normalizedText: term.normalizedText,
-                        createdAt: now.addingTimeInterval(Double(index) * 0.000_001),
-                        modifiedAt: now
-                    ))
-                }
-                try enqueueVocabularySyncChange(for: term.id)
+                try activate(term, existing: vocabularyEntry(with: term.id), createdAt: now.addingTimeInterval(Double(index) * 0.000_001), now: now)
             }
-
-            guard context.hasChanges else { return }
-            try saveAndSync()
-        } catch {
-            onPersistenceError?(error)
         }
     }
 
@@ -1203,29 +1068,70 @@ final class MumlaDataStore {
     func importLegacyVocabulary(_ values: [String]) {
         if accountPartitioningEnabled {
             legacyDataStore.importLegacyVocabulary(values)
-                return
+            return
         }
-        let terms = values.flatMap { $0.components(separatedBy: .newlines) }
-        do {
+        let terms = canonicalVocabularyTerms(values.flatMap { $0.components(separatedBy: .newlines) })
+        saveVocabulary {
             let existingIDs = Set(try context.fetch(FetchDescriptor<VocabularyEntry>()).map(\.id))
-            var importedIDs = existingIDs
             let now = Date()
-            for (index, term) in canonicalVocabularyTerms(terms).enumerated()
-                where importedIDs.insert(term.id).inserted {
-                context.insert(VocabularyEntry(
-                    id: term.id,
-                    text: term.text,
-                    normalizedText: term.normalizedText,
-                    createdAt: now.addingTimeInterval(Double(index) * 0.000_001),
-                    modifiedAt: now
-                ))
-                try enqueueVocabularySyncChange(for: term.id)
+            for (index, term) in terms.enumerated() where !existingIDs.contains(term.id) {
+                try insert(term, createdAt: now.addingTimeInterval(Double(index) * 0.000_001), now: now)
             }
-            guard context.hasChanges else { return }
-            try saveAndSync()
+        }
+    }
+
+    private func changeVocabulary(
+        _ rawTerms: [String], change: (CanonicalVocabularyTerm, VocabularyEntry?) throws -> Bool
+    ) throws -> [String] {
+        do {
+            let changed = try canonicalVocabularyTerms(rawTerms).filter { try change($0, vocabularyEntry(with: $0.id)) }
+            if !changed.isEmpty { try context.save() }
+            return changed.map(\.text)
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private func saveVocabulary(_ change: () throws -> Void) {
+        do {
+            try change()
+            if context.hasChanges { try saveAndSync() }
         } catch {
             onPersistenceError?(error)
         }
+    }
+
+    @discardableResult
+    private func activate(_ term: CanonicalVocabularyTerm, existing: VocabularyEntry?, createdAt: Date, now: Date) throws -> Bool {
+        guard let existing else {
+            try insert(term, createdAt: createdAt, now: now)
+            return true
+        }
+        guard existing.isTombstone || existing.text != term.text else { return false }
+        existing.text = term.text
+        existing.normalizedText = term.normalizedText
+        existing.modifiedAt = now
+        existing.isTombstone = false
+        try enqueueVocabularySyncChange(for: term.id)
+        return true
+    }
+
+    private func insert(_ term: CanonicalVocabularyTerm, createdAt: Date, now: Date, isTombstone: Bool = false) throws {
+        context.insert(VocabularyEntry(
+            id: term.id, text: term.text, normalizedText: term.normalizedText,
+            createdAt: createdAt, modifiedAt: now, isTombstone: isTombstone
+        ))
+        try enqueueVocabularySyncChange(for: term.id)
+    }
+
+    @discardableResult
+    private func tombstone(_ entry: VocabularyEntry, now: Date) throws -> Bool {
+        guard !entry.isTombstone else { return false }
+        entry.isTombstone = true
+        entry.modifiedAt = now
+        try enqueueVocabularySyncChange(for: entry.id)
+        return true
     }
 
     /// Checks the custom zone directly instead of waiting for CKSyncEngine's
@@ -1353,7 +1259,7 @@ final class MumlaDataStore {
     @concurrent
     private static func legacyRecordingInfos(in container: ModelContainer) async throws -> [AudioRecordingInfo] {
         try ModelContext(container).fetch(FetchDescriptor<AudioRecording>()).compactMap(\.info)
-            .filter { !$0.source.hasPrefix("unified/") }
+            .filter { !$0.isUnified }
     }
 
     private static func recording(_ id: UUID?, in context: ModelContext) throws -> AudioRecording? {
@@ -1405,20 +1311,20 @@ final class MumlaDataStore {
             onPersistenceError?(error)
             // Last resort so history failures never take down dictation;
             // creating an in-memory container for a valid schema cannot fail.
-            return try! ModelContainer(
-                for: HistoryEntry.self, HistorySyncChange.self, VocabularyEntry.self, VocabularySyncChange.self,
-                    AudioRecording.self, AudioSyncChange.self, LibraryProjectionCursor.self,
-                configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-            )
+            return try! modelContainer(ModelConfiguration(isStoredInMemoryOnly: true))
         }
     }
 
     private static func persistentContainer(directory: URL) throws -> ModelContainer {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return try ModelContainer(
+        return try modelContainer(ModelConfiguration(url: directory.appendingPathComponent("TranscriptionHistory.store"), cloudKitDatabase: .none))
+    }
+
+    private static func modelContainer(_ configuration: ModelConfiguration) throws -> ModelContainer {
+        try ModelContainer(
             for: HistoryEntry.self, HistorySyncChange.self, VocabularyEntry.self, VocabularySyncChange.self,
                 AudioRecording.self, AudioSyncChange.self, LibraryProjectionCursor.self,
-            configurations: ModelConfiguration(url: directory.appendingPathComponent("TranscriptionHistory.store"), cloudKitDatabase: .none)
+            configurations: configuration
         )
     }
 

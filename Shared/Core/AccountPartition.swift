@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Synchronization
 
@@ -13,7 +12,7 @@ nonisolated final class AccountPartitionLease: Sendable {
 
 nonisolated enum AccountPartition {
     static func name(ownerID: String) -> String {
-        SHA256.hash(data: Data(ownerID.utf8)).map { String(format: "%02x", $0) }.joined()
+        AudioArchive.digest(Data(ownerID.utf8))
     }
 
     static func directory(root: URL, ownerID: String?) -> URL {

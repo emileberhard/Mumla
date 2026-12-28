@@ -123,7 +123,7 @@ enum LegacyArchiveExporter {
         defer { withExtendedLifetime(transaction) {} }
         let staging = transaction.directory
         do {
-            let excluded = Set(snapshot.recordings.filter { $0.source.hasPrefix("unified/") }.map(\.id))
+            let excluded = Set(snapshot.recordings.filter { $0.isUnified }.map(\.id))
             let history = snapshot.history.filter { $0.audioRecordingID.map { !excluded.contains($0) } ?? true }.sorted {
                 $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt < $1.createdAt
             }

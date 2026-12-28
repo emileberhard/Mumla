@@ -204,6 +204,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     )
     private let accountLease: AccountPartitionLease
     private var stopped = false
+    private var isCurrent: Bool { accountLease.isActive && !stopped }
     private let container: ModelContainer
     private let audioPersistence: AudioRecordingPersistence
     private let database: CKDatabase
@@ -268,7 +269,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     func start() async {
-        guard syncEngine == nil, accountLease.isActive, !stopped else { return }
+        guard syncEngine == nil, isCurrent else { return }
         if FileManager.default.fileExists(atPath: deletionMarkerURL.path) {
             stopped = true
             await onCloudDeletion()
@@ -277,7 +278,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         do {
             let cloud = CKContainer(identifier: MumlaDataStore.cloudContainerIdentifier)
             guard try await cloud.userRecordID().recordName == accountLease.ownerID,
-                  accountLease.isActive, !stopped else { return }
+                  isCurrent else { return }
         } catch { await reportIfActionable(error); return }
 
         do {
@@ -339,7 +340,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     func uploadPendingChanges() async {
-        guard accountLease.isActive, !stopped else { return }
+        guard isCurrent else { return }
         guard let syncEngine else {
             await start()
             return
@@ -354,7 +355,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
             shouldSendAgain = false
             do {
                 try await addOutboxChanges(to: syncEngine)
-                guard accountLease.isActive, !stopped else { break }
+                guard isCurrent else { break }
                 guard hasPendingChanges(in: syncEngine) else { break }
                 let pendingCount = syncEngine.state.pendingRecordZoneChanges.count {
                     $0.recordID?.zoneID == HistoryCloudSchema.zoneID
@@ -371,7 +372,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     func fetchRemoteChanges() async {
-        guard accountLease.isActive, !stopped else { return }
+        guard isCurrent else { return }
         guard let syncEngine else {
             await start()
             return
@@ -405,13 +406,13 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         archiveFetchWaiters = []
         for waiter in waiters {
             if let finalError { waiter.resume(throwing: finalError) }
-            else if !accountLease.isActive || stopped { waiter.resume(throwing: CancellationError()) }
+            else if !isCurrent { waiter.resume(throwing: CancellationError()) }
             else { waiter.resume() }
         }
     }
 
     func catchUpForArchive() async throws {
-        guard syncEngine != nil, accountLease.isActive, !stopped else { throw AudioArchiveError.audioUnavailable }
+        guard syncEngine != nil, isCurrent else { throw AudioArchiveError.audioUnavailable }
         try await withCheckedThrowingContinuation { continuation in
             archiveFetchWaiters.append(continuation)
             Task { await self.fetchRemoteChanges() }
@@ -430,7 +431,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
-        guard accountLease.isActive, !stopped else { return }
+        guard isCurrent else { return }
         do {
             switch event {
             case .stateUpdate(let event):
@@ -480,7 +481,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         _ context: CKSyncEngine.SendChangesContext,
         syncEngine: CKSyncEngine
     ) async -> CKSyncEngine.RecordZoneChangeBatch? {
-        guard accountLease.isActive, !stopped else { return nil }
+        guard isCurrent else { return nil }
         let scoped = syncEngine.state.pendingRecordZoneChanges.filter {
             context.options.scope.contains($0) && $0.recordID?.zoneID == HistoryCloudSchema.zoneID
         }
@@ -518,7 +519,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         deletions: [CKRecord.ID],
         syncEngine: CKSyncEngine
     ) async throws {
-        guard accountLease.isActive, !stopped else { throw CancellationError() }
+        guard isCurrent else { throw CancellationError() }
         // Persist disposable asset URLs before processing text transactions or
         // advancing the polling token. One actor owns every audio mutation.
         for record in modifications where record.recordType == AudioCloudSchema.recordType {
@@ -719,14 +720,14 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     func downloadAudio(_ info: AudioRecordingInfo) async throws {
-        guard accountLease.isActive, !stopped else { throw CancellationError() }
+        guard isCurrent else { throw CancellationError() }
         let recordIDs = (0..<info.chunkCount).map {
             AudioCloudSchema.recordID(AudioCloudSchema.recordName(id: info.id, index: $0))
         }
         let configuration = CKOperation.Configuration()
         configuration.qualityOfService = .userInitiated
         let results = try await database.configuredWith(configuration: configuration) { try await $0.records(for: recordIDs) }
-        guard accountLease.isActive, !stopped else { throw CancellationError() }
+        guard isCurrent else { throw CancellationError() }
         for recordID in recordIDs {
             guard let result = results[recordID] else { throw AudioArchiveError.audioUnavailable }
             try await audioPersistence.receive(try result.get())
@@ -743,7 +744,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
         while true {
             do {
                 let page = try await ProjectedZoneReceiver.fetch(database: database, token: pollingChangeToken)
-                guard accountLease.isActive, !stopped else { throw CancellationError() }
+                guard isCurrent else { throw CancellationError() }
                 let records = page.records
                 let deletedRecordIDs = page.deletions
 
@@ -839,7 +840,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
 
     private func recordToSave(with recordID: CKRecord.ID, syncEngine: CKSyncEngine) async -> CKRecord? {
         do {
-            guard accountLease.isActive, !stopped else { return nil }
+            guard isCurrent else { return nil }
             if recordID.recordName.hasPrefix("audio-") {
                 let record = try await audioPersistence.recordToUpload(named: recordID.recordName)
                 if record == nil { syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(recordID)]) }
@@ -956,7 +957,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     // MARK: - Engine state
 
     private func ensureZoneIsPending(in syncEngine: CKSyncEngine) {
-        guard accountLease.isActive, !stopped else { return }
+        guard isCurrent else { return }
         let alreadyPending = syncEngine.state.pendingDatabaseChanges.contains { change in
             if case .saveZone(let zone) = change {
                 return zone.zoneID == HistoryCloudSchema.zoneID
@@ -994,7 +995,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     func resumeRetainedLibraryRestoration() async throws {
-        guard accountLease.isActive, !stopped else { throw CancellationError() }
+        guard isCurrent else { throw CancellationError() }
         guard FileManager.default.fileExists(atPath: restorationMarkerURL.path) else { return }
         try reseedTextAndVocabulary()
         let missing = try await audioPersistence.reseedRetainedOriginals()
@@ -1011,7 +1012,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     private func sharedCaptureIDs() throws -> Set<UUID> {
-        Set(try context.fetch(FetchDescriptor<AudioRecording>()).filter { $0.info?.source.hasPrefix("unified/") == true }.map(\.id))
+        Set(try context.fetch(FetchDescriptor<AudioRecording>()).filter { $0.isUnified }.map(\.id))
     }
 
     private func reseedTextAndVocabulary() throws {
@@ -1030,7 +1031,7 @@ actor AppCloudSyncCoordinator: CKSyncEngineDelegate {
     }
 
     private func recoverEncryptionReset(syncEngine: CKSyncEngine) async throws {
-        guard !recoveringReset, accountLease.isActive, !stopped else { return }
+        guard !recoveringReset, isCurrent else { return }
         recoveringReset = true
         defer { recoveringReset = false }
         let cloud = CKContainer(identifier: MumlaDataStore.cloudContainerIdentifier)

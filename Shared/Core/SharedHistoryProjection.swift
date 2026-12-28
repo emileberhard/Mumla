@@ -51,7 +51,7 @@ actor SharedHistoryProjection {
     private static func merge(_ row: AudioRecording, into original: AudioRecording) -> Bool {
         guard let stored = original.info, let incoming = row.info,
               stored.id == original.id, incoming.id == row.id, incoming.id == stored.id,
-              stored.source.hasPrefix("unified/"), incoming.source.hasPrefix("unified/"),
+              stored.isUnified, incoming.isUnified,
               stored.sha256.count == 64, incoming.sha256 == stored.sha256,
               stored.byteCount > 0, incoming.byteCount == stored.byteCount else { return false }
         if stored.durationMilliseconds == nil, incoming.durationMilliseconds != nil {
@@ -154,7 +154,7 @@ actor SharedHistoryProjection {
                          recordings: inout [UUID: AudioRecording], report: inout SharedProjectionReport) throws {
         let captureID = update.captureID
         let recording = recordings[captureID]
-        let recordedSource = recording?.info.map { $0.source.hasPrefix("unified/") ? String($0.source.dropFirst(8)) : $0.source }
+        let recordedSource = recording?.info.map { $0.isUnified ? String($0.source.dropFirst(8)) : $0.source }
         let source = update.capture?.source ?? recordedSource
         let selection = SharedDictation.select(update.results, source: source)
         let audio = update.capture?.audio
@@ -231,7 +231,7 @@ actor SharedHistoryProjection {
         guard let audio = update.capture?.audio else { return }
         guard audio.byteCount > 0, audio.byteCount <= Int64(Int.max), audio.sha256.count == 64 else { throw AudioArchiveError.conflictingRecording }
         if let recording {
-            guard let info = recording.info, info.source.hasPrefix("unified/"),
+            guard let info = recording.info, info.isUnified,
                   info.sha256 == audio.sha256, Int64(info.byteCount) == audio.byteCount else { throw AudioArchiveError.conflictingRecording }
         }
     }
