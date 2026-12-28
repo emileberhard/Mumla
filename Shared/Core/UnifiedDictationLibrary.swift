@@ -483,11 +483,7 @@ final class UnifiedDictationLibrary {
     }
 
     private func notice(_ message: StaticString, metadata: [String: String]) {
-        #if os(iOS)
-        CrashReporting.breadcrumb(message, category: "dictation_library", metadata: metadata)
-        #else
-        AppDiagnostics.info(message, category: "dictation_library", metadata: metadata)
-        #endif
+        SharedDiagnostics.info(message, category: "dictation_library", metadata: metadata)
     }
 
     private enum ResultDestination {

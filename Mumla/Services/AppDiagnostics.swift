@@ -12,7 +12,6 @@ private enum AppDiagnosticsLevel: String {
 enum AppDiagnostics {
     private static let subsystem = Bundle.main.bundleIdentifier ?? "emileberhard.WisprClone"
 
-    private static let publicDSN = "https://792ca3680d241b3eb52958d0dc0fffca@o4507843025305601.ingest.de.sentry.io/4511274815914064"
     private static var didBootstrap = false
     private static let osLogger = Logger(subsystem: subsystem, category: "Diagnostics")
     private static let logStore = AppDiagnosticsLogStore()
@@ -24,7 +23,7 @@ enum AppDiagnostics {
         let tags = defaultTags
 
         SentrySDK.start { options in
-            options.dsn = publicDSN
+            options.dsn = SentryProject.dsn
             options.debug = false
             options.environment = isDebugBuild ? "debug" : "release"
             options.releaseName = releaseName
