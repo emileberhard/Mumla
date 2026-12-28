@@ -109,7 +109,7 @@ private struct TranscriptList: View {
             loadingAudioID = recordingID
             defer { loadingAudioID = nil }
             do { previewURL = try await coordinator.dataStore.audioFile(for: recordingID) }
-            catch { failure = TranscriptionFailureMessage.text(for: error, allowance: coordinator.access.state) }
+            catch { failure = TranscriptionFailureMessage.listening(for: error) }
         }
     }
 }
@@ -449,7 +449,7 @@ private struct ListenButton: View {
             previewURL = try await dataStore.audioFile(for: recordingID)
             downloadError = nil
         } catch {
-            downloadError = error.localizedDescription
+            downloadError = TranscriptionFailureMessage.listening(for: error)
         }
     }
 }

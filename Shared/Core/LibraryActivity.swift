@@ -13,8 +13,8 @@ nonisolated enum LibraryStatus: Equatable, Sendable {
 
     var text: Text {
         switch self {
-        case .libraryInUse: Text("Another copy of Mumla has the library open")
-        case .openFailed: Text("Couldn’t open the dictation library")
+        case .libraryInUse: Text("Quit the other copy of Mumla to sync your dictations")
+        case .openFailed: Text("Couldn't open your dictations")
         case .checkingAccount: Text("Checking account")
         case .checkingCloud: Text("Checking iCloud")
         case .receiving(let captures): Text("Receiving from iCloud · \(captures) so far")

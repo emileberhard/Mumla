@@ -127,7 +127,7 @@ private struct TranscriptList: View {
             loadingAudioID = recordingID
             defer { loadingAudioID = nil }
             do { previewURL = try await coordinator.dataStore.audioFile(for: recordingID) }
-            catch { coordinator.recoveryError = error.localizedDescription }
+            catch { coordinator.recoveryError = TranscriptionFailureMessage.listening(for: error) }
         }
     }
 }
@@ -286,9 +286,8 @@ private struct RowDetails: View {
                     .accessibilityLabel("Other voices left out")
             }
             if let syncError {
-                Label(syncError, systemImage: "exclamationmark.icloud")
+                Label("Not in iCloud", systemImage: "exclamationmark.icloud")
                     .foregroundStyle(.red)
-                    .lineLimit(1)
                     .help(syncError)
             }
         }

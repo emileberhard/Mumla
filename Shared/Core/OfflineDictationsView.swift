@@ -18,7 +18,7 @@ struct OfflineDictationsView: View {
                         }
                     }
                 }
-                .alert("Something went wrong", isPresented: $failed) {}
+                .alert("Couldn't add the recording", isPresented: $failed) {}
                 .padding(.bottom, 8)
         }
     }
