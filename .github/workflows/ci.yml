@@ -29,13 +29,13 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [[ $GITHUB_EVENT_NAME == push ]] || git diff --name-only "$BASE" "$GITHUB_SHA" | grep -Eq '^(Mumla/|Shared/|Tests/|ios/|Apple/|Evaluations/|Packages/|Mumla\.xcodeproj/|justfile$|scripts/(GrantKit\.revision|prepare-packages|select-xcode|sign-bundles|build-developer-id-dmg\.sh|check-build-configurations)$|\.xcode-version$|\.github/)'; then
+          if [[ $GITHUB_EVENT_NAME == push ]] || git diff --name-only "$BASE" "$GITHUB_SHA" | grep -E '^(Mumla/|Shared/|Tests/|ios/|Apple/|Evaluations/|Packages/|Mumla\.xcodeproj/|justfile$|scripts/(GrantKit\.revision|prepare-packages|select-xcode|sign-bundles|build-developer-id-dmg\.sh|check-build-configurations)$|\.xcode-version$|\.github/)' >/dev/null; then
             echo 'app=true' >> "$GITHUB_OUTPUT"
           fi
-          if [[ $GITHUB_EVENT_NAME == push ]] || git diff --name-only "$BASE" "$GITHUB_SHA" | grep -Eq '^(services/access/|\.github/workflows/ci\.yml$)'; then
+          if [[ $GITHUB_EVENT_NAME == push ]] || git diff --name-only "$BASE" "$GITHUB_SHA" | grep -E '^(services/access/|\.github/workflows/ci\.yml$)' >/dev/null; then
             echo 'access=true' >> "$GITHUB_OUTPUT"
           fi
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]] || git diff --name-only "$BASE" "$GITHUB_SHA" | grep -Eq '^(Apple/AppStore/|ios/MumlaiOS/Sources/Capture\.swift$|\.github/workflows/ci\.yml$)'; then
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]] || git diff --name-only "$BASE" "$GITHUB_SHA" | grep -E '^(Apple/AppStore/|ios/MumlaiOS/Sources/Capture\.swift$|\.github/workflows/ci\.yml$)' >/dev/null; then
             echo 'capture=true' >> "$GITHUB_OUTPUT"
           fi
 
@@ -91,7 +91,7 @@ jobs:
         run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
       - name: Compile the iOS screenshot capture target
         if: matrix.lane == 'ios' && needs.changes.outputs.capture != 'true'
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates ARCHS=arm64 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MUMLA_SCREENSHOTS' MUMLA_CLOUDKIT_API_TOKEN= CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates ARCHS=arm64 "SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) MUMLA_SCREENSHOTS" MUMLA_CLOUDKIT_API_TOKEN= CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
       - name: Compile the macOS app
         if: matrix.lane == 'mac'
         run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaMac -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
@@ -106,8 +106,18 @@ jobs:
         if: matrix.lane == 'tests'
         run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaKeyboardTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
       - name: Test the shared core
+        id: shared
         if: matrix.lane == 'tests'
-        run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaSharedTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
+        run: |
+          mkdir "$RUNNER_TEMP/shared-tests"
+          xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaSharedTests -resultBundlePath "$RUNNER_TEMP/shared-tests/MumlaSharedTests.xcresult" -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
+      - name: Preserve failed shared test results
+        if: failure() && steps.shared.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: shared-tests-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shared-tests
+          retention-days: 7
       - name: Save the packages and compiler cache for later runs
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
