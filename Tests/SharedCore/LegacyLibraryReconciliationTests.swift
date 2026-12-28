@@ -12,7 +12,7 @@ struct LegacyLibraryReconciliationTests {
         let owner = "synthetic"
         let capture = UUID()
         let legacy = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
-        let entry = try #require(legacy.record(text: "Local dictation"))
+        let entry = try #require(try legacy.record(text: "Local dictation"))
         do {
             let directory = AccountPartition.directory(root: root, ownerID: owner)
             let account = MumlaDataStore(directoryURL: directory, cloudSyncEnabled: false)

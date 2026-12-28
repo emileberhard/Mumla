@@ -373,7 +373,7 @@ private enum CaptureFixture {
                 context.insert(try AudioRecording(info: info, uploaded: true))
                 recordingID = id
             }
-            coordinator.dataStore.record(
+            try coordinator.dataStore.record(
                 text: transcript.text,
                 audioRecordingID: recordingID,
                 createdAt: createdAt

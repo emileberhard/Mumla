@@ -23,7 +23,7 @@ struct AccountPartitionTests {
         let b = MumlaDataStore(directoryURL: root.appendingPathComponent("b"), cloudSyncEnabled: false)
         let term = try #require(a.addVocabularyTerm("Synthetic term"))
         _ = b.addVocabularyTerm("Synthetic term")
-        let historyID = try #require(a.record(text: "Synthetic history"))
+        let historyID = try #require(try a.record(text: "Synthetic history"))
         let history = try #require(a.container.mainContext.fetch(FetchDescriptor<HistoryEntry>()).first { $0.id == historyID })
         let pendingBefore = try b.container.mainContext.fetchCount(FetchDescriptor<VocabularySyncChange>())
         b.updateVocabularyTerm(term, to: "Wrong account")

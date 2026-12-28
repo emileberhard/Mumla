@@ -93,8 +93,8 @@ nonisolated enum ProjectedCloudTransportProbe {
                 try await Task.sleep(for: .milliseconds(200))
             }
             try await first.catchUpForArchive()
-            let published = await store.record(text: "Synthetic publication probe")
-            guard let published else { throw AudioArchiveError.transcriptNotSaved }
+            let published = try await store.record(text: "Synthetic publication probe")
+            guard let published else { throw AudioArchiveError.invalidRecording }
             fixtureIDs.append(HistoryCloudSchema.recordID(for: published))
             await first.uploadPendingChanges()
             try await first.catchUpForArchive()

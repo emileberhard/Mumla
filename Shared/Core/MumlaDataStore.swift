@@ -640,32 +640,32 @@ final class MumlaDataStore {
             let keys = plan.keys
             try ownership.assign(keys, to: lease.ownerID, directory: directory)
             let archive = AudioArchive(directory: directory, offloadDirectory: cache)
-            for entry in history {
-                destination.insert(HistoryEntry(
-                    id: entry.id, text: entry.text, createdAt: entry.createdAt,
-                    providerDisplayName: entry.providerDisplayName, deviceName: entry.deviceName,
-                    audioRecordingID: entry.audioRecordingID
-                ))
-                try enqueueSyncChange(for: entry.id, kind: .save)
-            }
-            for entry in vocabulary {
-                if let current = try vocabularyEntry(with: entry.id) {
-                    guard entry.modifiedAt > current.modifiedAt else { continue }
-                    current.text = entry.text
-                    current.normalizedText = entry.normalizedText
-                    current.modifiedAt = entry.modifiedAt
-                    current.isTombstone = entry.isTombstone
-                } else {
-                    destination.insert(VocabularyEntry(
-                        id: entry.id, text: entry.text, normalizedText: entry.normalizedText,
-                        createdAt: entry.createdAt, modifiedAt: entry.modifiedAt,
-                        isTombstone: entry.isTombstone
+            try transaction {
+                for entry in history {
+                    destination.insert(HistoryEntry(
+                        id: entry.id, text: entry.text, createdAt: entry.createdAt,
+                        providerDisplayName: entry.providerDisplayName, deviceName: entry.deviceName,
+                        audioRecordingID: entry.audioRecordingID
                     ))
+                    try enqueueSyncChange(for: entry.id, kind: .save)
                 }
-                try enqueueVocabularySyncChange(for: entry.id)
+                for entry in vocabulary {
+                    if let current = try vocabularyEntry(with: entry.id) {
+                        guard entry.modifiedAt > current.modifiedAt else { continue }
+                        current.text = entry.text
+                        current.normalizedText = entry.normalizedText
+                        current.modifiedAt = entry.modifiedAt
+                        current.isTombstone = entry.isTombstone
+                    } else {
+                        destination.insert(VocabularyEntry(
+                            id: entry.id, text: entry.text, normalizedText: entry.normalizedText,
+                            createdAt: entry.createdAt, modifiedAt: entry.modifiedAt,
+                            isTombstone: entry.isTombstone
+                        ))
+                    }
+                    try enqueueVocabularySyncChange(for: entry.id)
+                }
             }
-            do { try destination.save() }
-            catch { destination.rollback(); throw error }
             for info in recordings {
                 try Task.checkCancellation()
                 guard lease.isActive else { throw CancellationError() }
@@ -717,7 +717,7 @@ final class MumlaDataStore {
             guard try recordingInfo(for: id).source.hasPrefix("unified/") else {
                 let transcript = try await transcribe(audioFile(for: id), request)
                 guard partitionID == partition else { throw DictationLibraryError.accountChanged }
-                record(text: transcript.text, audioRecordingID: id, unfilteredText: transcript.unfilteredText)
+                try record(text: transcript.text, audioRecordingID: id, unfilteredText: transcript.unfilteredText)
                 return
             }
             guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
@@ -737,7 +737,7 @@ final class MumlaDataStore {
         audioRecordingID: UUID? = nil,
         unfilteredText: String? = nil,
         createdAt: Date = .now
-    ) -> UUID? {
+    ) throws -> UUID? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let entry = HistoryEntry(
@@ -749,18 +749,18 @@ final class MumlaDataStore {
         )
         entry.unfilteredText = unfilteredText
         do {
-            if try !Self.isUnifiedRecording(audioRecordingID, in: context) {
-                try enqueueSyncChange(for: entry.id, kind: .save)
+            try transaction {
+                if try !Self.isUnifiedRecording(audioRecordingID, in: context) {
+                    try enqueueSyncChange(for: entry.id, kind: .save)
+                }
+                context.insert(entry)
             }
-            context.insert(entry)
-            try saveAndSync()
-            logger.info("Queued history change kind=save id=\(entry.id.uuidString, privacy: .public)")
-            return entry.id
         } catch {
-            context.rollback()
             onPersistenceError?(error)
-            return nil
+            throw AudioArchiveError.transcriptNotSaved
         }
+        logger.info("Queued history change kind=save id=\(entry.id.uuidString, privacy: .public)")
+        return entry.id
     }
 
     func saveAudio(
@@ -841,11 +841,10 @@ final class MumlaDataStore {
                 hideShared(captureIDs: [], entryIDs: [entry.id])
                 return
             }
-            try removeLegacy(entry)
-            try saveAndSync()
-            logger.info("Queued history change kind=delete id=\(entry.id.uuidString, privacy: .public)")
+            let id = entry.id
+            try transaction { try removeLegacy(entry) }
+            logger.info("Queued history change kind=delete id=\(id.uuidString, privacy: .public)")
         } catch {
-            context.rollback()
             onPersistenceError?(error)
         }
     }
@@ -862,13 +861,11 @@ final class MumlaDataStore {
                 return
             }
             let versions = try context.fetch(FetchDescriptor<HistoryEntry>(predicate: #Predicate { $0.audioRecordingID == recordingID }))
-            for version in versions {
-                try removeLegacy(version)
+            try transaction {
+                for version in versions { try removeLegacy(version) }
             }
-            try saveAndSync()
             logger.info("Queued history change kind=delete versions=\(versions.count, privacy: .public)")
         } catch {
-            context.rollback()
             onPersistenceError?(error)
         }
     }
@@ -919,9 +916,7 @@ final class MumlaDataStore {
     func recordTranscript(_ transcript: DictationEntry.Result, for entry: DictationEntry) async throws {
         guard try needsTranscript(entry.id) else { return }
         guard entry.archive == .library else {
-            guard record(text: transcript.text, audioRecordingID: entry.id, unfilteredText: transcript.unfilteredText, createdAt: entry.startedAt) != nil else {
-                throw AudioArchiveError.transcriptNotSaved
-            }
+            try record(text: transcript.text, audioRecordingID: entry.id, unfilteredText: transcript.unfilteredText, createdAt: entry.startedAt)
             return
         }
         guard let library, let lease = accountLease, lease.isActive else { throw DictationLibraryError.accountUnavailable }
@@ -948,46 +943,45 @@ final class MumlaDataStore {
                 hideShared(captureIDs: [id], entryIDs: [])
                 return
             }
-            recording.isHidden = true
-            try context.save()
+            try transaction { recording.isHidden = true }
         } catch {
-            context.rollback()
             onPersistenceError?(error)
         }
     }
 
     func clear() {
-        var hasShared = false
+        let hasShared: Bool
         do {
-            let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
-            let unifiedRecordingIDs = Set(recordings.filter(\.isUnified).map(\.id))
-            hasShared = !unifiedRecordingIDs.isEmpty
-            let pending = try context.fetch(FetchDescriptor<HistorySyncChange>())
-            var pendingByID = Dictionary(
-                pending.map { ($0.entryID, $0) },
-                uniquingKeysWith: { _, last in last }
-            )
-            for recording in recordings where !recording.isUnified {
-                recording.isHidden = true
-            }
-            for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) {
-                guard !Self.isShared(entry, unifiedRecordingIDs: unifiedRecordingIDs) else {
-                    hasShared = true
-                    if let change = pendingByID.removeValue(forKey: entry.id) { context.delete(change) }
-                    continue
+            hasShared = try transaction {
+                let recordings = try context.fetch(FetchDescriptor<AudioRecording>())
+                let unifiedRecordingIDs = Set(recordings.filter(\.isUnified).map(\.id))
+                var foundShared = !unifiedRecordingIDs.isEmpty
+                let pending = try context.fetch(FetchDescriptor<HistorySyncChange>())
+                var pendingByID = Dictionary(
+                    pending.map { ($0.entryID, $0) },
+                    uniquingKeysWith: { _, last in last }
+                )
+                for recording in recordings where !recording.isUnified {
+                    recording.isHidden = true
                 }
-                if let change = pendingByID[entry.id] {
-                    change.kind = .delete
-                } else {
-                    let change = HistorySyncChange(entryID: entry.id, kind: .delete)
-                    context.insert(change)
-                    pendingByID[entry.id] = change
+                for entry in try context.fetch(FetchDescriptor<HistoryEntry>()) {
+                    guard !Self.isShared(entry, unifiedRecordingIDs: unifiedRecordingIDs) else {
+                        foundShared = true
+                        if let change = pendingByID.removeValue(forKey: entry.id) { context.delete(change) }
+                        continue
+                    }
+                    if let change = pendingByID[entry.id] {
+                        change.kind = .delete
+                    } else {
+                        let change = HistorySyncChange(entryID: entry.id, kind: .delete)
+                        context.insert(change)
+                        pendingByID[entry.id] = change
+                    }
+                    context.delete(entry)
                 }
-                context.delete(entry)
+                return foundShared
             }
-            try saveAndSync()
         } catch {
-            context.rollback()
             onPersistenceError?(error)
             return
         }
@@ -1017,28 +1011,28 @@ final class MumlaDataStore {
 
         let id = VocabularyTerm.identifier(forNormalizedText: normalizedText)
         do {
-            if let existing = try vocabularyEntry(with: id) {
-                guard existing.isTombstone else { return existing }
-                existing.text = text
-                existing.normalizedText = normalizedText
-                existing.modifiedAt = now
-                existing.isTombstone = false
-                try enqueueVocabularySyncChange(for: id)
-                try saveAndSync()
-                return existing
-            }
+            return try transaction {
+                if let existing = try vocabularyEntry(with: id) {
+                    guard existing.isTombstone else { return existing }
+                    existing.text = text
+                    existing.normalizedText = normalizedText
+                    existing.modifiedAt = now
+                    existing.isTombstone = false
+                    try enqueueVocabularySyncChange(for: id)
+                    return existing
+                }
 
-            let entry = VocabularyEntry(
-                id: id,
-                text: text,
-                normalizedText: normalizedText,
-                createdAt: now,
-                modifiedAt: now
-            )
-            context.insert(entry)
-            try enqueueVocabularySyncChange(for: id)
-            try saveAndSync()
-            return entry
+                let entry = VocabularyEntry(
+                    id: id,
+                    text: text,
+                    normalizedText: normalizedText,
+                    createdAt: now,
+                    modifiedAt: now
+                )
+                context.insert(entry)
+                try enqueueVocabularySyncChange(for: id)
+                return entry
+            }
         } catch {
             onPersistenceError?(error)
             return nil
@@ -1071,12 +1065,11 @@ final class MumlaDataStore {
 
     func refuseVocabularyTerm(_ rawText: String, now: Date = .now) {
         do {
-            let refused = try changeVocabulary([rawText]) { term, entry in
+            _ = try changeVocabulary([rawText]) { term, entry in
                 guard entry == nil else { return false }
                 context.insert(VocabularyEntry(id: term.id, text: term.text, normalizedText: term.normalizedText, createdAt: now, modifiedAt: now, isTombstone: true))
                 return true
             }
-            if !refused.isEmpty { try saveAndSync() }
         } catch {
             onPersistenceError?(error)
         }
@@ -1085,17 +1078,12 @@ final class MumlaDataStore {
     private func changeVocabulary(
         _ rawTerms: [String], change: (CanonicalVocabularyTerm, VocabularyEntry?) throws -> Bool
     ) throws -> [String] {
-        do {
-            let changed = try canonicalVocabularyTerms(rawTerms).filter { term in
+        try transaction {
+            try canonicalVocabularyTerms(rawTerms).filter { term in
                 guard try change(term, vocabularyEntry(with: term.id)) else { return false }
                 try enqueueVocabularySyncChange(for: term.id)
                 return true
-            }
-            if !changed.isEmpty { try context.save() }
-            return changed.map(\.text)
-        } catch {
-            context.rollback()
-            throw error
+            }.map(\.text)
         }
     }
 
@@ -1110,35 +1098,36 @@ final class MumlaDataStore {
 
         let newID = VocabularyTerm.identifier(forNormalizedText: normalizedText)
         do {
-            if newID == entry.id {
-                guard entry.text != text || entry.isTombstone else { return }
-                entry.text = text
-                entry.normalizedText = normalizedText
-                entry.modifiedAt = now
-                entry.isTombstone = false
-                try enqueueVocabularySyncChange(for: entry.id)
-            } else {
-                entry.modifiedAt = now
-                entry.isTombstone = true
-                try enqueueVocabularySyncChange(for: entry.id)
-
-                if let target = try vocabularyEntry(with: newID) {
-                    target.text = text
-                    target.normalizedText = normalizedText
-                    target.modifiedAt = now
-                    target.isTombstone = false
+            try transaction {
+                if newID == entry.id {
+                    guard entry.text != text || entry.isTombstone else { return }
+                    entry.text = text
+                    entry.normalizedText = normalizedText
+                    entry.modifiedAt = now
+                    entry.isTombstone = false
+                    try enqueueVocabularySyncChange(for: entry.id)
                 } else {
-                    context.insert(VocabularyEntry(
-                        id: newID,
-                        text: text,
-                        normalizedText: normalizedText,
-                        createdAt: entry.createdAt,
-                        modifiedAt: now
-                    ))
+                    entry.modifiedAt = now
+                    entry.isTombstone = true
+                    try enqueueVocabularySyncChange(for: entry.id)
+
+                    if let target = try vocabularyEntry(with: newID) {
+                        target.text = text
+                        target.normalizedText = normalizedText
+                        target.modifiedAt = now
+                        target.isTombstone = false
+                    } else {
+                        context.insert(VocabularyEntry(
+                            id: newID,
+                            text: text,
+                            normalizedText: normalizedText,
+                            createdAt: entry.createdAt,
+                            modifiedAt: now
+                        ))
+                    }
+                    try enqueueVocabularySyncChange(for: newID)
                 }
-                try enqueueVocabularySyncChange(for: newID)
             }
-            try saveAndSync()
         } catch {
             onPersistenceError?(error)
         }
@@ -1148,10 +1137,11 @@ final class MumlaDataStore {
         guard entry.modelContext === context else { return }
         guard !entry.isTombstone else { return }
         do {
-            entry.isTombstone = true
-            entry.modifiedAt = now
-            try enqueueVocabularySyncChange(for: entry.id)
-            try saveAndSync()
+            try transaction {
+                entry.isTombstone = true
+                entry.modifiedAt = now
+                try enqueueVocabularySyncChange(for: entry.id)
+            }
         } catch {
             onPersistenceError?(error)
         }
@@ -1162,36 +1152,35 @@ final class MumlaDataStore {
     func replaceVocabulary(with rawTerms: [String], now: Date = .now) {
         let terms = canonicalVocabularyTerms(rawTerms)
         do {
-            let entries = try context.fetch(FetchDescriptor<VocabularyEntry>())
-            let desiredIDs = Set(terms.map(\.id))
+            try transaction {
+                let entries = try context.fetch(FetchDescriptor<VocabularyEntry>())
+                let desiredIDs = Set(terms.map(\.id))
 
-            for entry in entries where !entry.isTombstone && !desiredIDs.contains(entry.id) {
-                entry.isTombstone = true
-                entry.modifiedAt = now
-                try enqueueVocabularySyncChange(for: entry.id)
-            }
-
-            for (index, term) in terms.enumerated() {
-                if let entry = entries.first(where: { $0.id == term.id }) {
-                    guard entry.isTombstone || entry.text != term.text else { continue }
-                    entry.text = term.text
-                    entry.normalizedText = term.normalizedText
+                for entry in entries where !entry.isTombstone && !desiredIDs.contains(entry.id) {
+                    entry.isTombstone = true
                     entry.modifiedAt = now
-                    entry.isTombstone = false
-                } else {
-                    context.insert(VocabularyEntry(
-                        id: term.id,
-                        text: term.text,
-                        normalizedText: term.normalizedText,
-                        createdAt: now.addingTimeInterval(Double(index) * 0.000_001),
-                        modifiedAt: now
-                    ))
+                    try enqueueVocabularySyncChange(for: entry.id)
                 }
-                try enqueueVocabularySyncChange(for: term.id)
-            }
 
-            guard context.hasChanges else { return }
-            try saveAndSync()
+                for (index, term) in terms.enumerated() {
+                    if let entry = entries.first(where: { $0.id == term.id }) {
+                        guard entry.isTombstone || entry.text != term.text else { continue }
+                        entry.text = term.text
+                        entry.normalizedText = term.normalizedText
+                        entry.modifiedAt = now
+                        entry.isTombstone = false
+                    } else {
+                        context.insert(VocabularyEntry(
+                            id: term.id,
+                            text: term.text,
+                            normalizedText: term.normalizedText,
+                            createdAt: now.addingTimeInterval(Double(index) * 0.000_001),
+                            modifiedAt: now
+                        ))
+                    }
+                    try enqueueVocabularySyncChange(for: term.id)
+                }
+            }
         } catch {
             onPersistenceError?(error)
         }
@@ -1203,26 +1192,26 @@ final class MumlaDataStore {
     func importLegacyVocabulary(_ values: [String]) {
         if accountPartitioningEnabled {
             legacyDataStore.importLegacyVocabulary(values)
-                return
+            return
         }
         let terms = values.flatMap { $0.components(separatedBy: .newlines) }
         do {
-            let existingIDs = Set(try context.fetch(FetchDescriptor<VocabularyEntry>()).map(\.id))
-            var importedIDs = existingIDs
-            let now = Date()
-            for (index, term) in canonicalVocabularyTerms(terms).enumerated()
-                where importedIDs.insert(term.id).inserted {
-                context.insert(VocabularyEntry(
-                    id: term.id,
-                    text: term.text,
-                    normalizedText: term.normalizedText,
-                    createdAt: now.addingTimeInterval(Double(index) * 0.000_001),
-                    modifiedAt: now
-                ))
-                try enqueueVocabularySyncChange(for: term.id)
+            try transaction {
+                let existingIDs = Set(try context.fetch(FetchDescriptor<VocabularyEntry>()).map(\.id))
+                var importedIDs = existingIDs
+                let now = Date()
+                for (index, term) in canonicalVocabularyTerms(terms).enumerated()
+                    where importedIDs.insert(term.id).inserted {
+                    context.insert(VocabularyEntry(
+                        id: term.id,
+                        text: term.text,
+                        normalizedText: term.normalizedText,
+                        createdAt: now.addingTimeInterval(Double(index) * 0.000_001),
+                        modifiedAt: now
+                    ))
+                    try enqueueVocabularySyncChange(for: term.id)
+                }
             }
-            guard context.hasChanges else { return }
-            try saveAndSync()
         } catch {
             onPersistenceError?(error)
         }
@@ -1387,10 +1376,18 @@ final class MumlaDataStore {
         }
     }
 
-    private func saveAndSync() throws {
-        try context.save()
-        guard let cloudSync else { return }
-        Task { await cloudSync.uploadPendingChanges() }
+    private func transaction<Value>(_ change: () throws -> Value) throws -> Value {
+        let value: Value
+        do {
+            value = try change()
+            guard context.hasChanges else { return value }
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+        if let cloudSync { Task { await cloudSync.uploadPendingChanges() } }
+        return value
     }
 
     // MARK: - Container
@@ -1445,17 +1442,18 @@ final class MumlaDataStore {
             var idsOnly = FetchDescriptor<HistoryEntry>()
             idsOnly.propertiesToFetch = [\.id]
             let existingIDs = Set(try context.fetch(idsOnly).map(\.id))
-            for entry in legacy where !existingIDs.contains(entry.id) {
-                try enqueueSyncChange(for: entry.id, kind: .save)
-                context.insert(HistoryEntry(
-                    id: entry.id,
-                    text: entry.text,
-                    createdAt: entry.createdAt,
-                    providerDisplayName: entry.providerDisplayName,
-                    deviceName: Self.deviceName
-                ))
+            try transaction {
+                for entry in legacy where !existingIDs.contains(entry.id) {
+                    try enqueueSyncChange(for: entry.id, kind: .save)
+                    context.insert(HistoryEntry(
+                        id: entry.id,
+                        text: entry.text,
+                        createdAt: entry.createdAt,
+                        providerDisplayName: entry.providerDisplayName,
+                        deviceName: Self.deviceName
+                    ))
+                }
             }
-            try saveAndSync()
             FileManager.default.createFile(atPath: markerURL.path, contents: nil)
         } catch {
             // No marker written: the import retries on next launch rather

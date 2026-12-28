@@ -395,9 +395,7 @@ final class UnfinishedDictations {
             do { try await importAudio(of: entry, from: source) } catch DictationLibraryError.noAudio {
                 guard entry.owner == dataStore.partitionOwner else { return .later }
                 if let result = entry.result {
-                    guard dataStore.record(text: result.text, unfilteredText: result.unfilteredText, createdAt: entry.startedAt) != nil else {
-                        throw AudioArchiveError.transcriptNotSaved
-                    }
+                    try dataStore.record(text: result.text, unfilteredText: result.unfilteredText, createdAt: entry.startedAt)
                     onRecorded()
                 }
                 remove(entry, in: source)
