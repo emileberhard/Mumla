@@ -37,7 +37,7 @@ for the owner. Machine-specific values belong in ignored local files.
 | `ios/Shared/` | Shared by the iOS app and keyboard: `DictationBridge.swift` (App Group IPC), `KeyboardSnapshotStore.swift`, `DarwinNotifications.swift`, `CrashReporting.swift` |
 | `Shared/Dictation/` | Dictation code shared with the keyboard: access wire types, `AccessStream`, `GrantedDictation`, `KeychainStore`, original-audio decoding |
 | `ios/MumlaiOS/Sources/Services/SessionAudioEngine.swift`, `AudioRouteValidationPolicy.swift` | iOS audio session and microphone routing |
-| `Shared/Core/` | Code shared by both apps: `DictationLanguages.swift` (ordered ISO 639-1 list, system languages by default), `CloudPreferenceStore.swift` (iCloud KVS), `MumlaDataStore.swift` (SwiftData models and outboxes), `AudioArchive.swift`, `OriginalAudio.swift`, `UnfinishedDictations.swift`, `AppCloudSync.swift`, `UnifiedDictationLibrary.swift`, and the access client (`AccessClient.swift`, `MumlaAccess.swift`, `AccessTranscription.swift`) |
+| `Shared/Core/` | Code shared by both apps: `DictationLanguages.swift` (ordered ISO 639-1 list, system languages by default), `DictationSettings.swift` (synced languages, voices and style, and voice learning), `CloudPreferenceStore.swift` (iCloud KVS), `SharedDiagnostics.swift` (both apps' sinks for shared code), `MumlaDataStore.swift` (SwiftData models and outboxes), `AudioArchive.swift`, `OriginalAudio.swift`, `UnfinishedDictations.swift`, `AppCloudSync.swift`, `UnifiedDictationLibrary.swift`, and the access client (`AccessClient.swift`, `MumlaAccess.swift`, `AccessTranscription.swift`) |
 | `Mumla.xcodeproj/project.xcproj` | The JSON Xcode project: targets, deployment versions, signing and entitlement wiring |
 | `Apple/Config/` | Shared build settings (`Mumla.xcconfig`), per-target Info.plists and the per-channel entitlement maps `entitlements-{ios,macos,developer-id}.json` |
 | `Mumla/*.entitlements`, `ios/*/*.entitlements` | Entitlement values; every containing-app build uses the same CloudKit container and KVS identifier, Debug pins CloudKit to Production, and the keyboard has no iCloud |
@@ -149,40 +149,17 @@ container `iCloud.emileberhard.WisprClone`.
   `ModelContext`; never pass SwiftData models or contexts across its boundary.
   Writes go through `MumlaDataStore`; SwiftUI reads with `@Query` against the
   scene-injected `ModelContainer`.
-- Both platforms archive original audio before transcription, including
-  failed, short and canceled captures. Capture encodes a 48 kHz mono Opus
-  original in CAF (SpeechKit's journaled `DictationCaptureWriter`) beside the
-  PCM16 stream; every resend decodes that original. Metadata without `fileType` is a legacy
-  16 kHz WAV, except that older clients drop the field from received Opus
-  originals and name them `.wav`; startup relabels those once by their CAF
-  header. Never expire recordings or delete their CloudKit records.
-- `Application Support/WisprClone/AudioArchive` holds immutable JSON sidecars,
-  chunk parts and audio not yet fully acknowledged; acknowledged and downloaded
-  audio lives in the purgeable `Caches/WisprClone/AudioArchive`, and Listen,
-  Export and Transcribe Again re-download purged audio from its chunk records.
-  Startup reindexes sidecars after interrupted commits (a sidecar without
-  durable audio is already in CloudKit) and offloads uploaded audio left in
-  Application Support.
-- `HistoryEntry.audioRecordingID` optionally links to an immutable recording,
-  which several transcript versions may share. Deleting or clearing text history
-  keeps audio; `AudioRecording.isHidden` hides its untranscribed row.
-  Text-only legacy entries are valid.
-- `DictationAudioChunk` records carry encrypted metadata and `CKAsset` fields.
-  Lossless 8 MiB chunks bound transfers, not recording length or retention; at
-  most four chunks go in one send batch. Copy downloaded staging files before
-  advancing the polling token, publish audio only after all chunks and its full
-  SHA-256 verify, and keep the durable chunk outbox until acknowledgement.
-- `LegacyRecordingImport` imports the Mac's old five-recording store once with
-  stable IDs and keeps those files for rollback. Audio sync errors show on its
-  row; failed uploads keep local originals and pending work.
+- [Data sync](docs/design/data-sync.md) records how original audio is archived,
+  chunked, purged and re-downloaded. Both platforms archive it before
+  transcription, failed, short and canceled captures included. Never expire
+  recordings or delete their CloudKit records.
 - The audio and vocabulary zone-replay markers force one full polling replay for
   older clients whose tokens may have passed record types they did not
   understand. Keep them, the seed markers, durable outboxes, sync-state files
   and the legacy JSON rollback backup.
-- History uses deterministic UUID record IDs. Dictionary terms use normalized
-  deterministic IDs, encrypted values, durable tombstones and last-writer-wins
-  with the remote record winning ties. Never physically delete tombstones or
-  change normalization without a migration design.
+- Dictionary terms use normalized deterministic IDs and durable tombstones,
+  last writer wins and the remote record wins ties. Never physically delete
+  tombstones or change normalization without a migration design.
 - The structured dictionary is canonical. Legacy newline/KVS values import as a
   union; new dictionary writes never go to KVS. Provider adapters filter
   incompatible hints; never truncate or reject stored terms for one provider's
@@ -197,8 +174,6 @@ container `iCloud.emileberhard.WisprClone`.
 - Never reset a CloudKit environment, bulk-delete records or run test cleanup
   against Production without the maintainer's explicit approval. Local history
   wipes do not delete CloudKit data and re-sync on the next signed launch.
-- Builds without the iCloud entitlement (unsigned `just build-mac`) and users
-  signed out of iCloud keep the same local store, unsynced.
 
 ### Unified dictation library
 
@@ -305,34 +280,15 @@ container `iCloud.emileberhard.WisprClone`.
 
 ### iOS audio session
 
-- Keep `allowHapticsAndSystemSoundsDuringRecording` on so the keyboard keeps
-  haptics while the app is recording-ready in the background.
-- Prefer the built-in microphone. Never enable Bluetooth HFP input or silently
-  fall back to AirPods or another microphone; Bluetooth A2DP is fine for output.
-- Never use `defaultToSpeaker`: it can force media to the phone speaker with
-  headphones connected, and the built-in mic then captures that media.
-- The session is a mixable `playAndRecord` session from the moment the app
-  starts it, with `mixWithOthers` and `allowBluetoothA2DP`, never
-  `interruptSpokenAudioAndMixWithOthers` or `duckOthers`. The keyboard's tap
-  only toggles whether the running engine's tap buffers samples; it never
-  starts input or changes categories, which iOS can reject with
-  `cannotInterruptOthers` (`!int`, `560557684`). The one exception is a session
-  that already lost its input (engine stopped, an interruption without
-  `.ended`, or the built-in mic missing from the route): dictation start
-  restarts the engine once and ends the session if that fails.
-- `currentRoute.inputs` can be briefly empty while the built-in mic is still
-  available, as right after `setPreferredInput`. Defer and retry validation
-  while the route has no inputs, but fail closed if the built-in route cannot
-  be restored.
-- `SessionAudioEngine` creates a fresh `AVAudioEngine` on every start and drops
-  it after a media-services reset; a recording in flight is finalized with the
-  PCM captured so far. An idle session whose restart fails after an
-  interruption, a media-services reset or a failed idle restore retries on the
-  `DictationInterruptionPolicy` probe schedule before ending.
-- Dictation survives Siri-class announcements: on `.began` it pauses in place
-  and force-resumes on the probe schedule, never gated on `.ended` or
-  `.shouldResume`. No supported API prevents these interruptions (CallKit and
-  capture-session tricks were rejected in July 2026).
+[iOS audio session](docs/design/ios-audio-session.md) records the category,
+restart, routing and interruption rules; read it before changing any of them.
+
+- One mixable `playAndRecord` session runs from session start to end. The
+  keyboard's tap only toggles sample buffering; it never starts input or changes
+  categories, except the one restart after the input was already lost.
+- Record only the built-in microphone and fail closed on any other input. Never
+  use Bluetooth HFP, `defaultToSpeaker`, `duckOthers` or
+  `interruptSpokenAudioAndMixWithOthers`.
 
 ### Swift and concurrency
 
@@ -397,6 +353,9 @@ container `iCloud.emileberhard.WisprClone`.
 | `just build-mac` | Compile the macOS app unsigned |
 | `just build-sim` | Compile `MumlaiOS` and the keyboard for the simulator |
 | `just test-keyboard` | Keyboard delivery tests |
+| `just test-shared [suite]` | Tests for `Shared/` and the keyboard's recovery |
+| `just test-scripts` | Tests for `scripts/` and for this file's size and links |
+| `just check-access` | Lint, types and tests of the access service |
 | `just loss-test` | Cut networks and killed apps during synthetic dictations |
 | `just test-access-live` | Live access acceptance from the signed Debug Mac app: enrollment, proof replay, Transcribe Again, and paced, grant-bounded and canceled streams |
 | `just realtime-eval` | Resume the provider evaluation |
@@ -470,25 +429,16 @@ git push origin x.y.z
 ```
 
 `.github/workflows/release.yml` ([Canonical build](docs/design/canonical-build.md))
-checks the tag, then starts both archives beside `admit`, which passes on green
-`ci.yml` for the commit; all publishing waits for it.
-The iOS lane writes the `testflight` environment's `MUMLA_CLOUDKIT_API_TOKEN`
-into `Local.xcconfig`, signs ad hoc with `Apple/Config/entitlements-ios.json`,
-cloud-signs one export, checks it (`scripts/sign-bundles check`,
-`scripts/check-access-configuration`) and uploads that file. Every publishing
-step waits up to 45 minutes for the access service to report the tag's version
-and commit, and the upload also for the notarized DMG, so a Mac failure ships
-no channel.
+owns the job order: nothing publishes before green `ci.yml` for the commit, the
+access service serving the tag's version and commit, and, for the iOS upload,
+the notarized DMG, so a Mac failure ships no channel.
 
 - Once the app has a release, the pipeline submits each version for App Review
   but never withdraws one already in review; the newer tag waits. The first
   submission and the App Store release stay with the maintainer.
-- Developer ID and TestFlight build numbers may differ. A published version is
-  immutable: its DMG is never replaced, and the download never rolls back.
 - Retry with "Re-run failed jobs" in the tag's own run while that tag is the
-  newest. Retries reuse the uploaded builds and the published DMG, whose
-  digest a retry must match. Re-running all jobs builds a different DMG that
-  the published one rejects; a mismatch or a fix ships as the next patch.
+  newest; never re-run all jobs. A published version is immutable, so a mismatch
+  or a fix ships as the next patch.
 - The `testflight` environment (App Store Connect, Developer ID, Sentry,
   CloudKit token) admits only version tags, which only the maintainer may
   create.
@@ -512,7 +462,8 @@ Groups or CloudKit.
 
 ## Documentation
 
-Keep this file short and operational, within Codex's 32 KiB default, and move
-long reference material to `docs/`. Update it, the README, `PRIVACY.md` and
+Keep this file short and operational and move long reference material to
+`docs/`; `just test-scripts` holds it within Codex's 32 KiB default and checks
+its links. Update it, the README, `PRIVACY.md` and
 `docs/` in the same change as the behavior, commands, release flow or paths
 they describe, and fix any that disagree with the code.
