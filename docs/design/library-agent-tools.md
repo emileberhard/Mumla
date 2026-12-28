@@ -41,9 +41,9 @@ not prove a delivery failed.
 
 Use `--account` after `list`, `search` or `dictionary` to keep a sequence of operations on the same account. Pass the `accountHash` from the first response. The app rejects the request if the active account has changed.
 
-The app must have a confirmed iCloud account. History reads catch up metadata and include legacy transcripts plus shared result versions, retaining their provider and model provenance. List and search never fetch archive audio. Original export verifies length and SHA-256 and refuses to overwrite an existing output. Reconciliation reports remaining outbox counts separately from successful local import. Source files are retained, not deleted. A failed account check, catch-up, malformed persistent store, content conflict or missing original is an error rather than an empty library.
+The app must have a confirmed iCloud account. History reads catch up both libraries at once and include legacy transcripts plus shared result versions, retaining their provider and model provenance. List and search never fetch archive audio. Original export verifies length and SHA-256 and refuses to overwrite an existing output. Reconciliation reports remaining outbox counts separately from successful local import. Source files are retained, not deleted. A failed account check, catch-up, malformed persistent store, content conflict or missing original is an error rather than an empty library.
 
-Dictionary changes catch up with iCloud first, save all terms and their outbox rows in one transaction, then upload before answering. Terms match without regard to case, and adding an existing term with another spelling respells it. `changed` lists the terms that changed; `pendingDictionaryChanges` is 0 once iCloud has them, from where other devices and SpeechKit apps read them, and any remainder uploads on its own.
+Dictionary commands catch up only the dictionary’s own zone. Changes catch up first, save all terms and their outbox rows in one transaction, then upload before answering. Terms match without regard to case, and adding an existing term with another spelling respells it. `changed` lists the terms that changed; `pendingDictionaryChanges` is 0 once iCloud has them, from where other devices and SpeechKit apps read them, and any remainder uploads on its own.
 
 ### Suggested words
 

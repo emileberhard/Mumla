@@ -277,8 +277,13 @@ final class MumlaDataStore {
             return try encoder.encode(LibraryDeliveries(accountHash: hash, producer: producer.filter { visible.contains($0.id) },
                                                         archive: archive.filter { visible.contains($0.id) }))
         }
-        try await sync.catchUpForArchive()
-        try await receiveLibrary()
+        if request.readsLibrary {
+            async let received: Void = receiveLibrary()
+            try await sync.catchUpForArchive()
+            try await received
+        } else {
+            try await sync.catchUpForArchive()
+        }
         try Task.checkCancellation()
         guard lease.isActive else { throw LibraryAgentError.accountChanged }
         var output: [String: Any] = ["accountHash": hash, "metadataCaughtUpAt": Date.now.timeIntervalSince1970]

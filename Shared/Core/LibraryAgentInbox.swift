@@ -35,6 +35,7 @@ nonisolated struct LibraryAgentRequest: Codable, Sendable {
     }
 
     var runsAlone: Bool { operation == "legacy-reconcile" }
+    var readsLibrary: Bool { !operation.hasPrefix("dictionary-") }
     var hasTimeLimit: Bool { operation != "export" && !runsAlone }
 }
 
