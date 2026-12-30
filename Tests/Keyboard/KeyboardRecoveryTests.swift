@@ -1,6 +1,7 @@
 import CloudKit
 import DictationLibrary
 import Foundation
+import SpeakerRecognition
 import Testing
 
 @MainActor
@@ -32,6 +33,18 @@ struct KeyboardRecoveryTests {
 
         #expect(fixture.store.load() == nil)
         #expect(!FileManager.default.fileExists(atPath: copied.path))
+    }
+
+    @Test func aSettingsChangeWithdrawsTheVoiceEvenWhenTheNextSnapshotFails() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let voice = try JSONDecoder().decode(OwnVoiceReference.self, from: Data(#"{"modelVersion":"synthetic","embedding":{"values":[1,0]}}"#.utf8))
+        try fixture.store.publish(fixture.snapshot(owner: "first", ownVoice: voice))
+        #expect(fixture.store.load()?.ownVoice == voice)
+
+        KeyboardSnapshotPublisher(store: fixture.store) { _ in throw CancellationError() }.republish()
+
+        #expect(try fixture.store.load() == fixture.snapshot(owner: "first"))
     }
 
     @Test func anAccountChangeDeletesTheOldSnapshotAndPublishesTheNewAccounts() async throws {
@@ -220,12 +233,12 @@ struct KeyboardRecoveryTests {
             })
         }
 
-        func snapshot(owner: String, languages: [String] = ["en"]) throws -> KeyboardDictationSnapshot {
+        func snapshot(owner: String, languages: [String] = ["en"], ownVoice: OwnVoiceReference? = nil) throws -> KeyboardDictationSnapshot {
             KeyboardDictationSnapshot(
                 owner: owner, request: DictationRequest(languages: languages, vocabulary: ["Example"], style: .clean),
                 plan: DictationPlan(unverifiedProfile: DictationProfile(languages: languages, dictionary: ["Example"]), context: .prose,
                                     capabilities: try UnifiedDictationLibrary.capabilities(style: .clean)),
-                archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: .onlyMine, ownVoice: nil)
+                archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: .onlyMine, ownVoice: ownVoice)
         }
 
         func blocker(session token: String?, rejected: String? = nil, neededBytes: Int64 = 1) -> DictationRoute.LaunchReason? {

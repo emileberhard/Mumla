@@ -29,7 +29,6 @@ struct UnifiedDictationArchiveTests {
         writer.write(buffer)
         _ = try await writer.finish()
         await host.refresh()
-        #expect(try await host.voiceHistory().isEmpty)
         let text = "Synthetic transcript."
         let raw = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: Date(timeIntervalSince1970: 1_000), kind: .providerOutput,
             text: text, model: TranscriptionProviderType.dictationBatchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)

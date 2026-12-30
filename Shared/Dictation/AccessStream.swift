@@ -313,7 +313,7 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
         grant.cancel()
         outcome?.cancel()
         outcome = nil
-        await voiceCheck?.cancel()
+        await releaseVoiceCheck()
         continuation?.finish()
         continuation = nil
         stream?.cancel()
@@ -351,12 +351,18 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
 
     private func fail(_ error: any Error) async {
         guard !isDisconnected else { return }
-        await voiceCheck?.cancel()
+        await releaseVoiceCheck()
         if case AccessStreamFailure.refused(_, let dictationID?) = error {
             timing.resultReceivedAt = .now
             timing.serviceDictationID = dictationID
         }
         continuation?.finish(throwing: error)
+    }
+
+    private func releaseVoiceCheck() async {
+        let check = voiceCheck
+        voiceCheck = nil
+        await check?.cancel()
     }
 
     private func reportLimit() {

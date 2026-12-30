@@ -167,16 +167,16 @@ enum AccessProbe {
         }
         var twoVoices = try await providerPCM(of: fixtures.appending(path: "en-short-long-rushed.wav"))
         twoVoices.append(Data(repeating: 0, count: AccessGrant.sampleRate * 2))
-        twoVoices.append(try await providerPCM(of: fixtures.appending(path: "en-teen-note.wav")))
+        twoVoices.append(try await providerPCM(of: fixtures.appending(path: "en-short-mumbled.wav")))
         twoVoices.append(Data(repeating: 0, count: AccessGrant.sampleRate * 2))
-        receipt.voicesOnRequest = try await streamVoices(twoVoices, access: access, voice: voice, failures: failures, other: "charger")
+        receipt.voicesOnRequest = try await streamVoices(twoVoices, access: access, voice: voice, failures: failures, other: "lunch")
         let twoVoicesFile = profileDirectory.appending(path: "two-voices.wav")
         try OriginalAudio.writeWAV(pcm16: twoVoices, to: twoVoicesFile)
         let batch = await GrantedDictation.transcribe(
             original: twoVoicesFile, request: DictationRequest(languages: languages, vocabulary: vocabulary, style: .clean), grants: access, voice: voice)
         guard batch.disposition == .complete else { throw batch.failure ?? AccessFailure.serviceUnavailable }
         receipt.voicesDiarized = Voices(text: batch.text ?? "", outcome: batch.transcript?.voices, unfilteredText: batch.transcript?.unfilteredText,
-                                        failures: failures.withLock { $0 }, other: "charger", request: nil)
+                                        failures: failures.withLock { $0 }, other: "lunch", request: nil)
         var shortRemark = try await providerPCM(of: fixtures.appending(path: "en-short-long-rushed.wav"))
         shortRemark.append(Data(repeating: 0, count: AccessGrant.sampleRate / 10 * 2))
         shortRemark.append(try await providerPCM(of: fixtures.appending(path: "en-teen-note.wav"))
@@ -225,7 +225,8 @@ enum AccessProbe {
         let store = VoiceProfileStore(accountDirectory: directory)
         _ = try await store.learn(from: (0..<5).map { index in
             let startedAt = Date.now.addingTimeInterval(Double(index - 30) * 60)
-            return VoiceHistoryRecording(startedAt: startedAt, finishedAt: startedAt.addingTimeInterval(30)) { pcm }
+            return VoiceHistoryRecording(startedAt: startedAt, finishedAt: startedAt.addingTimeInterval(30),
+                                         transcripts: ["Synthetic."], linesAreSpeakerTurns: true) { pcm }
         })
         let voice = try await store.voice(startedAt: .now)
         guard voice.isTrusted else { throw UntrustedSyntheticVoice() }

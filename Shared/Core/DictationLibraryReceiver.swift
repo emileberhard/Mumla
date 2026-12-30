@@ -3,21 +3,10 @@ import Foundation
 
 nonisolated enum LibraryReceiveEvent: Equatable, Sendable {
     case checking
+    case caughtUp
     case received(captures: Int)
     case completed(changed: Bool)
     case failed(LibraryFailure)
-}
-
-nonisolated enum LibraryReceipt: Hashable, Sendable {
-    case pending, failed, completed
-
-    mutating func record(_ event: LibraryReceiveEvent) {
-        switch event {
-        case .completed: self = .completed
-        case .failed where self == .pending: self = .failed
-        case .checking, .received, .failed: break
-        }
-    }
 }
 
 nonisolated struct LibraryFailure: Equatable, Sendable {
@@ -151,6 +140,7 @@ actor DictationLibraryReceiver {
                     try await self?.pageReceived(ids, session: session)
                 }
                 try activeSession(session)
+                await onEvent(.caughtUp)
                 changed = changed || !received.isEmpty
                 if !report.problems.isEmpty { throw LibraryReceiveProblems(count: report.problems.count) }
                 try await archive.publishPendingResults(session: session)

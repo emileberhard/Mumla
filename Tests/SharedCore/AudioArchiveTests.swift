@@ -172,7 +172,7 @@ struct AudioArchiveTests {
         #expect(try await Data(contentsOf: store.audioFile(for: id)) == Data([1, 2, 3]))
     }
 
-    @Test @MainActor func voiceHistoryOffersEveryDatedRecordingWithWords() async throws {
+    @Test @MainActor func voiceHistoryOffersDatedTranscribedRecordingsWithoutARemovedVoice() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MumlaDataStore(directoryURL: root, cloudSyncEnabled: false)
@@ -184,10 +184,10 @@ struct AudioArchiveTests {
         let spoken = try await save([1, 2, 3], milliseconds: 4_000)
         let undated = try await save([4, 5, 6], milliseconds: nil)
         let offloaded = try await save([7, 8, 9], milliseconds: 1_000)
-        let noise = try await save([10], milliseconds: 4_000)
+        let filtered = try await save([10], milliseconds: 4_000)
         _ = try await save([11], milliseconds: 4_000)
         for id in [spoken, undated, offloaded] { try store.record(text: "Hej", audioRecordingID: id) }
-        try store.record(text: "[music] ...", audioRecordingID: noise)
+        try store.record(text: "Hej", audioRecordingID: filtered, unfilteredText: "Hej. Hallå.")
         try FileManager.default.removeItem(at: await store.audioFile(for: offloaded))
 
         #expect(try await store.voiceHistory().count == 2)

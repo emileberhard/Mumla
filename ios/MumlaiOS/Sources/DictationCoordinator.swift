@@ -214,7 +214,7 @@ final class DictationCoordinator {
         KeychainStore.deleteRetiredAPIKeys()
         UIDevice.current.isBatteryMonitoringEnabled = true
 
-        settings.onChange = { [weak self] in self?.publishKeyboardSnapshot() }
+        settings.onChange = { [weak self] in self?.keyboardSnapshots?.republish() }
         setupBridgeObservers()
         setupAudioSessionObservers()
         audioCommandTask = Task { [weak self] in

@@ -113,8 +113,11 @@ they belong to. It is published only for
 a confirmed partition, and a failed refresh keeps the previous one. The keyboard
 filters with the same `VoiceCheck`. Without a reference, or with one from another
 model, it loads no speaker model and delivers everyone. One file means the voice
-can never outlive or contradict the settings it was published with, and Forget My
-Voice removes it with the next snapshot. The folder is excluded from device
+can never outlive or contradict the settings it was published with. Every
+settings change, Forget My Voice included, first withdraws the voice from the
+stored snapshot and then prepares a new one, so a failed refresh leaves the
+keyboard delivering everyone. A dictation already being recorded finishes with the
+voice it started with. The folder is excluded from device
 backups. `KeyboardSnapshotPublisher` owns the file. It publishes when iCloud confirms
 the account, when the shared profile changes, and on activation, backgrounding,
 settings changes, learning from history and forgetting; live learning reaches it

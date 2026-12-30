@@ -110,10 +110,19 @@ final class DictationSettings {
         }
     }
 
-    var voiceHistoryTrigger: VoiceHistoryTrigger { VoiceHistoryTrigger(partition: dataStore.partitionID, voices: voices, library: dataStore.libraryReceipt) }
+    var voiceHistoryTrigger: VoiceHistoryTrigger { VoiceHistoryTrigger(partition: dataStore.partitionID, voices: voices, libraryCaughtUp: dataStore.libraryCaughtUp) }
 
     func learnVoiceFromHistory() async {
-        guard voices == .onlyMine, dataStore.libraryReceipt != .pending else { return }
+        guard voices == .onlyMine, dataStore.libraryCaughtUp else { return }
+        var pause = Duration.seconds(60)
+        while !Task.isCancelled {
+            await searchHistoryForVoice()
+            try? await Task.sleep(for: pause, clock: .continuous)
+            pause = min(pause * 2, .seconds(3_600))
+        }
+    }
+
+    private func searchHistoryForVoice() async {
         do {
             guard let outcome = try await voiceProfiles.learnFromHistory() else { return }
             voiceHistoryLearnedAt = .now

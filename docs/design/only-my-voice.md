@@ -54,11 +54,15 @@ does not learn the recording again.
 
 A profile that is not trusted is rebuilt from the library: the first time on a
 device, after Forget My Voice, and after an update with a new speaker model,
-which discards the old profile. The search starts when the app's check of iCloud
-has ended (`LibraryReceipt`), because opening the library says nothing about what
-is in it. It covers legacy and shared recordings, on the device or in iCloud, and
-downloads the ones it needs through the same paths as playback. SpeechKit owns
-how many it hears and when a fruitless search is worth repeating.
+which discards the old profile. The search starts when the library's index has
+caught up with iCloud (`libraryCaughtUp`), because opening the library says
+nothing about what is in it. While the app runs it asks again after 1, 2, 4
+minutes and so on, at most an hour apart, and SpeechKit decides whether another
+search is worthwhile. That covers history and keyboard dictations that arrive
+later, a lost connection and Forget My Voice without a trigger for each; on a
+suspended iPhone a due request runs when the app returns. It covers legacy and shared recordings, on the device or in iCloud, and
+downloads the ones it needs through the same paths as playback. Recordings from
+which a voice was removed are left out.
 
 Recognition admits at most 600 seconds of audio. Beyond that bound it discards
 its recognition audio, does not request labels, filter a prefix or learn; normal
@@ -157,10 +161,9 @@ The app supplies its verified account's isolated `Accounts/<SHA256>` directory
 to `VoiceProfileStore`; unconfirmed accounts have no voice store. Profiles are
 excluded from backup and never enter a sync outbox. `VoiceProfiles` applies the
 synced forget date before loading, displaying or using a profile. The app
-offers every finished recording with words in a linked legacy transcript or a
-shared provider result. It checks the text with SpeechKit’s live sound-event
-rule before any download, and decodes with `OriginalAudio.pcm16`. The package owns
-duration and date eligibility, ordering and trust;
+offers every finished recording with its unfiltered transcripts, reads the archive
+through the session it started with, and decodes with `OriginalAudio.pcm16`. The
+package owns transcript, duration and date eligibility, ordering and trust;
 the app cancels history work when its partition changes.
 
 ### Diagnostics

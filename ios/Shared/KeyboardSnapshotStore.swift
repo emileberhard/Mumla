@@ -11,6 +11,11 @@ nonisolated struct KeyboardDictationSnapshot: Codable, Equatable, Sendable {
     let source: String
     let voices: VoiceSelection
     let ownVoice: OwnVoiceReference?
+
+    var withoutVoice: Self {
+        Self(owner: owner, request: request, plan: plan, archive: archive, expectedAccount: expectedAccount, source: source, voices: voices,
+             ownVoice: nil)
+    }
 }
 
 nonisolated struct KeyboardSnapshotStore: Sendable {
@@ -37,13 +42,20 @@ nonisolated struct KeyboardSnapshotStore: Sendable {
         try JSONEncoder().encode(snapshot).write(to: snapshotURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    func withdrawVoice() throws {
+        guard let snapshot = load(), snapshot.ownVoice != nil else { return }
+        try publish(snapshot.withoutVoice)
+    }
+
     func remove() throws {
         try Self.removeIfPresent(snapshotURL)
         try removeCopiedProfile()
     }
 
     private func removeCopiedProfile() throws {
-        try Self.removeIfPresent(directory.appending(path: "VoiceProfile.json"))
+        for name in ["VoiceProfile.json", "VoiceProfile.json.staged"] {
+            try Self.removeIfPresent(directory.appending(path: name))
+        }
     }
 
     private static func removeIfPresent(_ url: URL) throws {

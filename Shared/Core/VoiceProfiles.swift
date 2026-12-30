@@ -82,5 +82,5 @@ nonisolated struct VoiceHistoryOutcome: Sendable {
 nonisolated struct VoiceHistoryTrigger: Hashable {
     let partition: UUID
     let voices: VoiceSelection
-    let library: LibraryReceipt
+    let libraryCaughtUp: Bool
 }

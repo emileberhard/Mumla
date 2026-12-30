@@ -2,6 +2,7 @@ import SpeakerRecognition
 import DictationLibrary
 import Foundation
 import Observation
+import os
 import SpeechKit
 
 enum DictationProfileSource: Equatable {
@@ -390,20 +391,28 @@ final class UnifiedDictationLibrary {
     func voiceHistory() async throws -> [VoiceHistoryRecording] {
         guard let session = accountSession else { throw DictationLibraryError.accountUnavailable }
         try store.validateAccountSession(session)
-        let local = try await store.entries()
-        let archived = try await archive().entries()
+        let original: @Sendable (UUID) async throws -> Data = { [weak self] id in
+            guard let self, await self.accountSession == session else { throw CancellationError() }
+            return try await OriginalAudio.pcm16(from: self.original(for: id))
+        }
+        let unpublished = try await store.unpublishedEntries()
+        let recordings = OSAllocatedUnfairLock(initialState: Self.voiceHistory(in: unpublished, original: original))
+        _ = try await archive().projectChanges(since: nil, session: session) { entries, _ in
+            let published = Self.voiceHistory(in: entries, original: original)
+            recordings.withLock { $0.merge(published) { local, _ in local } }
+        }
         try store.validateAccountSession(session)
-        let spoken = Dictionary((local + archived).compactMap { entry in
-            entry.capture.finishedAt.flatMap { finishedAt in
-                entry.results.contains { $0.kind == .providerOutput && TranscriptSoundEvents.containsSpeech($0.text) }
-                    ? (entry.capture.id, (startedAt: entry.capture.startedAt, finishedAt: finishedAt)) : nil
-            }
-        }, uniquingKeysWith: { first, _ in first })
-        return spoken.map { id, times in
-            VoiceHistoryRecording(startedAt: times.startedAt, finishedAt: times.finishedAt) { [weak self] in
-                guard let self else { throw CancellationError() }
-                return try await OriginalAudio.pcm16(from: self.original(for: id))
-            }
+        return recordings.withLock { Array($0.values) }
+    }
+
+    private nonisolated static func voiceHistory(in entries: [DictationArchiveEntry],
+                                                 original: @escaping @Sendable (UUID) async throws -> Data) -> [UUID: VoiceHistoryRecording] {
+        entries.reduce(into: [:]) { recordings, entry in
+            guard let finishedAt = entry.capture.finishedAt, !entry.results.contains(where: { $0.delivery == .unfiltered }) else { return }
+            let id = entry.capture.id
+            recordings[id] = VoiceHistoryRecording(startedAt: entry.capture.startedAt, finishedAt: finishedAt,
+                                                   transcripts: entry.results.filter { $0.kind == .providerOutput }.map(\.text),
+                                                   linesAreSpeakerTurns: true) { try await original(id) }
         }
     }
 

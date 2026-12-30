@@ -15,7 +15,7 @@ import Testing
         #expect(try texts(in: history.container) == ["First"])
         #expect(fixture.events.values.first == .checking)
         #expect(fixture.events.values.contains(.received(captures: 1)))
-        #expect(fixture.events.values.last == .completed(changed: true))
+        #expect(fixture.events.values.suffix(2) == [.caughtUp, .completed(changed: true)])
 
         _ = try await SyntheticCapture.record("Pending", in: fixture.local)
         let before = await fixture.cloud.changesCalls

@@ -71,6 +71,12 @@ final class KeyboardSnapshotPublisher {
         return task
     }
 
+    func republish() {
+        publication?.cancel()
+        do { try store.withdrawVoice() } catch { remove() }
+        publish()
+    }
+
     private func remove() {
         publication?.cancel()
         do { try store.remove() } catch {

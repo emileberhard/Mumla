@@ -17,7 +17,8 @@ private enum SpeakerFixtures {
         let pcm = try await OriginalAudio.pcm16(from: url("en-teen-note"))
         _ = try await store.learn(from: (1...5).map { index in
             let startedAt = Date.now - Double(index) * 60
-            return VoiceHistoryRecording(startedAt: startedAt, finishedAt: startedAt + 30) { pcm }
+            return VoiceHistoryRecording(startedAt: startedAt, finishedAt: startedAt + 30, transcripts: ["Synthetic."],
+                                         linesAreSpeakerTurns: true) { pcm }
         })
         return try #require(try await store.profile().reference)
     }

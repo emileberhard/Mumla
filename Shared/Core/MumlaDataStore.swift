@@ -172,7 +172,7 @@ final class MumlaDataStore {
     private var accountLease: AccountPartitionLease?
     private(set) var library: UnifiedDictationLibrary?
     private(set) var voiceProfiles: VoiceProfileStore?
-    private(set) var libraryReceipt = LibraryReceipt.pending
+    private(set) var libraryCaughtUp = false
     private var legacyImportStore: MumlaDataStore?
     private var archiveMaintenanceTask: Task<Void, Never>?
     private let export = SingleFlight<URL>()
@@ -451,7 +451,7 @@ final class MumlaDataStore {
         let directory = AccountPartition.directory(root: rootDirectory, ownerID: ownerID)
         voiceProfiles?.retire()
         voiceProfiles = ownerID.map { _ in VoiceProfileStore(accountDirectory: directory) }
-        libraryReceipt = .pending
+        libraryCaughtUp = false
         let opened = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
         if ownerID != nil {
             do { try SharedHistoryProjection.mergeDuplicateRecordingsIfNeeded(in: opened) }
@@ -529,7 +529,7 @@ final class MumlaDataStore {
             onEvent: { [weak self, weak activity] event in
                 guard lease.isActive else { return }
                 activity?.handle(event)
-                self?.libraryReceipt.record(event)
+                if event == .caughtUp { self?.libraryCaughtUp = true }
             },
             onFailure: { [onPersistenceError] error in Task { @MainActor in onPersistenceError?(error) } })
     }
@@ -802,12 +802,14 @@ final class MumlaDataStore {
     }
 
     func voiceHistory() async throws -> [VoiceHistoryRecording] {
-        async let legacy = audioPersistence.spokenRecordings()
+        let partition = partitionID
+        async let legacy = audioPersistence.transcribedRecordings()
         let unified = try await library?.voiceHistory() ?? []
-        return try await legacy.compactMap { info in
+        return try await legacy.compactMap { info, transcripts in
             info.durationMilliseconds.map { milliseconds in
-                VoiceHistoryRecording(startedAt: info.createdAt.addingTimeInterval(-Double(milliseconds) / 1_000), finishedAt: info.createdAt) { [weak self] in
-                    guard let self else { throw CancellationError() }
+                VoiceHistoryRecording(startedAt: info.createdAt.addingTimeInterval(-Double(milliseconds) / 1_000), finishedAt: info.createdAt,
+                                      transcripts: transcripts, linesAreSpeakerTurns: true) { [weak self] in
+                    guard let self, await self.partitionID == partition else { throw CancellationError() }
                     return try await OriginalAudio.pcm16(from: self.audioFile(for: info.id))
                 }
             }

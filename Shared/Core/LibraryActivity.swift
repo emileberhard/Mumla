@@ -101,6 +101,7 @@ final class LibraryActivity {
         case .received(let captures):
             phase = .receiving(captures)
             if revealed { publish() }
+        case .caughtUp: break
         case .completed:
             lastSuccess = .now
             end()

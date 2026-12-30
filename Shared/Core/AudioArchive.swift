@@ -422,13 +422,13 @@ actor AudioRecordingPersistence {
 
     func retainOriginal(_ info: AudioRecordingInfo) throws { try archive.retain(info) }
 
-    func spokenRecordings() throws -> [AudioRecordingInfo] {
+    func transcribedRecordings() throws -> [(info: AudioRecordingInfo, transcripts: [String])] {
         let history = FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isShared && $0.audioRecordingID != nil })
-        let spoken = Set(try context.fetch(history).compactMap { entry in
-            TranscriptSoundEvents.containsSpeech(entry.text) ? entry.audioRecordingID : nil
-        })
+        let entries = Dictionary(grouping: try context.fetch(history), by: \.audioRecordingID)
         return try context.fetch(FetchDescriptor<AudioRecording>()).compactMap { recording in
-            spoken.contains(recording.id) ? recording.info.flatMap { $0.isUnified ? nil : $0 } : nil
+            guard let info = recording.info, !info.isUnified, let entries = entries[recording.id],
+                  entries.allSatisfy({ $0.unfilteredText == nil }) else { return nil }
+            return (info, entries.map(\.text))
         }
     }
 
