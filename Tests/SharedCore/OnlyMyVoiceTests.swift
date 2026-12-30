@@ -17,7 +17,7 @@ private enum SpeakerFixtures {
         let pcm = try await OriginalAudio.pcm16(from: url("en-teen-note"))
         _ = try await store.learn(from: (1...5).map { index in
             let startedAt = Date.now - Double(index) * 60
-            return VoiceHistoryRecording(startedAt: startedAt, finishedAt: startedAt + 30, transcripts: ["Synthetic."],
+            return VoiceHistoryRecording(id: UUID(), startedAt: startedAt, finishedAt: startedAt + 30, transcripts: ["Synthetic."],
                                          linesAreSpeakerTurns: true) { pcm }
         })
         return try #require(try await store.profile().reference)
@@ -138,7 +138,7 @@ struct VoiceSessionTests {
     private static func session(origin: URL, directory: URL, failures: OSAllocatedUnfairLock<[String]>, trusted: Bool,
                                 style: TranscriptStyle = .clean) async throws -> GrantedRealtimeTranscriptionSession {
         let store = VoiceProfileStore(accountDirectory: directory)
-        let ownVoice = trusted ? try #require(OwnVoice(try await SpeakerFixtures.speaker.value)) : try await store.voice(startedAt: .now)
+        let ownVoice = trusted ? try #require(OwnVoice(try await SpeakerFixtures.speaker.value)) : try await store.voice(recording: UUID(), startedAt: .now)
         try #require(ownVoice.isTrusted == trusted)
         let voice = OnlyMyVoice(voice: ownVoice) { stage, error in
             failures.withLock { $0.append("\(stage.rawValue):\(error.kind ?? error.typeName)") }

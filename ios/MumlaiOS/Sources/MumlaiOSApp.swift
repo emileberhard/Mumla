@@ -33,7 +33,7 @@ struct MumlaiOSApp: App {
             rootView
                 .modelContainer(coordinator.dataStore.container)
                 .id(coordinator.dataStore.partitionID)
-                .task(id: coordinator.settings.voiceHistoryTrigger, priority: .utility) { await coordinator.settings.learnVoiceFromHistory() }
+                .task(id: coordinator.settings.voiceUpkeepTrigger, priority: .utility) { await coordinator.settings.keepVoiceCurrent() }
 #endif
         }
 #if !MUMLA_SCREENSHOTS

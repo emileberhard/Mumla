@@ -33,7 +33,7 @@ final class DictationSettings {
         }
     }
 
-    private(set) var voiceHistoryLearnedAt: Date?
+    private(set) var voiceChangedAt: Date?
 
     init(access: MumlaAccess, dataStore: MumlaDataStore) {
         self.access = access
@@ -87,10 +87,10 @@ final class DictationSettings {
 
     private var voiceProfiles: VoiceProfiles { VoiceProfiles(preferences: preferences, dataStore: dataStore) }
 
-    func onlyMyVoice() async -> OnlyMyVoice? {
+    func onlyMyVoice(for recording: UUID) async -> OnlyMyVoice? {
         guard voices == .onlyMine else { return nil }
         do {
-            return try await voiceProfiles.voice { stage, error in
+            return try await voiceProfiles.voice(for: recording) { stage, error in
                 Task { @MainActor in
                     SharedDiagnostics.error("Voice filter failed; delivering everyone", category: "voice_filter",
                                             metadata: ["voice_filter_stage": stage.rawValue], error: error)
@@ -110,33 +110,52 @@ final class DictationSettings {
         }
     }
 
-    var voiceHistoryTrigger: VoiceHistoryTrigger { VoiceHistoryTrigger(partition: dataStore.partitionID, voices: voices, libraryCaughtUp: dataStore.libraryCaughtUp) }
+    var voiceUpkeepTrigger: VoiceUpkeepTrigger {
+        VoiceUpkeepTrigger(partition: dataStore.partitionID, voices: voices, libraryCaughtUp: dataStore.libraryCaughtUp,
+                           sharesDictations: dataStore.library?.confirmedSharesDictations == true)
+    }
 
-    func learnVoiceFromHistory() async {
-        guard voices == .onlyMine, dataStore.libraryCaughtUp else { return }
+    func keepVoiceCurrent() async {
         var pause = Duration.seconds(60)
         while !Task.isCancelled {
-            await searchHistoryForVoice()
+            await syncVoice()
+            if voices == .onlyMine, dataStore.libraryCaughtUp, await searchHistoryForVoice() { await syncVoice() }
             try? await Task.sleep(for: pause, clock: .continuous)
             pause = min(pause * 2, .seconds(3_600))
         }
     }
 
-    private func searchHistoryForVoice() async {
+    private func syncVoice() async {
         do {
-            guard let outcome = try await voiceProfiles.learnFromHistory() else { return }
-            voiceHistoryLearnedAt = .now
-            onChange?()
+            let sharesVoice = voices == .onlyMine && dataStore.library?.confirmedSharesDictations == true
+            if try await voiceProfiles.sync(sharingSamples: sharesVoice) { voiceChanged() }
+        } catch where error is CancellationError || Task.isCancelled {
+        } catch {
+            SharedDiagnostics.error("Voice could not be synced", category: "voice_filter", error: error)
+        }
+    }
+
+    private func voiceChanged() {
+        voiceChangedAt = .now
+        onChange?()
+    }
+
+    private func searchHistoryForVoice() async -> Bool {
+        do {
+            guard let outcome = try await voiceProfiles.learnFromHistory() else { return false }
+            voiceChanged()
             if outcome.history.unavailable > 0 {
                 SharedDiagnostics.warning("Learned voice from history with unavailable recordings", category: "voice_filter",
                                           measurements: outcome.measurements)
             } else {
                 SharedDiagnostics.info("Learned voice from history", category: "voice_filter", measurements: outcome.measurements)
             }
+            return outcome.isTrusted
         } catch where error is CancellationError || Task.isCancelled {
         } catch {
             SharedDiagnostics.error("Voice history could not be learned", category: "voice_filter", error: error)
         }
+        return false
     }
 
     func voiceProfileStatus() async -> VoiceProfileStatus? {
@@ -147,8 +166,9 @@ final class DictationSettings {
     }
 
     func forgetMyVoice() async throws {
-        defer { onChange?() }
+        defer { voiceChanged() }
         try await voiceProfiles.forget()
+        Task { await syncVoice() }
     }
 
     private func applyForgottenVoice() {

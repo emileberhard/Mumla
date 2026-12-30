@@ -84,7 +84,7 @@ struct MenuBarStatusLabel: View {
             .onReceive(NotificationCenter.default.publisher(for: .mumlaOpenSettingsRequested)) { _ in
                 openSettingsWindow()
             }
-            .task(id: coordinator.settings.voiceHistoryTrigger, priority: .utility) { await coordinator.settings.learnVoiceFromHistory() }
+            .task(id: coordinator.settings.voiceUpkeepTrigger, priority: .utility) { await coordinator.settings.keepVoiceCurrent() }
     }
 
     private func openSettingsWindow() {
@@ -338,7 +338,7 @@ private struct VoicesSection: View {
                 }
             }
         }
-        .task(id: coordinator.settings.voiceHistoryLearnedAt) { status = await coordinator.settings.voiceProfileStatus() }
+        .task(id: coordinator.settings.voiceChangedAt) { status = await coordinator.settings.voiceProfileStatus() }
     }
 }
 

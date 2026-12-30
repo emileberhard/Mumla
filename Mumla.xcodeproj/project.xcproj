@@ -775,6 +775,12 @@
           "build-phase": {
             "build-phase": "frameworks"
           }
+        },
+        {
+          "product-name": "VoiceLibrary",
+          "build-phase": {
+            "build-phase": "frameworks"
+          }
         }
       ],
       "build-settings": {
@@ -851,6 +857,12 @@
           "build-phase": {
             "build-phase": "frameworks"
           }
+        },
+        {
+          "product-name": "VoiceLibrary",
+          "build-phase": {
+            "build-phase": "frameworks"
+          }
         }
       ],
       "build-settings": {
@@ -922,6 +934,12 @@
         },
         {
           "product-name": "SpeakerRecognition",
+          "build-phase": {
+            "build-phase": "frameworks"
+          }
+        },
+        {
+          "product-name": "VoiceLibrary",
           "build-phase": {
             "build-phase": "frameworks"
           }

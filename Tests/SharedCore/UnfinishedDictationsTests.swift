@@ -581,7 +581,7 @@ private final class RecoveryBench {
                                onRecorded: @escaping @MainActor () -> Void = {}) -> UnfinishedDictations {
         UnfinishedDictations(
             dataStore: store, access: access, keyboard: keyboard,
-            settings: { DictationRequest(languages: ["en"], vocabulary: [], style: .clean) }, voice: { nil }, sleep: { try await clock.sleep($0) },
+            settings: { DictationRequest(languages: ["en"], vocabulary: [], style: .clean) }, voice: { _ in nil }, sleep: { try await clock.sleep($0) },
             onRecorded: onRecorded
         )
     }

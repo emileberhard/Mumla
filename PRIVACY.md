@@ -55,15 +55,24 @@ cannot change.
 ## Your voice
 
 With **Voices** set to **Only Mine**, the default, Mumla learns your voice so it
-can leave other people's words out of your dictations. On each device signed in
+can leave other people's words out of your dictations. On devices signed in
 to iCloud, a speaker model built into the app turns your speech from dictations
 in which it hears only one voice, including earlier recordings in your Mumla
 library, into a voice profile. To learn from an earlier recording that is only
 in iCloud, it downloads that recording. It keeps numbers describing how voices sound
 from up to 24 recent qualifying recordings. Those samples can include other
-people. Mumla uses the voice that clearly predominates. The profile stays on that device. It is
-not synced to iCloud, not included in device backups and never sent anywhere,
-so each of your devices learns your voice on its own.
+people. Mumla uses the voice that clearly predominates. The profile is not
+included in device backups.
+
+While **Sync Dictations Between Apps** is on, your devices share your voice
+through the private database of your iCloud account, so a new device knows it at
+once and other apps from the same developer that use this library can recognize
+you too. Only samples that match the predominant voice are shared, at most 24,
+each with the ID and time of its recording, in a field your device encrypts with
+keys from your iCloud Keychain. The predominant voice is normally yours; if
+someone else dictates more than you do, it can be theirs. With the setting off,
+Mumla shares no samples and each device learns your voice on its own. Nobody else
+receives them.
 
 While you dictate, Mumla compares the voices it hears with each other and,
 once learned, with your voice profile on the device. Once Mumla has learned
@@ -221,9 +230,10 @@ You can revoke the microphone, Input Monitoring,
 Accessibility or keyboard Full Access permissions, sign out of iCloud to keep
 everything on one device, and build Mumla yourself with your own services.
 Set **Voices** to **Everyone** to keep every voice and stop learning yours.
-**Forget My Voice** deletes your voice profile on all your devices, which learn
-it again from your next dictations. Deleting the iPhone app also deletes it; on
-a Mac, use Forget My Voice before deleting the app.
+**Forget My Voice** deletes your voice from iCloud and from each of your devices
+when it next connects, which learn it again from your next dictations. Deleting
+the iPhone app deletes only that iPhone's profile; use Forget My Voice first to
+delete it everywhere, also before deleting the app on a Mac.
 Turning something off stops its future use; it does not delete what providers,
 iCloud or Sentry already received. To have the access service forget your
 account, its usage and its purchases, email the address above.

@@ -225,10 +225,10 @@ enum AccessProbe {
         let store = VoiceProfileStore(accountDirectory: directory)
         _ = try await store.learn(from: (0..<5).map { index in
             let startedAt = Date.now.addingTimeInterval(Double(index - 30) * 60)
-            return VoiceHistoryRecording(startedAt: startedAt, finishedAt: startedAt.addingTimeInterval(30),
+            return VoiceHistoryRecording(id: UUID(), startedAt: startedAt, finishedAt: startedAt.addingTimeInterval(30),
                                          transcripts: ["Synthetic."], linesAreSpeakerTurns: true) { pcm }
         })
-        let voice = try await store.voice(startedAt: .now)
+        let voice = try await store.voice(recording: UUID(), startedAt: .now)
         guard voice.isTrusted else { throw UntrustedSyntheticVoice() }
         return OnlyMyVoice(voice: voice, onFailure: onFailure)
     }

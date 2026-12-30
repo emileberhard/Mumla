@@ -1,4 +1,5 @@
 import SpeakerRecognition
+import VoiceLibrary
 import CloudKit
 import DictationLibrary
 import Observation
@@ -172,6 +173,7 @@ final class MumlaDataStore {
     private var accountLease: AccountPartitionLease?
     private(set) var library: UnifiedDictationLibrary?
     private(set) var voiceProfiles: VoiceProfileStore?
+    private(set) var voiceSync: VoiceSync?
     private(set) var libraryCaughtUp = false
     private var legacyImportStore: MumlaDataStore?
     private var archiveMaintenanceTask: Task<Void, Never>?
@@ -451,6 +453,12 @@ final class MumlaDataStore {
         let directory = AccountPartition.directory(root: rootDirectory, ownerID: ownerID)
         voiceProfiles?.retire()
         voiceProfiles = ownerID.map { _ in VoiceProfileStore(accountDirectory: directory) }
+        voiceSync = nil
+        if syncsHistory, let ownerID, let voiceProfiles {
+            do {
+                voiceSync = try VoiceSync(containerIdentifier: Self.cloudContainerIdentifier, accountIdentifier: ownerID, profiles: voiceProfiles)
+            } catch { onPersistenceError?(error) }
+        }
         libraryCaughtUp = false
         let opened = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
         if ownerID != nil {
@@ -807,7 +815,7 @@ final class MumlaDataStore {
         let unified = try await library?.voiceHistory() ?? []
         return try await legacy.compactMap { info, transcripts in
             info.durationMilliseconds.map { milliseconds in
-                VoiceHistoryRecording(startedAt: info.createdAt.addingTimeInterval(-Double(milliseconds) / 1_000), finishedAt: info.createdAt,
+                VoiceHistoryRecording(id: info.id, startedAt: info.createdAt.addingTimeInterval(-Double(milliseconds) / 1_000), finishedAt: info.createdAt,
                                       transcripts: transcripts, linesAreSpeakerTurns: true) { [weak self] in
                     guard let self, await self.partitionID == partition else { throw CancellationError() }
                     return try await OriginalAudio.pcm16(from: self.audioFile(for: info.id))

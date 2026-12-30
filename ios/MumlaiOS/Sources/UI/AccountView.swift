@@ -170,7 +170,7 @@ private struct VoicesView: View {
                     }
             }
         }
-        .task(id: coordinator.settings.voiceHistoryLearnedAt) { status = await coordinator.settings.voiceProfileStatus() }
+        .task(id: coordinator.settings.voiceChangedAt) { status = await coordinator.settings.voiceProfileStatus() }
         .navigationTitle("Voices")
         .navigationBarTitleDisplayMode(.inline)
     }

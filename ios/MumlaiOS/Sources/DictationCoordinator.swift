@@ -190,7 +190,7 @@ final class DictationCoordinator {
     @ObservationIgnored private(set) lazy var unfinished = UnfinishedDictations(
         dataStore: dataStore, access: access, keyboard: CloudKitEnvironment.isIsolated ? nil : .keyboard,
         settings: { [unowned self] in settings.request },
-        voice: { [weak self] in await self?.settings.onlyMyVoice() },
+        voice: { [weak self] in await self?.settings.onlyMyVoice(for: $0) },
         onRecorded: { [weak self] in
             self?.savedNotice = nil
             self?.publishRecentTranscripts()

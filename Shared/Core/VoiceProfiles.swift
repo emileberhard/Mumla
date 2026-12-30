@@ -1,18 +1,26 @@
 import DictationLibrary
 import Foundation
 import SpeakerRecognition
+import VoiceLibrary
 
 struct VoiceProfiles {
     let preferences: CloudPreferenceStore
     let dataStore: MumlaDataStore
 
-    func voice(onFailure: @escaping @Sendable (VoiceFilterStage, DiagnosticError) -> Void) async throws -> OnlyMyVoice? {
+    func voice(for recording: UUID, onFailure: @escaping @Sendable (VoiceFilterStage, DiagnosticError) -> Void) async throws -> OnlyMyVoice? {
         guard let store = try await forgettingStore() else { return nil }
-        return OnlyMyVoice(voice: try await store.voice(startedAt: .now), onFailure: onFailure)
+        return OnlyMyVoice(voice: try await store.voice(recording: recording, startedAt: .now), onFailure: onFailure)
     }
 
     func reference() async throws -> OwnVoiceReference? {
         try await forgettingStore()?.profile().reference
+    }
+
+    func sync(sharingSamples: Bool) async throws -> Bool {
+        guard let store = try await forgettingStore(), let sync = dataStore.voiceSync else { return false }
+        let known = try await store.profile().reference
+        try await sync.sync(sharingSamples: sharingSamples)
+        return try await store.profile().reference != known
     }
 
     func learnFromHistory() async throws -> VoiceHistoryOutcome? {
@@ -79,8 +87,9 @@ nonisolated struct VoiceHistoryOutcome: Sendable {
     }
 }
 
-nonisolated struct VoiceHistoryTrigger: Hashable {
+nonisolated struct VoiceUpkeepTrigger: Hashable {
     let partition: UUID
     let voices: VoiceSelection
     let libraryCaughtUp: Bool
+    let sharesDictations: Bool
 }

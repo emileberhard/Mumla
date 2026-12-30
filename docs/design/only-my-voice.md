@@ -1,6 +1,7 @@
 # Only Mine
 
-Mumla defaults to Only Mine and learns its voice profile on the device. The
+Mumla defaults to Only Mine, learns the voice on the device and shares it between
+the user's devices through iCloud. The
 engine, its model, rules, calibration and profile persistence are owned by
 SpeechKit's optional `SpeakerRecognition` product; see the
 [speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/2.0.0/docs/speaker-recognition.md).
@@ -52,8 +53,17 @@ learning. Each qualifying recording contributes one sample to the newest
 supporting samples and a clear majority. A tie keeps everyone. Batch replay
 does not learn the recording again.
 
-A profile that is not trusted is rebuilt from the library: the first time on a
-device, after Forget My Voice, and after an update with a new speaker model,
+The voice is shared through SpeechKit's `VoiceLibrary`, which owns the record,
+merging and conflicts ([design](https://github.com/emileberhard/SpeechKit/blob/main/docs/speaker-recognition.md#sharing-the-voice)).
+Mumla owns consent and timing: samples are shared only with Only Mine and a
+confirmed Sync Dictations Between Apps, while a forget always travels.
+`keepVoiceCurrent` syncs when the account opens, when a setting it depends on
+changes, after learning from history, after Forget My Voice, and then along the
+same growing pauses as the history search. It runs beside dictation; no capture,
+transcript or upload waits for it.
+
+A profile that is still not trusted after that is rebuilt from the library: the first time on an
+account, after Forget My Voice, and after an update with a new speaker model,
 which discards the old profile. The search starts when the library's index has
 caught up with iCloud (`libraryCaughtUp`), because opening the library says
 nothing about what is in it. While the app runs it asks again after 1, 2, 4
@@ -136,8 +146,9 @@ result.
 - **Default:** Only Mine is the default for new and existing users, and the
   profile learns silently from ordinary one-voice dictations, earlier ones
   included; there is no
-  consent step (maintainer decision, 2026-11-06). The profile never leaves the
-  device, `PRIVACY.md` describes it, and Forget My Voice deletes it. The
+  consent step (maintainer decision, 2026-11-06). The voice syncs through the
+  user's iCloud with their dictations (maintainer decision, 2026-12-30),
+  `PRIVACY.md` describes it, and Forget My Voice deletes it everywhere. The
   choice syncs through KVS, so it applies on all of the user's devices.
 - **Settings:** a Voices picker (Only Mine, Everyone), the profile's status
   (Learning or Learned, which means trusted) and Forget My Voice.
@@ -147,8 +158,8 @@ result.
 
 ### Privacy
 
-`PRIVACY.md` describes the on-device profile, that it never leaves the device
-and how to delete it; that the provider may be asked to separate speakers; and
+`PRIVACY.md` describes the profile, what is shared through iCloud and how to
+delete it; that the provider may be asked to separate speakers; and
 that the service holds a stream's audio in memory until a few seconds after
 its transcript. Both microphone purpose strings say that Mumla recognizes the
 user's voice on the device. The App Store label counts only data that leaves
@@ -159,8 +170,9 @@ their notice to `THIRD_PARTY_NOTICES.md` and `LICENSES/`.
 
 The app supplies its verified account's isolated `Accounts/<SHA256>` directory
 to `VoiceProfileStore`; unconfirmed accounts have no voice store. Profiles are
-excluded from backup and never enter a sync outbox. `VoiceProfiles` applies the
-synced forget date before loading, displaying or using a profile. The app
+excluded from backup and never enter a sync outbox; `VoiceSync` belongs to the
+same account and refuses another. The key-value forget date remains for Mumla 2.5
+and older. `VoiceProfiles` applies it before loading, displaying or using a profile. The app
 offers every finished recording with its unfiltered transcripts, reads the archive
 through the session it started with, and decodes with `OriginalAudio.pcm16`. The
 package owns transcript, duration and date eligibility, ordering and trust;

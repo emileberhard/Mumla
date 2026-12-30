@@ -49,7 +49,7 @@ final class FlowCoordinator {
     @ObservationIgnored private(set) lazy var unfinished = UnfinishedDictations(
         dataStore: dataStore, access: access,
         settings: { [unowned self] in settings.request },
-        voice: { [weak self] in await self?.settings.onlyMyVoice() }
+        voice: { [weak self] in await self?.settings.onlyMyVoice(for: $0) }
     )
     var retries: TranscriptionRetries { unfinished.retries }
 

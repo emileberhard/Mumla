@@ -200,6 +200,8 @@ final class UnifiedDictationLibrary {
         DictationProfile(languages: languages(), dictionary: vocabulary())
     }
 
+    var confirmedSharesDictations: Bool { profile != nil && sharesDictations }
+
     var sharesDictations: Bool { archiveSave ?? profile?.archiveEnabled ?? true }
 
     func setSharesDictations(_ enabled: Bool) {
@@ -410,7 +412,7 @@ final class UnifiedDictationLibrary {
         entries.reduce(into: [:]) { recordings, entry in
             guard let finishedAt = entry.capture.finishedAt, !entry.results.contains(where: { $0.delivery == .unfiltered }) else { return }
             let id = entry.capture.id
-            recordings[id] = VoiceHistoryRecording(startedAt: entry.capture.startedAt, finishedAt: finishedAt,
+            recordings[id] = VoiceHistoryRecording(id: id, startedAt: entry.capture.startedAt, finishedAt: finishedAt,
                                                    transcripts: entry.results.filter { $0.kind == .providerOutput }.map(\.text),
                                                    linesAreSpeakerTurns: true) { try await original(id) }
         }

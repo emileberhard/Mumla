@@ -75,7 +75,7 @@ final class UnfinishedDictations {
     private let sources: [DictationInboxSource]
     private let launch: UUID
     private let settings: @MainActor () -> DictationRequest
-    private let voice: @MainActor () async -> OnlyMyVoice?
+    private let voice: @MainActor (UUID) async -> OnlyMyVoice?
     private let onRecorded: @MainActor () -> Void
     private let work = DictationLibraryWork(background: AppDictationBackgroundExecution(), onExpiration: {})
     private let passing = DictationLibraryWork(background: AppDictationBackgroundExecution(), onExpiration: {})
@@ -87,7 +87,7 @@ final class UnfinishedDictations {
 
     init(
         dataStore: MumlaDataStore, access: MumlaAccess, keyboard: DictationInbox? = nil, launch: UUID = UUID(),
-        settings: @escaping @MainActor () -> DictationRequest, voice: @escaping @MainActor () async -> OnlyMyVoice?,
+        settings: @escaping @MainActor () -> DictationRequest, voice: @escaping @MainActor (UUID) async -> OnlyMyVoice?,
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         onRecorded: @escaping @MainActor () -> Void = {}
     ) {
@@ -159,7 +159,7 @@ final class UnfinishedDictations {
     func begin(id: UUID = UUID(), dictation makeDictation: @MainActor (DictationRequest, Task<OnlyMyVoice?, Never>) -> GrantedDictation) async throws -> LiveDictation {
         let partition = dataStore.partitionID
         let owner = dataStore.partitionOwner
-        let profile = Task { await self.voice() }
+        let profile = Task { await self.voice(id) }
         let planned = await plannedCapture()
         let sessionOwner = owner == nil && dataStore.library != nil ? await access.sessionOwner : nil
         guard owner == nil || dataStore.partitionID == partition else { throw CancellationError() }
@@ -276,7 +276,7 @@ final class UnfinishedDictations {
         guard retries.claim(id) else { return }
         defer { retries.release(id) }
         try await dataStore.retranscribe(id, request: settings()) { [access, voice] original, request in
-            let outcome = await GrantedDictation.transcribe(original: original, request: request, grants: access, voice: await voice())
+            let outcome = await GrantedDictation.transcribe(original: original, request: request, grants: access, voice: await voice(id))
             if let failure = outcome.failure { throw failure }
             guard let result = outcome.spoken else { throw AudioArchiveError.noSpeech }
             return result
@@ -445,7 +445,7 @@ final class UnfinishedDictations {
             return error
         }
         let request = await currentRequest()
-        let voice = await voice()
+        let voice = await voice(entry.id)
         guard entry.owner == dataStore.partitionOwner else { return DictationLibraryError.accountChanged }
         let unsent = entry
         let sent = entry.sends
