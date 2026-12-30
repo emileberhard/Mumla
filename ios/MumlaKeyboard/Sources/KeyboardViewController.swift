@@ -57,7 +57,7 @@ final class KeyboardViewController: UIInputViewController {
         bridge.onTranscript = { [weak self] text in self?.insert(text) ?? false }
         bridge.documentIdentifier = { [weak self] in self?.documentIdentifier }
         bridge.startLocal = { [weak self] attempt in self?.startLocalDictation(attempt) }
-        bridge.stopLocal = { [weak self] in self?.runtime.stop() }
+        bridge.stopLocal = { [weak self] in self?.runtime.stop(insertingInto: self?.documentIdentifier) }
         bridge.cancelLocal = { [weak self] in self?.runtime.cancel() }
 
         let actions = KeyboardActions(

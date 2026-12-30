@@ -30,11 +30,15 @@ final class PageMicrophone: NSObject {
     private var loading: CheckedContinuation<Void, any Error>?
     private var isLoaded = false
     private var isOpen = false
+    private var moved = false
     private var generation = 0
 
     func warm(in host: UIView) {
         if let webView {
-            if webView.superview !== host { host.addSubview(webView) }
+            if webView.superview !== host {
+                moved = true
+                host.addSubview(webView)
+            }
             return
         }
         let configuration = WKWebViewConfiguration()
@@ -71,6 +75,18 @@ final class PageMicrophone: NSObject {
         } catch Failure.pageUnavailable {
             discard()
             return try await withinOpenTimeout { try await self.openOnce(in: host, builtIn: builtIn) }
+        }
+    }
+
+    func reopenIfMoved() async {
+        guard isOpen, moved else { return }
+        moved = false
+        let reopening = generation
+        do {
+            _ = try await call("await reopen(); return 0;")
+            CrashReporting.breadcrumb("Keyboard microphone reopened after a view change", category: "keyboard_capture")
+        } catch {
+            if isOpen, generation == reopening { onEnded?(reopening) }
         }
     }
 
@@ -128,8 +144,9 @@ final class PageMicrophone: NSObject {
 
     private func openPage(deviceID: String?) async throws -> PageOpened {
         generation += 1
+        moved = false
         let opening = generation
-        let result = try await call("return await open(deviceId, generation);", arguments: ["deviceId": deviceID ?? NSNull(), "generation": opening])
+        let result = try await call("return await open(deviceId, generation, 0);", arguments: ["deviceId": deviceID ?? NSNull(), "generation": opening])
         guard let values = result as? [String: Any], let rate = values["sampleRate"] as? Double, rate > 0 else { throw Failure.pageUnavailable }
         isOpen = true
         if Task.isCancelled {

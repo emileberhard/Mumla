@@ -39,14 +39,16 @@ the app normally starts no session.
 
 ### What blocks the keyboard, and what clears it
 
-`KeyboardRequirements` checks the first six reasons from scratch each time the
+The keyboard checks every reason except `microphone` from scratch each time the
 keyboard appears, the app reports a change or a dictation ends. The keyboard
 logs the reason whenever it offers Start Session, and the launch attempt
 carries it.
 
 | Reason | Set when | Cleared by |
 | --- | --- | --- |
-| `no_session` | the shared keychain has no unexpired access session | the app enrolling or renewing one |
+| `no_session` | the shared keychain has no access session | the app enrolling one |
+| `session_expired` | the access session has expired | the app enrolling a new one |
+| `session_unreadable` | the keychain item could not be read or decoded | a readable session |
 | `session_rejected` | the service answered 401 to this session | a different session in the keychain |
 | `no_snapshot` | the app never published for this account, or the account signed out | the next publication |
 | `account_changed` | snapshot and session belong to different accounts | the publication after the new account is confirmed |
@@ -77,6 +79,19 @@ arrives while opening is buffered and kept only for the generation that
 opened. Verified input goes straight to the journal while Only Mine loads.
 Stop flushes the opening audio. Cancel abandons the open or cancels pending
 delivery and resends. A device change or ended track stops recording.
+
+An untouched phone locks itself, which hides the keyboard, and a keyboard hidden
+for 2 seconds stops recording. `KeyboardScreenAwake` therefore plays a muted,
+nearly transparent looping video in the visible keyboard from the start of a
+recording to its end, because an extension cannot disable the idle timer.
+Locking the phone by hand still ends the recording.
+
+iOS can replace the keyboard's controller during a recording. The page then
+moves to the new view, where its `AudioContext` still reports `running` but no
+longer renders. Opening only the microphone again changes nothing, so the page
+rebuilds the whole audio graph on the same input and continues the same attempt.
+Another input or a failure ends it.
+
 After 60 seconds of finishing the keyboard is free again and late text goes to
 Transcripts only.
 
@@ -127,7 +142,7 @@ entry. It takes entries of its current partition that are `ready`, or still
 `writing` from an earlier boot or without a beat for a minute, so a keyboard that
 is recording is left alone. Passes run on activation, on the `captureReady`
 Darwin event, on the retry schedule and from a background refresh task that
-reschedules itself. Library captures go through
+reschedules itself and renews the access session. Library captures go through
 `DictationLibraryStore.adopt(folder:)` and are then resolved by ID, so a pass
 interrupted after the move resumes; local ones go through the audio archive.
 Entries without text get at most three possible sends in all. New entries
@@ -140,7 +155,9 @@ than 15 seconds or from another known boot.
 ## Delivery
 
 Every dictation carries an attempt ID and the `documentIdentifier` it started
-in. The producer, the app or `KeyboardRuntime`, writes one `DeliveryResult`. The
+in. Stop in the keyboard's own recording moves it to the document in front of the
+user, because a replaced controller reports a new identifier for the same field.
+The producer, the app or `KeyboardRuntime`, writes one `DeliveryResult`. The
 keyboard first saves the text in the attempt record, then delivers it, and only
 then waits for the original to be sealed, so a kill in between leaves the text
 for History. The delivery owner inserts it only into that document within 30

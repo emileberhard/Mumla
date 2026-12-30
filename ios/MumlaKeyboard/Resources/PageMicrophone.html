@@ -36,6 +36,7 @@ registerProcessor('capture', CaptureProcessor);
 let context = null;
 let stream = null;
 let node = null;
+let opening = 0;
 let generation = 0;
 let sequence = 0;
 let flushed = null;
@@ -70,27 +71,39 @@ navigator.mediaDevices.addEventListener('devicechange', async () => {
   if (stream && opened === generation && current !== devices) post({ type: 'ended', generation: opened });
 });
 
-async function open(deviceId, openGeneration) {
+function capture(deviceId) {
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      deviceId: deviceId ? { exact: deviceId } : undefined,
+      channelCount: 1,
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    },
+  });
+}
+
+async function open(deviceId, openGeneration, firstSequence) {
   await close();
+  const current = ++opening;
   generation = openGeneration;
-  sequence = 0;
+  sequence = firstSequence;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        deviceId: deviceId ? { exact: deviceId } : undefined,
-        channelCount: 1,
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    });
+    const opened = await capture(deviceId);
+    if (current !== opening) {
+      opened.getTracks().forEach((track) => track.stop());
+      throw new Error('superseded');
+    }
+    stream = opened;
     const track = stream.getAudioTracks()[0];
     track.onended = () => post({ type: 'ended', generation: openGeneration });
     devices = await inputIDs();
+    if (current !== opening) throw new Error('superseded');
     context = new AudioContext();
     const module = URL.createObjectURL(new Blob([processor], { type: 'application/javascript' }));
     await context.audioWorklet.addModule(module);
     URL.revokeObjectURL(module);
+    if (current !== opening) throw new Error('superseded');
     node = new AudioWorkletNode(context, 'capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
     node.port.onmessage = (event) => {
       if (event.data.flushed) {
@@ -102,11 +115,21 @@ async function open(deviceId, openGeneration) {
     context.createMediaStreamSource(stream).connect(node);
     node.connect(context.createMediaStreamDestination());
     await context.resume();
+    if (current !== opening) throw new Error('superseded');
     return { sampleRate: context.sampleRate, label: track.label };
   } catch (error) {
-    await close();
+    if (current === opening) await close();
     throw error;
   }
+}
+
+async function reopen() {
+  const [track] = stream.getAudioTracks();
+  const { sampleRate } = context;
+  const opened = await open(track.getSettings().deviceId, generation, sequence);
+  if (opened.label === track.label && opened.sampleRate === sampleRate) return;
+  await close();
+  throw new Error('another input');
 }
 
 async function flush() {
@@ -121,6 +144,7 @@ async function flush() {
 }
 
 async function close() {
+  opening++;
   if (stream) stream.getTracks().forEach((track) => track.stop());
   stream = null;
   if (node) node.port.onmessage = null;
