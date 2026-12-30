@@ -266,7 +266,8 @@ container `iCloud.emileberhard.WisprClone`.
 - The keyboard inserts with `textDocumentProxy`, without key clicks or haptics
   for transcript delivery. iOS keeps replaced controllers' views and bridges
   alive, sometimes without `viewWillDisappear`, so "active" never means "on
-  screen". Only the delivery owner inserts, into the attempt's own document
+  screen". Only the delivery owner inserts, into the attempt's own document,
+  which the keyboard's Stop moves to the field in front of the user,
   within `DictationBridge.resultFreshnessWindow`, writing a receipt once a
   visible controller accepts; otherwise Insert last dictation holds it as long.
   `just test-keyboard` covers delivery; `keyboard_delivery` breadcrumbs and

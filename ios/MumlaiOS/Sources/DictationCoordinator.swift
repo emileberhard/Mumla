@@ -854,7 +854,9 @@ final class DictationCoordinator {
 
     func recoverInBackground() async {
         KeyboardRefresh.schedule()
+        async let renewal: Void = access.refresh()
         await unfinished.retryInBackground()
+        await renewal
     }
 
     private func followKeyboardAccount() {

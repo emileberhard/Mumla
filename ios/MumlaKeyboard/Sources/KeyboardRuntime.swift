@@ -38,12 +38,16 @@ final class KeyboardRuntime {
     private(set) var level: Double = 0
     var onChange: (() -> Void)?
     weak var visibleController: UIViewController? {
-        didSet { scheduleHiddenStopIfNeeded() }
+        didSet {
+            scheduleHiddenStopIfNeeded()
+            continueInVisibleView()
+        }
     }
 
     private let launch = UUID()
     private let microphone = PageMicrophone()
     private let hold = KeyboardMediaHold()
+    private let awake = KeyboardScreenAwake()
     private var lifecycle = Lifecycle.idle { didSet { if lifecycle.phase != oldValue.phase { onChange?() } } }
     private var current: Attempt? {
         switch lifecycle {
@@ -87,7 +91,7 @@ final class KeyboardRuntime {
     private final class Attempt {
         let id: UUID
         let generation: Int
-        let documentIdentifier: UUID?
+        var documentIdentifier: UUID?
         let record: KeyboardAttemptRecord
         let writer: DictationCaptureWriter
         let dictation: GrantedDictation
@@ -178,6 +182,7 @@ final class KeyboardRuntime {
             ]
             lifecycle = .recording(attempt)
             scheduleHiddenStopIfNeeded()
+            continueInVisibleView()
             CrashReporting.breadcrumb("Keyboard capture began", category: "keyboard_capture",
                                       metadata: ["attempt": id.uuidString, "sample_rate": String(Int(opened.sampleRate)), "voices": snapshot.voices.rawValue])
         } catch {
@@ -194,7 +199,12 @@ final class KeyboardRuntime {
         }
     }
 
-    func stop(reason: StaticString = "user") {
+    func stop(insertingInto documentIdentifier: UUID?) {
+        if case .recording(let attempt) = lifecycle { attempt.documentIdentifier = documentIdentifier }
+        stop(reason: "user")
+    }
+
+    private func stop(reason: StaticString) {
         switch lifecycle {
         case .opening(var opening):
             guard opening.ending == nil else { return }
@@ -224,7 +234,7 @@ final class KeyboardRuntime {
     }
 
     private func requirements() throws(DictationRoute.LaunchReason) -> KeyboardRequirements {
-        try KeyboardRequirements(grants: .current(), rejectedSession: rejectedSession, snapshots: .shared, inbox: .keyboard)
+        try KeyboardRequirements(grants: .current(from: KeychainAccessSessionStore()), rejectedSession: rejectedSession, snapshots: .shared, inbox: .keyboard)
     }
 
     private func stop(_ id: UUID, reason: StaticString) {
@@ -271,6 +281,7 @@ final class KeyboardRuntime {
     private func leaveRecording(_ attempt: Attempt) {
         level = 0
         lifecycle = .finishing(attempt)
+        awake.release()
         hiddenStop?.cancel()
         hiddenStop = nil
         attempt.monitors.forEach { $0.cancel() }
@@ -378,6 +389,12 @@ final class KeyboardRuntime {
         guard AccessFailure(in: failure) == .allowanceExhausted, let defaults = DictationBridge.sharedDefaults else { return }
         KeyboardAccessState.spentThisMonth().write(to: defaults)
         DarwinNotifications.post(DictationBridge.Event.stateChanged)
+    }
+
+    private func continueInVisibleView() {
+        guard phase == .recording, let view = visibleController?.view else { return }
+        awake.hold(in: view)
+        Task { await microphone.reopenIfMoved() }
     }
 
     private func scheduleHiddenStopIfNeeded() {
