@@ -9,10 +9,13 @@ nonisolated struct KeyboardGrants: DictationGrants {
     let origin: URL
     let session: StoredAccessSession
 
-    static func current() -> KeyboardGrants? {
-        guard let origin = AccessWire.origin(in: .main),
-              let session = try? KeychainAccessSessionStore().load(), session.expiresAt > .now else { return nil }
-        return KeyboardGrants(origin: origin, session: session)
+    static func current(from store: any AccessSessionStore) throws(DictationRoute.LaunchReason) -> KeyboardGrants {
+        let stored: StoredAccessSession?
+        do { stored = try store.load() } catch { throw .sessionUnreadable }
+        guard let stored else { throw .noSession }
+        guard stored.expiresAt > .now else { throw .sessionExpired }
+        guard let origin = AccessWire.origin(in: .main) else { throw .noSession }
+        return KeyboardGrants(origin: origin, session: stored)
     }
 
     func grant(maximumAudioSeconds: Int) async throws -> AccessGrant {

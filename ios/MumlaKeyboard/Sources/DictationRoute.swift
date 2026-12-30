@@ -3,6 +3,8 @@ import Foundation
 nonisolated enum DictationRoute: Equatable, Sendable {
     enum LaunchReason: String, Codable, Error {
         case noSession = "no_session"
+        case sessionExpired = "session_expired"
+        case sessionUnreadable = "session_unreadable"
         case sessionRejected = "session_rejected"
         case noSnapshot = "no_snapshot"
         case accountChanged = "account_changed"

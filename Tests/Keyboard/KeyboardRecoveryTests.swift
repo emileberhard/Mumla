@@ -102,7 +102,6 @@ struct KeyboardRecoveryTests {
     @Test func eachBlockerClearsWhenItsCauseIsGone() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
-        #expect(fixture.blocker(session: nil) == .noSession)
         #expect(fixture.blocker(session: "s0", rejected: "s0") == .sessionRejected)
         #expect(fixture.blocker(session: "s1", rejected: "s0") == .noSnapshot)
 
@@ -112,6 +111,15 @@ struct KeyboardRecoveryTests {
         try fixture.store.publish(fixture.snapshot(owner: "first"), voiceProfile: nil)
         #expect(fixture.blocker(session: "s1", neededBytes: .max) == .storage)
         #expect(fixture.blocker(session: "s1") == nil)
+    }
+
+    @Test(arguments: [
+        (.success(nil), .noSession),
+        (.success(StoredAccessSession(token: "s0", expiresAt: .distantPast, account: "first", subject: UUID())), .sessionExpired),
+        (.failure(.unhandled(errSecInteractionNotAllowed)), .sessionUnreadable),
+    ] as [(Result<StoredAccessSession?, KeychainStore.KeychainError>, DictationRoute.LaunchReason)])
+    func theKeyboardSaysWhyItHasNoSession(stored: Result<StoredAccessSession?, KeychainStore.KeychainError>, reason: DictationRoute.LaunchReason) {
+        #expect(throws: reason) { try KeyboardGrants.current(from: StubSessionStore(stored: stored)) }
     }
 
     @Test func theTextIsSavedAndDeliveredWhileTheOriginalIsStillBeingSealed() async throws {
@@ -228,11 +236,9 @@ struct KeyboardRecoveryTests {
                 archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: .onlyMine)
         }
 
-        func blocker(session token: String?, rejected: String? = nil, neededBytes: Int64 = 1) -> DictationRoute.LaunchReason? {
-            let grants = token.map {
-                KeyboardGrants(origin: URL(string: "https://access.test")!,
-                               session: StoredAccessSession(token: $0, expiresAt: .now + 60, account: "first", subject: UUID()))
-            }
+        func blocker(session token: String, rejected: String? = nil, neededBytes: Int64 = 1) -> DictationRoute.LaunchReason? {
+            let grants = KeyboardGrants(origin: URL(string: "https://access.test")!,
+                                        session: StoredAccessSession(token: token, expiresAt: .now + 60, account: "first", subject: UUID()))
             do {
                 _ = try KeyboardRequirements(grants: grants, rejectedSession: rejected, snapshots: store,
                                              inbox: DictationInbox(root: root.appending(path: "KeyboardCaptures", directoryHint: .isDirectory)),
@@ -249,4 +255,12 @@ struct KeyboardRecoveryTests {
 
         func cleanUp() { try? FileManager.default.removeItem(at: root) }
     }
+}
+
+private struct StubSessionStore: AccessSessionStore {
+    let stored: Result<StoredAccessSession?, KeychainStore.KeychainError>
+
+    func load() throws -> StoredAccessSession? { try stored.get() }
+    func save(_ session: StoredAccessSession) {}
+    func delete() {}
 }

@@ -5,9 +5,8 @@ nonisolated struct KeyboardRequirements {
     let snapshot: KeyboardDictationSnapshot
     let inbox: DictationInbox
 
-    init(grants: KeyboardGrants?, rejectedSession: String?, snapshots: KeyboardSnapshotStore?, inbox: DictationInbox?,
+    init(grants: KeyboardGrants, rejectedSession: String?, snapshots: KeyboardSnapshotStore?, inbox: DictationInbox?,
          neededBytes: Int64 = DictationInbox.capacityBytes) throws(DictationRoute.LaunchReason) {
-        guard let grants else { throw .noSession }
         guard grants.session.token != rejectedSession else { throw .sessionRejected }
         guard let snapshot = snapshots?.load() else { throw .noSnapshot }
         guard snapshot.owner == grants.session.account else { throw .accountChanged }

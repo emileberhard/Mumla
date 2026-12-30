@@ -227,7 +227,7 @@ final class KeyboardRuntime {
     }
 
     private func requirements() throws(DictationRoute.LaunchReason) -> KeyboardRequirements {
-        try KeyboardRequirements(grants: .current(), rejectedSession: rejectedSession, snapshots: .shared, inbox: .keyboard)
+        try KeyboardRequirements(grants: .current(from: KeychainAccessSessionStore()), rejectedSession: rejectedSession, snapshots: .shared, inbox: .keyboard)
     }
 
     private func stop(_ id: UUID, reason: StaticString) {
