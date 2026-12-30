@@ -4,7 +4,7 @@ Mumla defaults to Only Mine, learns the voice on the device and shares it betwee
 the user's devices through iCloud. The
 engine, its model, rules, calibration and profile persistence are owned by
 SpeechKit's optional `SpeakerRecognition` product; see the
-[speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/2.0.0/docs/speaker-recognition.md).
+[speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/3.0.0/docs/speaker-recognition.md).
 Mumla owns the setting, access protocol, account partition,
 status wording, diagnostics and where everyone's text is retained.
 

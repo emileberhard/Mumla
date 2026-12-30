@@ -9,9 +9,9 @@ do not sponsor or endorse Mumla.
 | Distribution | Component | License and notices |
 | --- | --- | --- |
 | macOS and iOS apps, keyboard extension | [Sentry Cocoa SDK 9.17.1](https://github.com/getsentry/sentry-cocoa/tree/9.17.1) | MIT; [license](LICENSES/sentry-cocoa.txt) and [Sentry's third-party notices](LICENSES/sentry-cocoa-THIRD_PARTY_NOTICES.md) for KSCrash (MIT), Yandex LLC code (MIT), fishhook (BSD-3-Clause) and Apple Original Code (APSL 2.0) |
-| macOS and iOS apps, keyboard extension | [SpeechKit 2.0.0](https://github.com/emileberhard/SpeechKit/tree/2.0.0), including its `DictationLibrary` and `SpeakerRecognition` products | MIT; [license](LICENSES/SpeechKit.txt) |
+| macOS and iOS apps, keyboard extension | [SpeechKit 3.0.0](https://github.com/emileberhard/SpeechKit/tree/3.0.0), including its `DictationLibrary`, `SpeakerRecognition` and `VoiceLibrary` products | MIT; [license](LICENSES/SpeechKit.txt) |
 | macOS and iOS apps | [GrantKit 0.2.0](https://github.com/emileberhard/GrantKit/tree/95bf7f44c19e9ce8e2d0d311ab3a4af351893eb2) | MIT; [license](LICENSES/GrantKit.txt) |
-| macOS and iOS apps, keyboard extension | [ReDimNet2+ B6 speaker model](https://huggingface.co/lab260/redimnet2-plus/tree/8c27e7129ed1f532062e82f507c172ef70a4cfe5) by [LAB260](https://github.com/lab260ai/redimnet2-plus); converted to Core ML with [SpeechKit’s conversion script](https://github.com/emileberhard/SpeechKit/blob/2.0.0/scripts/convert-speaker-model) and stored at 16-bit precision | Apache 2.0, model code MIT; [notice](LICENSES/ReDimNet2-plus-NOTICE.md) and [license](LICENSES/Apache-2.0.txt) |
+| macOS and iOS apps, keyboard extension | [ReDimNet2+ B6 speaker model](https://huggingface.co/lab260/redimnet2-plus/tree/8c27e7129ed1f532062e82f507c172ef70a4cfe5) by [LAB260](https://github.com/lab260ai/redimnet2-plus); converted to Core ML with [SpeechKit’s conversion script](https://github.com/emileberhard/SpeechKit/blob/3.0.0/scripts/convert-speaker-model) and stored at 16-bit precision | Apache 2.0, model code MIT; [notice](LICENSES/ReDimNet2-plus-NOTICE.md) and [license](LICENSES/Apache-2.0.txt) |
 
 ## Apple Public Source License source availability
 
