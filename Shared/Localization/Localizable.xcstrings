@@ -3164,6 +3164,16 @@
         }
       }
     },
+    "Your voice is forgotten here. Keep Mumla until you're online, so it can delete your voice from iCloud too." : {
+      "localizations" : {
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din röst är glömd här. Behåll Mumla tills du är online, så att rösten tas bort från iCloud också."
+          }
+        }
+      }
+    },
     "Your words appear here" : {
       "localizations" : {
         "sv" : {

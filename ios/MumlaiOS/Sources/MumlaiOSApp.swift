@@ -46,6 +46,7 @@ struct MumlaiOSApp: App {
             switch newPhase {
             case .active:
                 coordinator.applicationDidBecomeActive()
+                Task { await coordinator.settings.syncVoice() }
                 if !CloudKitEnvironment.isIsolated { Task { await pro.reconcile() } }
             case .background:
                 coordinator.applicationDidEnterBackground()

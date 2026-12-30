@@ -5,7 +5,7 @@ the user's devices through iCloud. The
 engine, its model, rules, calibration and profile persistence are owned by
 SpeechKit's optional `SpeakerRecognition` product; see the
 [speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/2.0.0/docs/speaker-recognition.md).
-Mumla owns the setting, access protocol, account partition, synced forget date,
+Mumla owns the setting, access protocol, account partition,
 status wording, diagnostics and where everyone's text is retained.
 
 `AccessStream` decodes the service's `[offsetMs, durationMs]` word pairs into
@@ -17,8 +17,8 @@ offered, because the access service already holds it. It resolves the plain resu
 with an added wait of 4 seconds plus 5 milliseconds per second of admitted audio,
 capped at 6 seconds. Batch transcription uses the same package's one-shot filter and does not relearn replayed audio. Cancellation
 before delivery prevents handoff; teardown after delivery allows learning.
-Account changes retire the previous store before replacing it. Forget My Voice
-continues to sync `voiceForgottenAt`; earlier checks cannot filter or learn.
+Account changes retire the previous store before replacing it. After Forget My
+Voice, earlier checks cannot filter or learn.
 
 ### Recognition and learning
 
@@ -49,8 +49,8 @@ Learning requires a transcript with words that marks no other speaker and at
 least 5 seconds of speech. The standalone coherence check rejects mixed voices.
 A labelled reply with multiple speakers or a dropped label also prevents
 learning. Each qualifying recording contributes one sample to the newest
-24, including coherent mismatches. SpeechKit requires at least five
-supporting samples and a clear majority. A tie keeps everyone. Batch replay
+24; once a voice is trusted, only samples that match it. SpeechKit requires at
+least five supporting samples and a clear majority. A tie keeps everyone. Batch replay
 does not learn the recording again.
 
 The voice is shared through SpeechKit's `VoiceLibrary`, which owns the record,
@@ -171,8 +171,9 @@ their notice to `THIRD_PARTY_NOTICES.md` and `LICENSES/`.
 The app supplies its verified account's isolated `Accounts/<SHA256>` directory
 to `VoiceProfileStore`; unconfirmed accounts have no voice store. Profiles are
 excluded from backup and never enter a sync outbox; `VoiceSync` belongs to the
-same account and refuses another. The key-value forget date remains for Mumla 2.5
-and older. `VoiceProfiles` applies it before loading, displaying or using a profile. The app
+same account and refuses another. Its record and the local profile carry the
+forget date; the key-value date of Mumla 2.5 and older is not read, because it
+does not say whose voice was forgotten. The app
 offers every finished recording with its unfiltered transcripts, reads the archive
 through the session it started with, and decodes with `OriginalAudio.pcm16`. The
 package owns transcript, duration and date eligibility, ordering and trust;

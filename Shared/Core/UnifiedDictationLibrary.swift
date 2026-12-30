@@ -202,6 +202,13 @@ final class UnifiedDictationLibrary {
 
     var confirmedSharesDictations: Bool { profile != nil && sharesDictations }
 
+    func verifySharesDictations() async -> Bool {
+        guard let session = accountSession, sharesDictations else { return false }
+        _ = try? await store.refresh()
+        guard let verified = await store.verifiedProfile(), verified.accountIdentifier == session.accountIdentifier else { return false }
+        return accountSession == session && archiveSave != false && verified.profile.archiveEnabled
+    }
+
     var sharesDictations: Bool { archiveSave ?? profile?.archiveEnabled ?? true }
 
     func setSharesDictations(_ enabled: Bool) {

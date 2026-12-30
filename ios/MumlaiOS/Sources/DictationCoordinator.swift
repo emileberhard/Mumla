@@ -242,7 +242,10 @@ final class DictationCoordinator {
     }
 
     func forgetMyVoice() async {
-        do { try await settings.forgetMyVoice() } catch {
+        do {
+            guard try await !settings.forgetMyVoice() else { return }
+            lastErrorMessage = String(localized: "Your voice is forgotten here. Keep Mumla until you're online, so it can delete your voice from iCloud too.")
+        } catch {
             lastErrorMessage = String(localized: "Couldn't forget your voice. Try again.")
             CrashReporting.capture(message: "Voice profile could not be deleted", context: "voice_filter", error: error)
         }

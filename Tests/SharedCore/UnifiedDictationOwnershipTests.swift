@@ -22,6 +22,15 @@ import Testing
         #expect(try await store.ownership(ofCapture: id) == .held)
     }
 
+    @Test func sharingIsVerifiedAgainstWhatICloudSaysNow() async throws {
+        let (root, cloud, _, library) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(await library.verifySharesDictations())
+        await cloud.saveProfile(SyntheticCapture.profile(archiveEnabled: false))
+        #expect(library.confirmedSharesDictations)
+        #expect(await !library.verifySharesDictations())
+    }
+
     private func fixture() async throws -> (URL, SyntheticLibraryCloud, DictationLibraryStore, UnifiedDictationLibrary) {
         let root = URL.temporaryDirectory.appending(path: "SyntheticOwnership-\(UUID())")
         let cloud = SyntheticLibraryCloud(account: "account-a", profile: SyntheticCapture.profile())

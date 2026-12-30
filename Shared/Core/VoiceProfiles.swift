@@ -4,28 +4,26 @@ import SpeakerRecognition
 import VoiceLibrary
 
 struct VoiceProfiles {
-    let preferences: CloudPreferenceStore
     let dataStore: MumlaDataStore
 
     func voice(for recording: UUID, onFailure: @escaping @Sendable (VoiceFilterStage, DiagnosticError) -> Void) async throws -> OnlyMyVoice? {
-        guard let store = try await forgettingStore() else { return nil }
+        guard let store = dataStore.voiceProfiles else { return nil }
         return OnlyMyVoice(voice: try await store.voice(recording: recording, startedAt: .now), onFailure: onFailure)
     }
 
     func reference() async throws -> OwnVoiceReference? {
-        try await forgettingStore()?.profile().reference
+        try await dataStore.voiceProfiles?.profile().reference
     }
 
-    func sync(sharingSamples: Bool) async throws -> Bool {
-        guard let store = try await forgettingStore(), let sync = dataStore.voiceSync else { return false }
-        let known = try await store.profile().reference
-        try await sync.sync(sharingSamples: sharingSamples)
-        return try await store.profile().reference != known
+    func sync(sharesSamples: @escaping @MainActor () async -> Bool) async throws {
+        try await dataStore.voiceSync?.sync { await sharesSamples() }
     }
 
     func learnFromHistory() async throws -> VoiceHistoryOutcome? {
         let partition = dataStore.partitionID
-        guard let store = try await forgettingStore(), try await !store.profile().isTrusted else { return nil }
+        guard let store = dataStore.voiceProfiles else { return nil }
+        if let sync = dataStore.voiceSync, await !sync.hasReadICloud { return nil }
+        guard try await !store.profile().isTrusted else { return nil }
         let started = ContinuousClock.now
         let recordings: [VoiceHistoryRecording]
         do { recordings = try await dataStore.voiceHistory() } catch DictationLibraryError.accountChanged {
@@ -39,26 +37,12 @@ struct VoiceProfiles {
     }
 
     func status() async throws -> VoiceProfileStatus? {
-        guard let store = try await forgettingStore() else { return nil }
+        guard let store = dataStore.voiceProfiles else { return nil }
         return VoiceProfileStatus(try await store.profile())
     }
 
     func forget() async throws {
-        let date = max(forgottenAt ?? .distantPast, .now)
-        preferences.set(date, forKey: SharedPreferenceKey.voiceForgottenAt)
-        do { try await dataStore.voiceProfiles?.forget(learnedBefore: date) } catch VoiceFilterError.profileUnreadable {}
-    }
-
-    func applyForget() async throws {
-        _ = try await forgettingStore()
-    }
-
-    private var forgottenAt: Date? { preferences.date(forKey: SharedPreferenceKey.voiceForgottenAt) }
-
-    private func forgettingStore() async throws -> VoiceProfileStore? {
-        guard let store = dataStore.voiceProfiles else { return nil }
-        if let forgottenAt { try await store.forget(learnedBefore: forgottenAt) }
-        return store
+        do { try await dataStore.voiceProfiles?.forget(learnedBefore: .now) } catch VoiceFilterError.profileUnreadable {}
     }
 }
 

@@ -188,12 +188,19 @@ final class FlowCoordinator {
     }
 
     func forgetMyVoice() async {
-        do { try await settings.forgetMyVoice() } catch {
+        do {
+            guard try await !settings.forgetMyVoice() else { return }
+            showAlert(String(localized: "Your voice is forgotten here. Keep Mumla until you're online, so it can delete your voice from iCloud too."))
+        } catch {
             AppDiagnostics.error("Voice profile could not be deleted", category: "voice_filter", error: error)
-            let alert = NSAlert()
-            alert.messageText = String(localized: "Couldn't forget your voice. Try again.")
-            alert.runModal()
+            showAlert(String(localized: "Couldn't forget your voice. Try again."))
         }
+    }
+
+    private func showAlert(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
     }
 
     // MARK: - Setup

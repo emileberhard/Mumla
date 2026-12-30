@@ -233,7 +233,8 @@ Set **Voices** to **Everyone** to keep every voice and stop learning yours.
 **Forget My Voice** deletes your voice from iCloud and from each of your devices
 when it next connects, which learn it again from your next dictations. Deleting
 the iPhone app deletes only that iPhone's profile; use Forget My Voice first to
-delete it everywhere, also before deleting the app on a Mac.
+delete it everywhere, also before deleting the app on a Mac. If you are offline,
+Mumla tells you to keep the app until it has deleted your voice from iCloud.
 Turning something off stops its future use; it does not delete what providers,
 iCloud or Sentry already received. To have the access service forget your
 account, its usage and its purchases, email the address above.

@@ -85,7 +85,7 @@ final class DictationSettings {
 
     // MARK: - Only my voice
 
-    private var voiceProfiles: VoiceProfiles { VoiceProfiles(preferences: preferences, dataStore: dataStore) }
+    private var voiceProfiles: VoiceProfiles { VoiceProfiles(dataStore: dataStore) }
 
     func onlyMyVoice(for recording: UUID) async -> OnlyMyVoice? {
         guard voices == .onlyMine else { return nil }
@@ -103,7 +103,10 @@ final class DictationSettings {
     }
 
     func ownVoiceReference() async -> OwnVoiceReference? {
-        guard voices == .onlyMine else { return nil }
+        voices == .onlyMine ? await learnedVoice() : nil
+    }
+
+    private func learnedVoice() async -> OwnVoiceReference? {
         do { return try await voiceProfiles.reference() } catch {
             SharedDiagnostics.error("Voice profile unavailable", category: "voice_filter", error: error)
             return nil
@@ -125,14 +128,24 @@ final class DictationSettings {
         }
     }
 
-    private func syncVoice() async {
+    @discardableResult func syncVoice() async -> Bool {
+        let known = await learnedVoice()
+        let isSynced: Bool
         do {
-            let sharesVoice = voices == .onlyMine && dataStore.library?.confirmedSharesDictations == true
-            if try await voiceProfiles.sync(sharingSamples: sharesVoice) { voiceChanged() }
-        } catch where error is CancellationError || Task.isCancelled {
+            let library = dataStore.library
+            try await voiceProfiles.sync { [weak self] in
+                guard let self, voices == .onlyMine, let library, await library.verifySharesDictations() else { return false }
+                return voices == .onlyMine && dataStore.library === library
+            }
+            isSynced = true
         } catch {
-            SharedDiagnostics.error("Voice could not be synced", category: "voice_filter", error: error)
+            isSynced = false
+            if !(error is CancellationError), !Task.isCancelled {
+                SharedDiagnostics.error("Voice could not be synced", category: "voice_filter", error: error)
+            }
         }
+        if await learnedVoice() != known { voiceChanged() }
+        return isSynced
     }
 
     private func voiceChanged() {
@@ -165,19 +178,12 @@ final class DictationSettings {
         }
     }
 
-    func forgetMyVoice() async throws {
-        defer { voiceChanged() }
-        try await voiceProfiles.forget()
-        Task { await syncVoice() }
-    }
-
-    private func applyForgottenVoice() {
-        Task {
-            do { try await voiceProfiles.applyForget() } catch {
-                SharedDiagnostics.error("Voice profile could not be forgotten", category: "voice_filter", error: error)
-            }
-            onChange?()
+    func forgetMyVoice() async throws -> Bool {
+        do {
+            defer { voiceChanged() }
+            try await voiceProfiles.forget()
         }
+        return await syncVoice()
     }
 
     // MARK: - iCloud
@@ -202,7 +208,6 @@ final class DictationSettings {
             let synced = TranscriptStyle.stored(in: preferences)
             if synced != transcriptStyle { transcriptStyle = synced }
         }
-        if shouldSync(SharedPreferenceKey.voiceForgottenAt) { applyForgottenVoice() }
     }
 
     private func importLegacyVocabulary() {
