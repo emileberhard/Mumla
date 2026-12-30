@@ -204,7 +204,7 @@ final class UnifiedDictationLibrary {
 
     func verifySharesDictations() async -> Bool {
         guard let session = accountSession, sharesDictations else { return false }
-        _ = try? await store.refresh()
+        do { try await store.refresh() } catch { return false }
         guard let verified = await store.verifiedProfile(), verified.accountIdentifier == session.accountIdentifier else { return false }
         return accountSession == session && archiveSave != false && verified.profile.archiveEnabled
     }

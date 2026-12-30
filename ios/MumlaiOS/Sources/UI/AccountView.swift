@@ -159,6 +159,7 @@ private struct VoicesView: View {
                     LabeledContent("Your Voice") { Text(status.title) }
                 }
                 Button("Forget My Voice", role: .destructive) { confirmsForgetting = true }
+                    .disabled(status == nil)
                     .confirmationDialog("Mumla will learn your voice again from your next dictations.",
                                         isPresented: $confirmsForgetting, titleVisibility: .visible) {
                         Button("Forget My Voice", role: .destructive) {

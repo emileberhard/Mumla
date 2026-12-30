@@ -7,6 +7,7 @@ enum SharedPreferenceKey {
     static let dictationLanguages = "dictationLanguages"
     static let customVocabulary = "customVocabulary"
     static let voices = "voices"
+    static let legacyVoiceForgottenAt = "voiceForgottenAt"
     static let transcriptStyle = "transcriptStyle"
     static let wordSuggestions = "wordSuggestions"
 }
@@ -56,6 +57,14 @@ final class CloudPreferenceStore {
         }
         defaults.set(cloudValue, forKey: key)
         return cloudValue
+    }
+
+    var legacyVoiceForgottenAt: Date? {
+        (cloudStore?.object(forKey: SharedPreferenceKey.legacyVoiceForgottenAt) as? Double).map(Date.init(timeIntervalSince1970:))
+    }
+
+    func removeLegacyVoiceForgottenAt() {
+        cloudStore?.removeObject(forKey: SharedPreferenceKey.legacyVoiceForgottenAt)
     }
 
     func set(_ value: String, forKey key: String) {

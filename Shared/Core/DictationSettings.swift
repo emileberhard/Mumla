@@ -85,7 +85,7 @@ final class DictationSettings {
 
     // MARK: - Only my voice
 
-    private var voiceProfiles: VoiceProfiles { VoiceProfiles(dataStore: dataStore) }
+    private var voiceProfiles: VoiceProfiles { VoiceProfiles(preferences: preferences, dataStore: dataStore) }
 
     func onlyMyVoice(for recording: UUID) async -> OnlyMyVoice? {
         guard voices == .onlyMine else { return nil }
@@ -133,11 +133,10 @@ final class DictationSettings {
         let isSynced: Bool
         do {
             let library = dataStore.library
-            try await voiceProfiles.sync { [weak self] in
+            isSynced = try await voiceProfiles.sync { [weak self] in
                 guard let self, voices == .onlyMine, let library, await library.verifySharesDictations() else { return false }
                 return voices == .onlyMine && dataStore.library === library
             }
-            isSynced = true
         } catch {
             isSynced = false
             if !(error is CancellationError), !Task.isCancelled {
@@ -179,11 +178,12 @@ final class DictationSettings {
     }
 
     func forgetMyVoice() async throws -> Bool {
+        let partition = dataStore.partitionID
         do {
             defer { voiceChanged() }
             try await voiceProfiles.forget()
         }
-        return await syncVoice()
+        return await syncVoice() && dataStore.partitionID == partition
     }
 
     // MARK: - iCloud

@@ -327,6 +327,7 @@ private struct VoicesSection: View {
                 HStack {
                     if let status { Text(status.title) }
                     Button("Forget My Voice", role: .destructive) { confirmsForgetting = true }
+                        .disabled(status == nil)
                 }
             }
             .confirmationDialog("Mumla will learn your voice again from your next dictations.", isPresented: $confirmsForgetting) {

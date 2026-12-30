@@ -4,6 +4,7 @@ import SpeakerRecognition
 import VoiceLibrary
 
 struct VoiceProfiles {
+    let preferences: CloudPreferenceStore
     let dataStore: MumlaDataStore
 
     func voice(for recording: UUID, onFailure: @escaping @Sendable (VoiceFilterStage, DiagnosticError) -> Void) async throws -> OnlyMyVoice? {
@@ -15,8 +16,13 @@ struct VoiceProfiles {
         try await dataStore.voiceProfiles?.profile().reference
     }
 
-    func sync(sharesSamples: @escaping @MainActor () async -> Bool) async throws {
-        try await dataStore.voiceSync?.sync { await sharesSamples() }
+    func sync(sharesSamples: @escaping @MainActor () async -> Bool) async throws -> Bool {
+        guard let store = dataStore.voiceProfiles, let sync = dataStore.voiceSync else { return false }
+        let legacyForget = preferences.legacyVoiceForgottenAt
+        if let legacyForget { try await store.forget(learnedBefore: legacyForget) }
+        try await sync.sync { await sharesSamples() }
+        if legacyForget != nil, dataStore.voiceSync === sync { preferences.removeLegacyVoiceForgottenAt() }
+        return true
     }
 
     func learnFromHistory() async throws -> VoiceHistoryOutcome? {
@@ -42,7 +48,8 @@ struct VoiceProfiles {
     }
 
     func forget() async throws {
-        do { try await dataStore.voiceProfiles?.forget(learnedBefore: .now) } catch VoiceFilterError.profileUnreadable {}
+        guard let store = dataStore.voiceProfiles else { throw DictationLibraryError.accountUnavailable }
+        do { try await store.forget(learnedBefore: .now) } catch VoiceFilterError.profileUnreadable {}
     }
 }
 
