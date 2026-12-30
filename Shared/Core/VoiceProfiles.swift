@@ -18,10 +18,8 @@ struct VoiceProfiles {
 
     func sync(sharesSamples: @escaping @MainActor () async -> Bool) async throws -> Bool {
         guard let store = dataStore.voiceProfiles, let sync = dataStore.voiceSync else { return false }
-        let legacyForget = preferences.legacyVoiceForgottenAt
-        if let legacyForget { try await store.forget(learnedBefore: legacyForget) }
+        if let legacyForget = preferences.legacyVoiceForgottenAt { try await store.forget(learnedBefore: legacyForget) }
         try await sync.sync { await sharesSamples() }
-        if legacyForget != nil, dataStore.voiceSync === sync { preferences.removeLegacyVoiceForgottenAt() }
         return true
     }
 

@@ -63,10 +63,6 @@ final class CloudPreferenceStore {
         (cloudStore?.object(forKey: SharedPreferenceKey.legacyVoiceForgottenAt) as? Double).map(Date.init(timeIntervalSince1970:))
     }
 
-    func removeLegacyVoiceForgottenAt() {
-        cloudStore?.removeObject(forKey: SharedPreferenceKey.legacyVoiceForgottenAt)
-    }
-
     func set(_ value: String, forKey key: String) {
         defaults.set(value, forKey: key)
         cloudStore?.set(value, forKey: key)

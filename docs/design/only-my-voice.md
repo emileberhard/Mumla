@@ -172,8 +172,8 @@ The app supplies its verified account's isolated `Accounts/<SHA256>` directory
 to `VoiceProfileStore`; unconfirmed accounts have no voice store. Profiles are
 excluded from backup and never enter a sync outbox; `VoiceSync` belongs to the
 same account and refuses another. Its record and the local profile carry the
-forget date. The first sync moves a date that Mumla 2.5 or older left in iCloud's
-key-value store into them and removes it there. The app
+forget date. Every sync also applies the date that Mumla 2.5 and older write to
+iCloud's key-value store, for as long as a device may still run them. The app
 offers every finished recording with its unfiltered transcripts, reads the archive
 through the session it started with, and decodes with `OriginalAudio.pcm16`. The
 package owns transcript, duration and date eligibility, ordering and trust;
