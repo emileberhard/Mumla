@@ -9,7 +9,7 @@ struct KeyboardRecoveryTests {
     @Test func anUnconfirmedLaunchKeepsTheSnapshotAndConfirmationPublishesANewOne() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
-        try fixture.store.publish(fixture.snapshot(owner: "first", languages: ["sv"]), voiceProfile: nil)
+        try fixture.store.publish(fixture.snapshot(owner: "first", languages: ["sv"]))
         let publisher = fixture.publisher()
 
         publisher.follow(.unconfirmed, profile: nil)
@@ -23,15 +23,15 @@ struct KeyboardRecoveryTests {
     @Test func aConfirmedSignOutDeletesTheSnapshotAndTheVoice() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
-        let voice = fixture.root.appending(path: "voice.json")
-        try Data("{}".utf8).write(to: voice)
-        try fixture.store.publish(fixture.snapshot(owner: "first"), voiceProfile: voice)
-        #expect(FileManager.default.fileExists(atPath: fixture.store.voiceProfileURL.path))
+        let copied = fixture.store.directory.appending(path: "VoiceProfile.json")
+        try fixture.store.publish(fixture.snapshot(owner: "first"))
+        try Data("{}".utf8).write(to: copied)
+        #expect(try fixture.store.directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
 
         fixture.publisher().follow(.signedOut, profile: nil)
 
         #expect(fixture.store.load() == nil)
-        #expect(!FileManager.default.fileExists(atPath: fixture.store.voiceProfileURL.path))
+        #expect(!FileManager.default.fileExists(atPath: copied.path))
     }
 
     @Test func anAccountChangeDeletesTheOldSnapshotAndPublishesTheNewAccounts() async throws {
@@ -106,10 +106,10 @@ struct KeyboardRecoveryTests {
         #expect(fixture.blocker(session: "s0", rejected: "s0") == .sessionRejected)
         #expect(fixture.blocker(session: "s1", rejected: "s0") == .noSnapshot)
 
-        try fixture.store.publish(fixture.snapshot(owner: "second"), voiceProfile: nil)
+        try fixture.store.publish(fixture.snapshot(owner: "second"))
         #expect(fixture.blocker(session: "s1") == .accountChanged)
 
-        try fixture.store.publish(fixture.snapshot(owner: "first"), voiceProfile: nil)
+        try fixture.store.publish(fixture.snapshot(owner: "first"))
         #expect(fixture.blocker(session: "s1", neededBytes: .max) == .storage)
         #expect(fixture.blocker(session: "s1") == nil)
     }
@@ -194,7 +194,7 @@ struct KeyboardRecoveryTests {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
         let snapshot = try fixture.snapshot(owner: "first")
-        try fixture.store.publish(snapshot, voiceProfile: nil)
+        try fixture.store.publish(snapshot)
         var stored = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: fixture.store.snapshotURL)) as? [String: Any])
         stored["account"] = "first"
         try JSONSerialization.data(withJSONObject: stored).write(to: fixture.store.snapshotURL)
@@ -217,7 +217,7 @@ struct KeyboardRecoveryTests {
             KeyboardSnapshotPublisher(store: store, snapshot: { owner in
                 await Task.yield()
                 return try self.snapshot(owner: owner, languages: self.languages)
-            }, voiceProfile: { nil })
+            })
         }
 
         func snapshot(owner: String, languages: [String] = ["en"]) throws -> KeyboardDictationSnapshot {
@@ -225,7 +225,7 @@ struct KeyboardRecoveryTests {
                 owner: owner, request: DictationRequest(languages: languages, vocabulary: ["Example"], style: .clean),
                 plan: DictationPlan(unverifiedProfile: DictationProfile(languages: languages, dictionary: ["Example"]), context: .prose,
                                     capabilities: try UnifiedDictationLibrary.capabilities(style: .clean)),
-                archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: .onlyMine)
+                archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: .onlyMine, ownVoice: nil)
         }
 
         func blocker(session token: String?, rejected: String? = nil, neededBytes: Int64 = 1) -> DictationRoute.LaunchReason? {

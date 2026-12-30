@@ -387,13 +387,23 @@ final class UnifiedDictationLibrary {
         }
     }
 
-    func localOriginals() async throws -> [VoiceHistoryRecording] {
+    func voiceHistory() async throws -> [VoiceHistoryRecording] {
         guard let session = accountSession else { throw DictationLibraryError.accountUnavailable }
         try store.validateAccountSession(session)
-        return try await store.entries().compactMap { entry in
-            guard let url = entry.originalURL, let finishedAt = entry.capture.finishedAt,
-                  entry.results.contains(where: { $0.kind == .providerOutput && TranscriptSoundEvents.containsSpeech($0.text) }) else { return nil }
-            return VoiceHistoryRecording(url: url, startedAt: entry.capture.startedAt, finishedAt: finishedAt)
+        let local = try await store.entries()
+        let archived = try await archive().entries()
+        try store.validateAccountSession(session)
+        let spoken = Dictionary((local + archived).compactMap { entry in
+            entry.capture.finishedAt.flatMap { finishedAt in
+                entry.results.contains { $0.kind == .providerOutput && TranscriptSoundEvents.containsSpeech($0.text) }
+                    ? (entry.capture.id, (startedAt: entry.capture.startedAt, finishedAt: finishedAt)) : nil
+            }
+        }, uniquingKeysWith: { first, _ in first })
+        return spoken.map { id, times in
+            VoiceHistoryRecording(startedAt: times.startedAt, finishedAt: times.finishedAt) { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await OriginalAudio.pcm16(from: self.original(for: id))
+            }
         }
     }
 

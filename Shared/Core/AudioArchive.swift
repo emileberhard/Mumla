@@ -1,4 +1,3 @@
-import SpeakerRecognition
 import SpeechKit
 import CloudKit
 import CryptoKit
@@ -423,16 +422,13 @@ actor AudioRecordingPersistence {
 
     func retainOriginal(_ info: AudioRecordingInfo) throws { try archive.retain(info) }
 
-    func localOriginals() throws -> [VoiceHistoryRecording] {
+    func spokenRecordings() throws -> [AudioRecordingInfo] {
         let history = FetchDescriptor<HistoryEntry>(predicate: #Predicate { !$0.isShared && $0.audioRecordingID != nil })
         let spoken = Set(try context.fetch(history).compactMap { entry in
             TranscriptSoundEvents.containsSpeech(entry.text) ? entry.audioRecordingID : nil
         })
         return try context.fetch(FetchDescriptor<AudioRecording>()).compactMap { recording in
-            guard spoken.contains(recording.id), let info = recording.info, !info.isUnified, let milliseconds = info.durationMilliseconds,
-                  let url = archive.localAudioURL(info) else { return nil }
-            return VoiceHistoryRecording(url: url, startedAt: info.createdAt.addingTimeInterval(-Double(milliseconds) / 1_000),
-                                         finishedAt: info.createdAt)
+            spoken.contains(recording.id) ? recording.info.flatMap { $0.isUnified ? nil : $0 } : nil
         }
     }
 

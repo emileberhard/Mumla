@@ -253,7 +253,7 @@ actor GrantedRealtimeTranscriptionSession: RealtimeTranscriptionSession {
         voice = await profile?.value
         do {
             voiceCheck = try voice.map { voice in
-                try VoiceCheck(profile: voice.profile, store: voice.store, startedAt: voice.startedAt) { stage, failure in
+                try VoiceCheck(voice: voice.voice) { stage, failure in
                     voice.onFailure(stage, DiagnosticError(failure))
                 }
             }

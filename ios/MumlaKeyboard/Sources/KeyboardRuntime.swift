@@ -148,7 +148,7 @@ final class KeyboardRuntime {
         do { requirements = try self.requirements() } catch { throw .blocked }
         lifecycle = .opening(Opening(id: id))
         let snapshot = requirements.snapshot
-        let voice = snapshot.voices == .onlyMine ? Task { await Self.voice(attempt: id) } : nil
+        let voice = snapshot.ownVoice.flatMap(OwnVoice.init).map { Self.onlyMyVoice($0, attempt: id) }
         do {
             let entry = DictationEntry(id: id, startedAt: .now, archive: snapshot.archive, owner: snapshot.owner, state: .writing,
                                        lease: .current(launch: launch))
@@ -161,7 +161,7 @@ final class KeyboardRuntime {
             guard let format = OriginalAudio.pcm16Format(sampleRate: Int(opened.sampleRate)) else { throw PageMicrophone.Failure.pageUnavailable }
             try writer.configure(format: format)
             let dictation = GrantedDictation.live(request: snapshot.request, grants: requirements.grants,
-                                                  grant: GrantedDictation.requestGrant(from: requirements.grants), voice: voice) { [weak self] in
+                                                  grant: GrantedDictation.requestGrant(from: requirements.grants), voice: Task { voice }) { [weak self] in
                 Task { @MainActor in self?.stop(id, reason: "audio_limit") }
             }
             let attempt = Attempt(id: id, generation: opened.generation, documentIdentifier: documentIdentifier,
@@ -181,11 +181,8 @@ final class KeyboardRuntime {
             CrashReporting.breadcrumb("Keyboard capture began", category: "keyboard_capture",
                                       metadata: ["attempt": id.uuidString, "sample_rate": String(Int(opened.sampleRate)), "voices": snapshot.voices.rawValue])
         } catch {
-            voice?.cancel()
             await microphone.close()
             hold.release()
-            _ = await voice?.value
-            Self.removeVoice(id)
             try? requirements.inbox.remove(id)
             guard case .opening(let opening) = lifecycle else { return }
             lifecycle = .idle
@@ -308,7 +305,6 @@ final class KeyboardRuntime {
 
     private func end(_ attempt: Attempt) {
         attempt.beat?.cancel()
-        Self.removeVoice(attempt.id)
         release(attempt)
     }
 
@@ -414,29 +410,10 @@ final class KeyboardRuntime {
         return finished
     }
 
-    private nonisolated static func voiceDirectory(_ attempt: UUID) -> URL {
-        FileManager.default.temporaryDirectory.appending(path: "KeyboardVoice", directoryHint: .isDirectory)
-            .appending(path: attempt.uuidString, directoryHint: .isDirectory)
-    }
-
-    private static func removeVoice(_ attempt: UUID) {
-        try? FileManager.default.removeItem(at: voiceDirectory(attempt))
-    }
-
-    private static func voice(attempt: UUID) async -> OnlyMyVoice? {
-        guard let source = KeyboardSnapshotStore.shared?.voiceProfileURL, FileManager.default.fileExists(atPath: source.path) else { return nil }
-        let directory = voiceDirectory(attempt)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: source, to: directory.appending(path: "VoiceProfile.json"))
-            let store = VoiceProfileStore(accountDirectory: directory)
-            return OnlyMyVoice(profile: try await store.profile(), store: store, startedAt: .now) { stage, error in
-                CrashReporting.capture(message: "Voice filter failed; delivering everyone", context: "voice_filter", error: error,
-                                       metadata: ["voice_filter_stage": stage.rawValue, "attempt": attempt.uuidString])
-            }
-        } catch {
-            CrashReporting.capture(message: "Voice profile unavailable", context: "voice_filter", error: error)
-            return nil
+    private static func onlyMyVoice(_ voice: OwnVoice, attempt: UUID) -> OnlyMyVoice {
+        OnlyMyVoice(voice: voice) { stage, error in
+            CrashReporting.capture(message: "Voice filter failed; delivering everyone", context: "voice_filter", error: error,
+                                   metadata: ["voice_filter_stage": stage.rawValue, "attempt": attempt.uuidString])
         }
     }
 }

@@ -8,6 +8,18 @@ nonisolated enum LibraryReceiveEvent: Equatable, Sendable {
     case failed(LibraryFailure)
 }
 
+nonisolated enum LibraryReceipt: Hashable, Sendable {
+    case pending, failed, completed
+
+    mutating func record(_ event: LibraryReceiveEvent) {
+        switch event {
+        case .completed: self = .completed
+        case .failed where self == .pending: self = .failed
+        case .checking, .received, .failed: break
+        }
+    }
+}
+
 nonisolated struct LibraryFailure: Equatable, Sendable {
     let message: String
     let metadata: [String: String]

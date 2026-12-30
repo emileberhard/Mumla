@@ -1,5 +1,6 @@
 import DictationLibrary
 import Foundation
+import SpeakerRecognition
 
 nonisolated struct KeyboardDictationSnapshot: Codable, Equatable, Sendable {
     let owner: String
@@ -9,6 +10,7 @@ nonisolated struct KeyboardDictationSnapshot: Codable, Equatable, Sendable {
     let expectedAccount: String?
     let source: String
     let voices: VoiceSelection
+    let ownVoice: OwnVoiceReference?
 }
 
 nonisolated struct KeyboardSnapshotStore: Sendable {
@@ -20,28 +22,28 @@ nonisolated struct KeyboardSnapshotStore: Sendable {
     }
 
     var snapshotURL: URL { directory.appending(path: "snapshot.json") }
-    var voiceProfileURL: URL { directory.appending(path: "VoiceProfile.json") }
 
     func load() -> KeyboardDictationSnapshot? {
         try? JSONDecoder().decode(KeyboardDictationSnapshot.self, from: Data(contentsOf: snapshotURL))
     }
 
-    func publish(_ snapshot: KeyboardDictationSnapshot, voiceProfile: URL?) throws {
+    func publish(_ snapshot: KeyboardDictationSnapshot) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if snapshot.voices == .onlyMine, let voiceProfile, FileManager.default.fileExists(atPath: voiceProfile.path) {
-            let staged = directory.appending(path: "VoiceProfile.json.staged")
-            try? FileManager.default.removeItem(at: staged)
-            try FileManager.default.copyItem(at: voiceProfile, to: staged)
-            _ = try FileManager.default.replaceItemAt(voiceProfileURL, withItemAt: staged)
-        } else {
-            try Self.removeIfPresent(voiceProfileURL)
-        }
+        var excluded = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try excluded.setResourceValues(values)
+        try removeCopiedProfile()
         try JSONEncoder().encode(snapshot).write(to: snapshotURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     func remove() throws {
         try Self.removeIfPresent(snapshotURL)
-        try Self.removeIfPresent(voiceProfileURL)
+        try removeCopiedProfile()
+    }
+
+    private func removeCopiedProfile() throws {
+        try Self.removeIfPresent(directory.appending(path: "VoiceProfile.json"))
     }
 
     private static func removeIfPresent(_ url: URL) throws {

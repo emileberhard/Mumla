@@ -174,7 +174,7 @@ nonisolated final class GrantedDictation: Sendable {
             return .failed(error, model: model)
         }
         let seconds = (samples + AccessGrant.sampleRate - 1) / AccessGrant.sampleRate
-        let filtering = voice?.profile.isTrusted == true && samples <= VoiceCheck.maximumSamples ? voice : nil
+        let filtering = voice?.voice.isTrusted == true && samples <= VoiceCheck.maximumSamples ? voice : nil
         var unclaimed = unclaimed
         var attempt = 1
         while true {
@@ -245,8 +245,8 @@ nonisolated final class GrantedDictation: Sendable {
     }
 
     @concurrent private static func filter(_ reply: AccessStreamReply, pcm: Data, voice: OnlyMyVoice) async -> AccessTranscript {
-        let result = await VoiceCheck.filter(pcm16: pcm, phrases: reply.phrases, everyone: reply.text, linesAreSpeakerTurns: true, profile: voice.profile,
-                                             store: voice.store, startedAt: voice.startedAt) { stage, failure in
+        let result = await VoiceCheck.filter(pcm16: pcm, phrases: reply.phrases, everyone: reply.text, linesAreSpeakerTurns: true,
+                                             voice: voice.voice) { stage, failure in
             voice.onFailure(stage, DiagnosticError(failure))
         }
         return AccessTranscript(text: result.text, voices: result.outcome,

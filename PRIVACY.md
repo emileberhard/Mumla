@@ -57,8 +57,9 @@ cannot change.
 With **Voices** set to **Only Mine**, the default, Mumla learns your voice so it
 can leave other people's words out of your dictations. On each device signed in
 to iCloud, a speaker model built into the app turns your speech from dictations
-in which it hears only one voice, including earlier recordings still on that
-device, into a voice profile. It keeps numbers describing how voices sound
+in which it hears only one voice, including earlier recordings in your Mumla
+library, into a voice profile. To learn from an earlier recording that is only
+in iCloud, it downloads that recording. It keeps numbers describing how voices sound
 from up to 24 recent qualifying recordings. Those samples can include other
 people. Mumla uses the voice that clearly predominates. The profile stays on that device. It is
 not synced to iCloud, not included in device backups and never sent anywhere,
@@ -123,7 +124,7 @@ most recent ones for the keyboard. The keyboard needs Full Access to reach that
 container and the Mumla sign-in the app shares with it through the device's
 keychain, which lets it transcribe its own recordings. For that the app also
 copies your languages, dictionary, transcript style and, with Only Mine on,
-your voice profile into the container. The keyboard does not read the text
+a summary of your voice from the profile into the container. The keyboard does not read the text
 around the cursor or what you type with other keyboards. It remembers which
 app it is typing in, so that Mumla can return you there after starting a
 session, and the identifier iOS gives the text field a dictation started in, so

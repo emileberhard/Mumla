@@ -172,10 +172,10 @@ final class DictationCoordinator {
     private var livenessTask: Task<Void, Never>?
     private var keyboardAccountTask: Task<Void, Never>?
     @ObservationIgnored private lazy var keyboardSnapshots = KeyboardSnapshotStore.shared.map { store in
-        KeyboardSnapshotPublisher(store: store, snapshot: { [weak self] owner in
+        KeyboardSnapshotPublisher(store: store) { [weak self] owner in
             guard let self else { throw CancellationError() }
             return try await keyboardSnapshot(owner: owner)
-        }, voiceProfile: { [weak self] in self?.dataStore.voiceProfileFile })
+        }
     }
     private var currentAttempt: LaunchAttempt?
     private var sessionEndTask: Task<Void, Never>?
@@ -873,6 +873,7 @@ final class DictationCoordinator {
 
     private func keyboardSnapshot(owner: String) async throws -> KeyboardDictationSnapshot {
         let prepared = try await dataStore.openedLibrary()?.capturePlan(context: .prose)
+        let ownVoice = await settings.ownVoiceReference()
         guard dataStore.partitionOwner == owner else { throw CancellationError() }
         if let prepared {
             return KeyboardDictationSnapshot(
@@ -880,7 +881,7 @@ final class DictationCoordinator {
                 request: DictationRequest(languages: prepared.plan.languages, vocabulary: prepared.plan.dictionary,
                                           style: TranscriptStyle(plan: prepared.plan, fallback: settings.transcriptStyle)),
                 plan: prepared.plan, archive: prepared.plan.archiveEnabled ? .library : .local, expectedAccount: prepared.account,
-                source: UnifiedDictationLibrary.source, voices: settings.voices
+                source: UnifiedDictationLibrary.source, voices: settings.voices, ownVoice: ownVoice
             )
         }
         let request = settings.request
@@ -889,7 +890,7 @@ final class DictationCoordinator {
         return KeyboardDictationSnapshot(
             owner: owner,
             request: request,
-            plan: plan, archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: settings.voices
+            plan: plan, archive: .local, expectedAccount: nil, source: UnifiedDictationLibrary.source, voices: settings.voices, ownVoice: ownVoice
         )
     }
 

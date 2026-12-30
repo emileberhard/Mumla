@@ -11,13 +11,16 @@ struct UnifiedDictationArchiveTests {
     @Test @MainActor func archivedJournalYieldsAMeasurableOriginalAndMergesResultVersions() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("UnifiedAppIntegration-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let library = try DictationLibraryStore(directory: directory, source: "synthetic-app-integration", capacityBytes: 16 * 1_024 * 1_024, cloud: ArchiveFixtureCloud())
+        let cloud = ArchiveFixtureCloud()
+        let library = try DictationLibraryStore(directory: directory, source: "synthetic-app-integration", capacityBytes: 16 * 1_024 * 1_024, cloud: cloud)
         _ = try await library.refresh()
         var profile = DictationProfile(languages: ["en", "sv"], dictionary: ["Mumla"])
         profile.archiveEnabled = true
         let plan = DictationPlan(unverifiedProfile: profile, context: .prose, capabilities: try UnifiedDictationLibrary.capabilities(style: .clean))
         let capture = try await library.beginCapture(plan: plan)
-        let host = UnifiedDictationLibrary(store: library, rootDirectory: directory, background: TestDictationBackgroundExecution(), languages: { [] }, vocabulary: { [] }, transcriptStyle: { .clean },
+        let host = UnifiedDictationLibrary(store: library,
+            makeArchive: { try DictationArchive(directory: $0.appending(path: "archive"), capacityBytes: 16 * 1_024 * 1_024, cloud: cloud) },
+            rootDirectory: directory, background: TestDictationBackgroundExecution(), languages: { [] }, vocabulary: { [] }, transcriptStyle: { .clean },
             onAccountChange: { _ in }, onCapturesChanged: {})
         let writer = try OriginalAudioWriter(capture)
         let file = try AVAudioFile(forReading: SyntheticSpeechFixture.url)
@@ -26,7 +29,7 @@ struct UnifiedDictationArchiveTests {
         writer.write(buffer)
         _ = try await writer.finish()
         await host.refresh()
-        #expect(try await host.localOriginals().isEmpty)
+        #expect(try await host.voiceHistory().isEmpty)
         let text = "Synthetic transcript."
         let raw = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: Date(timeIntervalSince1970: 1_000), kind: .providerOutput,
             text: text, model: TranscriptionProviderType.dictationBatchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)
@@ -35,7 +38,7 @@ struct UnifiedDictationArchiveTests {
         #expect(local.capture.account?.accountIdentifier == "synthetic-account")
         let original = try #require(local.originalURL)
         #expect(try OriginalAudioReader(url: original).sampleCount > 0)
-        #expect(try await host.localOriginals().map(\.url) == [original])
+        #expect(try await host.voiceHistory().count == 1)
 
         let retranscribed = DictationResultVersion(id: UUID(), captureID: capture.id, createdAt: raw.createdAt + 1, kind: .providerOutput,
             text: text, model: TranscriptionProviderType.dictationBatchResultModelID, contextWasUsed: false, parentResultID: nil, plan: plan)

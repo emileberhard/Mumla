@@ -3,7 +3,7 @@
 Mumla defaults to Only Mine and learns its voice profile on the device. The
 engine, its model, rules, calibration and profile persistence are owned by
 SpeechKit's optional `SpeakerRecognition` product; see the
-[speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/1.0.0/docs/speaker-recognition.md).
+[speaker recognition design](https://github.com/emileberhard/SpeechKit/blob/2.0.0/docs/speaker-recognition.md).
 Mumla owns the setting, access protocol, account partition, synced forget date,
 status wording, diagnostics and where everyone's text is retained.
 
@@ -11,8 +11,8 @@ status wording, diagnostics and where everyone's text is retained.
 `SpeechKit.SpeakerPhrase` with typed ranges from audio start. The live session
 feeds a `VoiceCheck`, sends `finish` to the service, then lets the check request
 labels: at once when its watcher asks, otherwise after the plain result when
-that transcript marks another speaker. The callback receives the admitted PCM16; Mumla ignores that argument
-because the access service already holds the audio. It resolves the plain result
+that transcript marks another speaker. Mumla ignores the audio the callback is
+offered, because the access service already holds it. It resolves the plain result
 with an added wait of 4 seconds plus 5 milliseconds per second of admitted audio,
 capped at 6 seconds. Batch transcription uses the same package's one-shot filter and does not relearn replayed audio. Cancellation
 before delivery prevents handoff; teardown after delivery allows learning.
@@ -23,8 +23,8 @@ continues to sync `voiceForgottenAt`; earlier checks cannot filter or learn.
 
 With a trusted profile, the package watches voiced pieces and overlapping
 2-second windows every second. It requests labels when a piece or window
-matches the profile at 0.35 and either the piece detector fires or at least two
-windows score below 0.20 against the profile. A coherent mismatch alone cannot
+matches the profile at 0.45 and either the piece detector fires or at least two
+windows score below 0.35 against the profile. A coherent mismatch alone cannot
 request a check with no recognizable owner. A watcher still checking when the
 ordinary transcript arrives, as it can be for a saved recording, gets the same
 delivery budget as a labelled reply; if it is still checking at the deadline,
@@ -38,10 +38,10 @@ catches a remark too short for the watcher.
 A label's duration is the length of its merged word spans, including gaps of up
 to 150 milliseconds. A label shorter than 1 second is never judged by its
 audio: it is dropped only when the plain transcript marked another speaker and
-the user is recognized in the same recording, and kept otherwise. A 1–2-second
-label can anchor only at 0.50 against the profile and can be dropped only below
-0.25 against both the profile and the recording's anchor. Labels of at least
-2 seconds retain the 0.35 anchor and rejection bars. Doubt, an empty labelled
+the user is recognized in the same recording, and kept otherwise. A longer
+label anchors at 0.45 against the profile and can be dropped only below
+0.35 against both the profile and the recording's anchor, or below 0.30 when it
+holds less than 2 seconds. Doubt, an empty labelled
 reply or no dropped label keeps the caller's original transcript.
 
 Learning requires a transcript with words that marks no other speaker and at
@@ -49,10 +49,16 @@ least 5 seconds of speech. The standalone coherence check rejects mixed voices.
 A labelled reply with multiple speakers or a dropped label also prevents
 learning. Each qualifying recording contributes one sample to the newest
 24, including coherent mismatches. SpeechKit requires at least five
-supporting samples and a clear majority. A tie keeps everyone. Older
-profiles seed the window unless the old match history disputed the voice.
-The rolling majority replaces the perfect
-streak. Batch replay does not learn the recording again.
+supporting samples and a clear majority. A tie keeps everyone. Batch replay
+does not learn the recording again.
+
+A profile that is not trusted is rebuilt from the library: the first time on a
+device, after Forget My Voice, and after an update with a new speaker model,
+which discards the old profile. The search starts when the app's check of iCloud
+has ended (`LibraryReceipt`), because opening the library says nothing about what
+is in it. It covers legacy and shared recordings, on the device or in iCloud, and
+downloads the ones it needs through the same paths as playback. SpeechKit owns
+how many it hears and when a fruitless search is worth repeating.
 
 Recognition admits at most 600 seconds of audio. Beyond that bound it discards
 its recognition audio, does not request labels, filter a prefix or learn; normal
@@ -125,7 +131,7 @@ result.
 
 - **Default:** Only Mine is the default for new and existing users, and the
   profile learns silently from ordinary one-voice dictations, earlier ones
-  still on the device included; there is no
+  included; there is no
   consent step (maintainer decision, 2026-11-06). The profile never leaves the
   device, `PRIVACY.md` describes it, and Forget My Voice deletes it. The
   choice syncs through KVS, so it applies on all of the user's devices.
@@ -133,7 +139,7 @@ result.
   (Learning or Learned, which means trusted) and Forget My Voice.
 - **History:** an entry with `unfilteredText` shows that other voices were left
   out, with Show Everyone and Copy Everything.
-- **Elsewhere:** nothing changes in the keyboard.
+- **Elsewhere:** the keyboard follows the setting and shows nothing about it.
 
 ### Privacy
 
@@ -142,8 +148,8 @@ and how to delete it; that the provider may be asked to separate speakers; and
 that the service holds a stream's audio in memory until a few seconds after
 its transcript. Both microphone purpose strings say that Mumla recognizes the
 user's voice on the device. The App Store label counts only data that leaves
-the device, so it is unchanged. Bundling the CC-BY-4.0 weights adds
-their attribution to `THIRD_PARTY_NOTICES.md` and `LICENSES/`.
+the device, so it is unchanged. Bundling the Apache-2.0 weights adds
+their notice to `THIRD_PARTY_NOTICES.md` and `LICENSES/`.
 
 ### Account and history
 
@@ -151,9 +157,9 @@ The app supplies its verified account's isolated `Accounts/<SHA256>` directory
 to `VoiceProfileStore`; unconfirmed accounts have no voice store. Profiles are
 excluded from backup and never enter a sync outbox. `VoiceProfiles` applies the
 synced forget date before loading, displaying or using a profile. The app
-offers only local originals with words in a linked legacy transcript or a
+offers every finished recording with words in a linked legacy transcript or a
 shared provider result. It checks the text with SpeechKit’s live sound-event
-rule before decoding any audio with `OriginalAudio.pcm16`. The package owns
+rule before any download, and decodes with `OriginalAudio.pcm16`. The package owns
 duration and date eligibility, ordering and trust;
 the app cancels history work when its partition changes.
 

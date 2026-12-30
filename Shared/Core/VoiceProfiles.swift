@@ -8,25 +8,26 @@ struct VoiceProfiles {
 
     func voice(onFailure: @escaping @Sendable (VoiceFilterStage, DiagnosticError) -> Void) async throws -> OnlyMyVoice? {
         guard let store = try await forgettingStore() else { return nil }
-        return OnlyMyVoice(profile: try await store.profile(), store: store, startedAt: .now, onFailure: onFailure)
+        return OnlyMyVoice(voice: try await store.voice(startedAt: .now), onFailure: onFailure)
+    }
+
+    func reference() async throws -> OwnVoiceReference? {
+        try await forgettingStore()?.profile().reference
     }
 
     func learnFromHistory() async throws -> VoiceHistoryOutcome? {
         let partition = dataStore.partitionID
-        guard let store = try await forgettingStore(), let window = try await store.beginHistory() else { return nil }
+        guard let store = try await forgettingStore(), try await !store.profile().isTrusted else { return nil }
         let started = ContinuousClock.now
         let recordings: [VoiceHistoryRecording]
-        do { recordings = try await dataStore.localOriginals() } catch DictationLibraryError.accountChanged {
+        do { recordings = try await dataStore.voiceHistory() } catch DictationLibraryError.accountChanged {
             throw CancellationError()
         } catch where dataStore.partitionID != partition {
             throw CancellationError()
         }
         guard dataStore.partitionID == partition else { throw CancellationError() }
-        let history = try await VoiceHistory.learn(from: recordings, in: window, decode: { try await OriginalAudio.pcm16(from: $0) })
-        try Task.checkCancellation()
-        guard let learned = try await store.learnHistory(history.candidates, in: window) else { return nil }
-        return VoiceHistoryOutcome(checked: history.checked, learned: history.candidates.count, unreadable: history.unreadable,
-                                   isTrusted: learned.isTrusted, elapsed: ContinuousClock.now - started)
+        guard let history = try await store.learn(from: recordings) else { return nil }
+        return VoiceHistoryOutcome(history: history, isTrusted: try await store.profile().isTrusted, elapsed: ContinuousClock.now - started)
     }
 
     func status() async throws -> VoiceProfileStatus? {
@@ -68,14 +69,12 @@ nonisolated enum VoiceProfileStatus: Sendable {
 }
 
 nonisolated struct VoiceHistoryOutcome: Sendable {
-    let checked: Int
-    let learned: Int
-    let unreadable: Int
+    let history: VoiceHistory
     let isTrusted: Bool
     let elapsed: Duration
 
     var measurements: [String: Int] {
-        ["voice_history_checked": checked, "voice_history_learned": learned, "voice_history_unreadable": unreadable,
+        ["voice_history_checked": history.checked, "voice_history_learned": history.learned, "voice_history_unavailable": history.unavailable,
          "voice_history_trusted": isTrusted ? 1 : 0, "voice_history_ms": elapsed.wholeMilliseconds]
     }
 }
@@ -83,4 +82,5 @@ nonisolated struct VoiceHistoryOutcome: Sendable {
 nonisolated struct VoiceHistoryTrigger: Hashable {
     let partition: UUID
     let voices: VoiceSelection
+    let library: LibraryReceipt
 }

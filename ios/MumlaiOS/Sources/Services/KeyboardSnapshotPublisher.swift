@@ -32,16 +32,13 @@ extension KeyboardAccessState {
 final class KeyboardSnapshotPublisher {
     private let store: KeyboardSnapshotStore
     private let snapshot: @MainActor (_ owner: String) async throws -> KeyboardDictationSnapshot
-    private let voiceProfile: @MainActor () -> URL?
     private var account = KeyboardAccount.unconfirmed
     private var profile: DictationProfile?
     private var publication: Task<Void, Never>?
 
-    init(store: KeyboardSnapshotStore, snapshot: @escaping @MainActor (_ owner: String) async throws -> KeyboardDictationSnapshot,
-         voiceProfile: @escaping @MainActor () -> URL?) {
+    init(store: KeyboardSnapshotStore, snapshot: @escaping @MainActor (_ owner: String) async throws -> KeyboardDictationSnapshot) {
         self.store = store
         self.snapshot = snapshot
-        self.voiceProfile = voiceProfile
     }
 
     func follow(_ account: KeyboardAccount, profile: DictationProfile?) {
@@ -63,7 +60,7 @@ final class KeyboardSnapshotPublisher {
             do {
                 let snapshot = try await snapshot(owner)
                 try Task.checkCancellation()
-                try store.publish(snapshot, voiceProfile: voiceProfile())
+                try store.publish(snapshot)
                 DarwinNotifications.post(DictationBridge.Event.stateChanged)
             } catch where error is CancellationError || Task.isCancelled {
             } catch {

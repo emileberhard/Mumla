@@ -23,12 +23,10 @@ nonisolated enum VoiceSelection: String, Codable, CaseIterable, Identifiable, Se
 }
 
 nonisolated struct OnlyMyVoice: Sendable {
-    let profile: VoiceProfile
-    let store: VoiceProfileStore
-    let startedAt: Date
+    let voice: OwnVoice
     let onFailure: @Sendable (VoiceFilterStage, DiagnosticError) -> Void
 
-    var speakers: AccessSpeakers? { profile.isTrusted ? .onRequest : nil }
+    var speakers: AccessSpeakers? { voice.isTrusted ? .onRequest : nil }
 }
 
 extension VoiceFilterOutcome {

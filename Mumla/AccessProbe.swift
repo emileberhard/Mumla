@@ -223,14 +223,13 @@ enum AccessProbe {
     ) async throws -> OnlyMyVoice {
         let pcm = try await providerPCM(of: fixture)
         let store = VoiceProfileStore(accountDirectory: directory)
-        guard let window = try await store.beginHistory() else { throw UntrustedSyntheticVoice() }
-        let recordings = (0..<5).map { index in
-            let startedAt = window.end.addingTimeInterval(Double(index - 30) * 60)
-            return VoiceHistoryRecording(url: fixture, startedAt: startedAt, finishedAt: startedAt.addingTimeInterval(30))
-        }
-        let history = try await VoiceHistory.learn(from: recordings, in: window, decode: { _ in pcm })
-        guard let profile = try await store.learnHistory(history.candidates, in: window), profile.isTrusted else { throw UntrustedSyntheticVoice() }
-        return OnlyMyVoice(profile: profile, store: store, startedAt: .now, onFailure: onFailure)
+        _ = try await store.learn(from: (0..<5).map { index in
+            let startedAt = Date.now.addingTimeInterval(Double(index - 30) * 60)
+            return VoiceHistoryRecording(startedAt: startedAt, finishedAt: startedAt.addingTimeInterval(30)) { pcm }
+        })
+        let voice = try await store.voice(startedAt: .now)
+        guard voice.isTrusted else { throw UntrustedSyntheticVoice() }
+        return OnlyMyVoice(voice: voice, onFailure: onFailure)
     }
 
     private static func streamVoices(_ pcm: Data, access: MumlaAccess, voice: OnlyMyVoice, failures: OSAllocatedUnfairLock<[String]>,

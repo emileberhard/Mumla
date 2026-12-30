@@ -102,16 +102,24 @@ final class DictationSettings {
         }
     }
 
-    var voiceHistoryTrigger: VoiceHistoryTrigger { VoiceHistoryTrigger(partition: dataStore.partitionID, voices: voices) }
+    func ownVoiceReference() async -> OwnVoiceReference? {
+        guard voices == .onlyMine else { return nil }
+        do { return try await voiceProfiles.reference() } catch {
+            SharedDiagnostics.error("Voice profile unavailable", category: "voice_filter", error: error)
+            return nil
+        }
+    }
+
+    var voiceHistoryTrigger: VoiceHistoryTrigger { VoiceHistoryTrigger(partition: dataStore.partitionID, voices: voices, library: dataStore.libraryReceipt) }
 
     func learnVoiceFromHistory() async {
-        guard voices == .onlyMine else { return }
+        guard voices == .onlyMine, dataStore.libraryReceipt != .pending else { return }
         do {
             guard let outcome = try await voiceProfiles.learnFromHistory() else { return }
             voiceHistoryLearnedAt = .now
             onChange?()
-            if outcome.unreadable > 0 {
-                SharedDiagnostics.warning("Learned voice from history with unreadable recordings", category: "voice_filter",
+            if outcome.history.unavailable > 0 {
+                SharedDiagnostics.warning("Learned voice from history with unavailable recordings", category: "voice_filter",
                                           measurements: outcome.measurements)
             } else {
                 SharedDiagnostics.info("Learned voice from history", category: "voice_filter", measurements: outcome.measurements)

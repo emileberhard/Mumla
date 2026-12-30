@@ -107,15 +107,20 @@ which costs one re-enrollment.
 The app publishes `KeyboardDictation/snapshot.json`: the request (languages, dictionary, style), the capture plan with its expected
 account, the hashed partition owner, which is also the access session's
 account, the archive (`library` when the plan
-archives, otherwise `local`) and the voice selection. It is published only for
-a confirmed partition, and a failed refresh keeps the previous one. With Only
-Mine on, it copies `VoiceProfile.json` beside it; the keyboard copies that into
-a per-attempt temporary directory before each recording and filters with the same
-`VoiceCheck`. `KeyboardSnapshotPublisher` owns the file. It publishes when iCloud confirms
+archives, otherwise `local`), the voice selection and, with Only Mine on and
+the voice learned, SpeechKit's `OwnVoiceReference`: 192 numbers and the model
+they belong to. It is published only for
+a confirmed partition, and a failed refresh keeps the previous one. The keyboard
+filters with the same `VoiceCheck`. Without a reference, or with one from another
+model, it loads no speaker model and delivers everyone. One file means the voice
+can never outlive or contradict the settings it was published with, and Forget My
+Voice removes it with the next snapshot. The folder is excluded from device
+backups. `KeyboardSnapshotPublisher` owns the file. It publishes when iCloud confirms
 the account, when the shared profile changes, and on activation, backgrounding,
-settings changes and voice learning or forgetting. It deletes the snapshot and
-voice copy only on a confirmed sign-out, restriction or account change. A
-background launch that has not confirmed the account yet leaves both alone, and
+settings changes, learning from history and forgetting; live learning reaches it
+with the next activation or backgrounding. It deletes the snapshot
+only on a confirmed sign-out, restriction or account change. A
+background launch that has not confirmed the account yet leaves it alone, and
 the access session survives the same uncertainty.
 
 ## Adoption
@@ -153,7 +158,8 @@ suspended app is never mistaken for a live one.
 
 ## Known gaps
 
-- Keyboard recordings do not teach the voice profile; only the app learns.
+- Keyboard recordings do not teach the voice profile while they are made; the
+  app learns from them through the library while the profile is untrusted.
 - Whether the keyboard can pick the built-in microphone on every route, and
   whether `documentIdentifier` survives the launch round trip, need device
   acceptance.

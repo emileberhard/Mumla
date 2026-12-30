@@ -172,7 +172,7 @@ final class MumlaDataStore {
     private var accountLease: AccountPartitionLease?
     private(set) var library: UnifiedDictationLibrary?
     private(set) var voiceProfiles: VoiceProfileStore?
-    private(set) var voiceProfileFile: URL?
+    private(set) var libraryReceipt = LibraryReceipt.pending
     private var legacyImportStore: MumlaDataStore?
     private var archiveMaintenanceTask: Task<Void, Never>?
     private let export = SingleFlight<URL>()
@@ -451,7 +451,7 @@ final class MumlaDataStore {
         let directory = AccountPartition.directory(root: rootDirectory, ownerID: ownerID)
         voiceProfiles?.retire()
         voiceProfiles = ownerID.map { _ in VoiceProfileStore(accountDirectory: directory) }
-        voiceProfileFile = ownerID.map { _ in directory.appendingPathComponent("VoiceProfile.json", isDirectory: false) }
+        libraryReceipt = .pending
         let opened = Self.makeContainer(directory: directory, onPersistenceError: onPersistenceError)
         if ownerID != nil {
             do { try SharedHistoryProjection.mergeDuplicateRecordingsIfNeeded(in: opened) }
@@ -526,9 +526,10 @@ final class MumlaDataStore {
     private func makeLibraryReceiver(lease: AccountPartitionLease) -> DictationLibraryReceiver? {
         guard let library else { return nil }
         return DictationLibraryReceiver(reader: library.archiveReader, store: library.store, projection: sharedHistoryProjection, lease: lease,
-            onEvent: { [weak activity] event in
+            onEvent: { [weak self, weak activity] event in
                 guard lease.isActive else { return }
                 activity?.handle(event)
+                self?.libraryReceipt.record(event)
             },
             onFailure: { [onPersistenceError] error in Task { @MainActor in onPersistenceError?(error) } })
     }
@@ -800,10 +801,17 @@ final class MumlaDataStore {
         return url
     }
 
-    func localOriginals() async throws -> [VoiceHistoryRecording] {
-        async let legacy = audioPersistence.localOriginals()
-        let unified = try await library?.localOriginals() ?? []
-        return try await legacy + unified
+    func voiceHistory() async throws -> [VoiceHistoryRecording] {
+        async let legacy = audioPersistence.spokenRecordings()
+        let unified = try await library?.voiceHistory() ?? []
+        return try await legacy.compactMap { info in
+            info.durationMilliseconds.map { milliseconds in
+                VoiceHistoryRecording(startedAt: info.createdAt.addingTimeInterval(-Double(milliseconds) / 1_000), finishedAt: info.createdAt) { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    return try await OriginalAudio.pcm16(from: self.audioFile(for: info.id))
+                }
+            }
+        } + unified
     }
 
     func recordingInfo(for id: UUID) throws -> AudioRecordingInfo {

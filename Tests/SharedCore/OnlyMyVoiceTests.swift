@@ -14,10 +14,12 @@ private enum SpeakerFixtures {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = VoiceProfileStore(accountDirectory: directory)
-        let window = try #require(try await store.beginHistory())
-        let recording = VoiceHistoryRecording(url: url("en-teen-note"), startedAt: window.end - 60, finishedAt: window.end - 30)
-        let history = try await VoiceHistory.learn(from: [recording], in: window, decode: { try await OriginalAudio.pcm16(from: $0) })
-        return try #require(history.candidates.first)
+        let pcm = try await OriginalAudio.pcm16(from: url("en-teen-note"))
+        _ = try await store.learn(from: (1...5).map { index in
+            let startedAt = Date.now - Double(index) * 60
+            return VoiceHistoryRecording(startedAt: startedAt, finishedAt: startedAt + 30) { pcm }
+        })
+        return try #require(try await store.profile().reference)
     }
 }
 
@@ -135,16 +137,9 @@ struct VoiceSessionTests {
     private static func session(origin: URL, directory: URL, failures: OSAllocatedUnfairLock<[String]>, trusted: Bool,
                                 style: TranscriptStyle = .clean) async throws -> GrantedRealtimeTranscriptionSession {
         let store = VoiceProfileStore(accountDirectory: directory)
-        let profile: VoiceProfile
-        if trusted {
-            let window = try #require(try await store.beginHistory())
-            let samples = Array(repeating: try await SpeakerFixtures.speaker.value, count: 5)
-            profile = try #require(try await store.learnHistory(samples, in: window))
-        } else {
-            profile = try await store.profile()
-        }
-        try #require(profile.isTrusted == trusted)
-        let voice = OnlyMyVoice(profile: profile, store: store, startedAt: .now) { stage, error in
+        let ownVoice = trusted ? try #require(OwnVoice(try await SpeakerFixtures.speaker.value)) : try await store.voice(startedAt: .now)
+        try #require(ownVoice.isTrusted == trusted)
+        let voice = OnlyMyVoice(voice: ownVoice) { stage, error in
             failures.withLock { $0.append("\(stage.rawValue):\(error.kind ?? error.typeName)") }
         }
         let grant = AccessGrant(token: "synthetic", audioLimitSamples: 120 * AccessGrant.sampleRate, origin: origin)
