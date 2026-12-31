@@ -301,7 +301,6 @@ private struct CaptureContent {
             (70, 5800, 74_880, "Pick up oat milk, basil, two lemons and something for dessert."),
             (190, nil, nil, "The Kubernetes upgrade went smoothly. Rolling out to production tomorrow morning."),
             (320, nil, nil, "Happy birthday, Joaquín! Hope you get some sun this weekend."),
-            (1500, nil, nil, "Notes from the call with Dr. Okonkwo: start the new routine on Monday and check in after two weeks."),
         ],
         conversation: [
             ("How was the flight?", false),
@@ -328,7 +327,6 @@ private struct CaptureContent {
             (70, 5800, 74_880, "Köp havremjölk, basilika, två citroner och något till efterrätt."),
             (190, nil, nil, "Kubernetes-uppgraderingen gick smidigt. Vi rullar ut i produktion i morgon bitti."),
             (320, nil, nil, "Grattis på födelsedagen, Joaquín! Hoppas du får lite sol i helgen."),
-            (1500, nil, nil, "Anteckningar från samtalet med Dr. Okonkwo: börja med den nya rutinen på måndag och stäm av om två veckor."),
         ],
         conversation: [
             ("Hur var flyget?", false),
