@@ -42,6 +42,9 @@ final class PageMicrophone: NSObject {
             return
         }
         let configuration = WKWebViewConfiguration()
+#if DEBUG && MUMLA_KEYBOARD_CAPTURE_TEST
+        KeyboardViewController.useSyntheticInput(configuration.preferences)
+#endif
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.userContentController.add(WeakMessageHandler(self), name: "microphone")
