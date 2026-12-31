@@ -416,6 +416,12 @@
       ]
     },
     {
+      "path": "ios/MumlaKeyboard/Sources/KeyboardScreenAwake.swift",
+      "target-membership": [
+        "MumlaKeyboardTests/compile-sources"
+      ]
+    },
+    {
       "path": "ios/MumlaKeyboard/Sources/KeyboardSymbolLayout.swift",
       "target-membership": [
         "MumlaiOS/compile-sources",

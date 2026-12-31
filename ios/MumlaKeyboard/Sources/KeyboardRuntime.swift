@@ -393,7 +393,7 @@ final class KeyboardRuntime {
 
     private func continueInVisibleView() {
         guard phase == .recording, let view = visibleController?.view else { return }
-        awake.hold(in: view)
+        awake.hold(in: view.layer)
         Task { await microphone.reopenIfMoved() }
     }
 

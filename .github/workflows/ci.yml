@@ -89,6 +89,16 @@ jobs:
       - name: Compile the iOS app and keyboard
         if: matrix.lane == 'ios'
         run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+      - name: Keep media players out of the recording keyboard
+        if: matrix.lane == 'ios'
+        run: |
+          keyboard="$RUNNER_TEMP/DerivedData/Build/Products/${{ matrix.bundle }}/PlugIns/MumlaKeyboard.appex/MumlaKeyboard"
+          imports=$(xcrun nm -u "$keyboard")
+          grep -q '_OBJC_CLASS_\$_WKWebView$' <<< "$imports"
+          if grep -E '_OBJC_CLASS_\$_AV(Queue)?Player$' <<< "$imports"; then
+            echo "::error::Even muted players can stop WebKit microphone capture in the keyboard."
+            exit 1
+          fi
       - name: Compile the iOS screenshot capture target
         if: matrix.lane == 'ios' && needs.changes.outputs.capture != 'true'
         run: xcodebuild -quiet -project Mumla.xcodeproj -scheme MumlaiOS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates ARCHS=arm64 "SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) MUMLA_SCREENSHOTS" MUMLA_CLOUDKIT_API_TOKEN= CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build

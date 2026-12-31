@@ -81,10 +81,13 @@ Stop flushes the opening audio. Cancel abandons the open or cancels pending
 delivery and resends. A device change or ended track stops recording.
 
 An untouched phone locks itself, which hides the keyboard, and a keyboard hidden
-for 2 seconds stops recording. `KeyboardScreenAwake` therefore plays a muted,
-nearly transparent looping video in the visible keyboard from the start of a
-recording to its end, because an extension cannot disable the idle timer.
-Locking the phone by hand still ends the recording.
+for 2 seconds stops recording. While recording, `KeyboardScreenAwake` feeds a
+single small image twice a second to an `AVSampleBufferDisplayLayer` in the
+visible keyboard. The display layer keeps the screen awake without an audio
+player. On a device, even a muted `AVQueuePlayer` with a video-only asset
+stalled WebKit capture after about 0.75 seconds. A page wake lock reported
+success but the phone still locked. Stop and Cancel release the layer.
+A manual lock still hides the keyboard.
 
 iOS can replace the keyboard's controller during a recording. The page then
 moves to the new view, where its `AudioContext` still reports `running` but no
@@ -183,3 +186,20 @@ suspended app is never mistaken for a live one.
 - Whether the keyboard can pick the built-in microphone on every route, and
   whether `documentIdentifier` survives the launch round trip, need device
   acceptance.
+
+## Capture regression checks
+
+CI checks the built keyboard for media player imports. To test continuous
+audio on a dedicated iPhone, build the Debug scheme `MumlaiOS` with
+`SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) MUMLA_KEYBOARD_CAPTURE_TEST'`.
+This build replaces the keyboard with a test controller. Enable it with Full
+Access, select it in an empty field and check the `capture_test` device log.
+Only a pass counts. It opens WebKit's synthetic input, uses the real capture
+page, media hold and screen layer, and expects at least 1.5 seconds of PCM
+during seconds two and three. No recording is saved or sent. Restore the
+ordinary build afterwards.
+
+For changes to display sleep, also check a long capture past the test phone's
+Auto-Lock interval. Disconnect screen sharing, which itself keeps the display
+awake. Check the backlight with `xcrun devicectl device info displays`, confirm
+continued audio and check that the phone can lock again after Stop.

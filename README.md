@@ -31,7 +31,8 @@ speech model. The apps contain no provider credentials.
   Microphone, Input Monitoring and Accessibility permissions.
 - **iPhone.** After setup, the keyboard records through the built-in
   microphone, sends the audio to Mumla's transcription service and inserts
-  the result. Full Access lets it use the network and share settings and
+  the result. The screen stays awake during keyboard recording.
+  Full Access lets it use the network and share settings and
   recordings with the app. If the keyboard can't record directly, it uses
   the app's session, opening Mumla if needed. Switch to your usual keyboard
   for letters.

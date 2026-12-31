@@ -259,6 +259,9 @@ container `iCloud.emileberhard.WisprClone`.
   failing closed on other inputs, and transcribes with `GrantedDictation`;
   the app alone settles its `KeyboardCaptures` inbox. Otherwise it uses the
   live app's session, or launches the app for one and resumes the attempt.
+- Keep the display awake without a media player. Even muted playback stalls
+  WebKit input. Use the [capture checks](docs/design/keyboard-dictation.md#capture-regression-checks)
+  when changing capture or screen sleep.
 - The keyboard shows only dictation and special keys; users
   switch keyboards for letters. `ABC` uses `advanceToNextInputMode()`; never
   duplicate or customize the system Globe and Dictation controls.

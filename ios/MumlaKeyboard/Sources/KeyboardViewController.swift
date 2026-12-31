@@ -1,3 +1,4 @@
+#if !DEBUG || !MUMLA_KEYBOARD_CAPTURE_TEST
 import SwiftUI
 import UIKit
 
@@ -266,3 +267,4 @@ final class KeyboardViewController: UIInputViewController {
     }
 
 }
+#endif
