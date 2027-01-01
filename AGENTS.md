@@ -2,8 +2,7 @@
 
 Mumla is voice-to-text for macOS and iOS: a menu bar app, an iOS app, and a
 keyboard extension. Preserve dictation UX, keyboard reliability, the release
-pipeline and the shared `SpeechKit` integration. This is the canonical agent
-context; `CLAUDE.md` links to it.
+pipeline and the shared `SpeechKit` integration.
 
 ## Public repository
 
